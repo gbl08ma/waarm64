@@ -1074,9 +1074,8 @@ test("remote disks' blocks: in an expiring bucket of their own, cleared while a 
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${base}/web/app/?autostart=1`);
-  // Each step named (`__step`), the whole bounded: once in ~30 ci.sh runs a step never resolved (PERF loop 55's second
-  // run, 600 s, not seen in 12 runs alone or in the file), the browser's storage call or ours unknown; a hang now
-  // fails in a minute and names it.
+  // Each step named (`__step`), the whole bounded: a step that never resolves fails in a minute and names it (#279's
+  // was a collected bucket's `getDirectory()`, dropped by Chromium: `directoryOf` in web/diskcache.ts).
   const run = page.evaluate(async () => {
     const at = (s: string) => ((globalThis as { __step?: string }).__step = s);
     at('import');
@@ -1100,7 +1099,9 @@ test("remote disks' blocks: in an expiring bucket of their own, cleared while a 
     if (first !== 'ready') throw new Error(`the worker's block store: ${String(first)} (${JSON.stringify(await navigator.storage.estimate())})`);
     const sb = (navigator as unknown as { storageBuckets: { keys(): Promise<string[]>; open(n: string): Promise<{ expires(): Promise<number | null>; persisted(): Promise<boolean> }> } }).storageBuckets;
     at('the bucket');
+    // Held to the end: Chromium drops a call in flight on a bucket it collects (#279, `directoryOf` in web/diskcache.ts).
     const bucket = await sb.open(dc.CACHE_DIR);
+    (globalThis as { held?: unknown }).held = bucket;
     const days = ((await bucket.expires())! - Date.now()) / 86_400_000;
     const persisted = await bucket.persisted();
     at('cacheBytes before');
@@ -1150,4 +1151,36 @@ test("remote disks' blocks: in an expiring bucket of their own, cleared while a 
   assert.equal(got.later, 0);
   assert.deepEqual(got.names, []); // the worker's too, emptied, once nothing read it
   await context.close();
+});
+
+// Chromium drops a Storage Bucket's call in flight when it collects the bucket, and the call never settles (#279: the
+// test above hung in 5 of 160 runs, at a `getDirectory()` of a bucket nothing held). The caches' root holds its bucket
+// until the directory is given: here a GC (a separate browser, its `gc` exposed) falls inside each of 20 calls.
+test("remote disks' blocks: the caches' root is given though a GC falls inside its bucket's call (#279)", async () => {
+  const gcBrowser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--js-flags=--expose-gc'] });
+  try {
+    const page = await (await gcBrowser.newContext()).newPage();
+    await page.goto(`${base}/tests/browser/core.html`);
+    const hung = await page.evaluate(async () => {
+      const dc = await import('/web/diskcache.ts' as string);
+      const gc = (globalThis as unknown as { gc(o: object): Promise<void> }).gc;
+      let hung = 0;
+      for (let i = 0; i < 20; i++) {
+        let done = false;
+        const root = dc.cacheRoot().then(() => (done = true));
+        // GCs off the stack (precise) until it's given, or 2 s.
+        const until = performance.now() + 2000;
+        while (!done && performance.now() < until) await gc({ type: 'major', execution: 'async' });
+        await Promise.race([root, new Promise((r) => setTimeout(r, 0))]);
+        if (!done) {
+          hung = i + 1;
+          break;
+        }
+      }
+      return hung;
+    });
+    assert.equal(hung, 0, `call ${hung} of 20 never gave the root`);
+  } finally {
+    await gcBrowser.close();
+  }
 });

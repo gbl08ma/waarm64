@@ -10185,3 +10185,49 @@ CDP (the first rows of `results/stranded/runs.json`). #214 closed as not reprodu
 a load's thread count rise with today's tree reopens it with `results/perf106/loads.ts`'s counts.
 
 Memory: none. Nothing built; the runs: four of ~3 min. No CI: results and REPORT only (tsc for the harness).
+
+## PERF loop 107: the CI flakes #279 and #286 (2026-11-28)
+
+Queue row 37: root-cause [#279](https://github.com/gbl08ma/waarm64/issues/279) (tests/page-modal.test.ts "remote
+disks' blocks: in an expiring bucket…" hanging at `cacheBytes before` or `clearCaches`) and
+[#286](https://github.com/gbl08ma/waarm64/issues/286) (tests/browser.test.ts "the page says what's wrong…" stalling
+in a Playwright call), each on its one test, repeated. Dev VM (aarch64), Chromium 155.0.8059.84 headless. Data:
+`results/perf107/` (`rep.sh`, the runner: one test N times, P at a time; `trace.patch`, the storage calls traced in the cache test; `runs/*.txt`, a line a run; `summary.json`;
+`bucket-gc.ts`, the browser's bug alone; the hang dumps).
+
+**#279: Chromium drops a Storage Bucket's call in flight when it collects the bucket.** The test hung alone, at once:
+
+| arm | runs | hung |
+| --- | --- | --- |
+| before, one at a time | 60 | 3 (`cacheBytes before` ×2, `clearCaches`) |
+| before, every storage call traced, two at a time | 100 | 2 (`cacheBytes before`) |
+| before, traced, on `tests/browser/core.html` instead of the app's page | 120 | 0 |
+| after, two at a time | 200 | 0 |
+| after, six at a time beside four busy loops | 180 | 0 |
+
+The trace (the page's storage methods wrapped by an init script, each call's start and end, `runs/c279-inst-fail-*.log`)
+named the call both times: `cacheRoot`'s `bucket.getDirectory()`, the only call pending, for 60 s; everything before
+it had settled. `cacheRoot` returned that promise and dropped the bucket. Blink's `StorageBucket::getDirectory` binds
+its continuation to the bucket weakly (`WrapWeakPersistent(this)` past the storage-access check) and sends the request
+on the bucket's own Mojo remote, so a GC that collects the bucket while the call is in flight drops it and the promise
+never settles. `bucket-gc.ts`: a bucket opened, `getDirectory()` called, the bucket let go, one precise major GC
+(`gc({type:'major',execution:'async'})`): 50 of 50 calls never settled; with the buckets held, 0 of 50. The app's page
+allocates and collects as it starts, the bare page doesn't, hence 0 of 120 there.
+
+The fix (web/diskcache.ts `directoryOf`): `cacheRoot` and `existingRoot` hold the bucket in a module-level set until
+its directory is given. The cache's test and tests/page-surface.test.ts hold their own buckets (`globalThis.held`). A
+new test (page-modal "the caches' root is given though a GC falls inside its bucket's call") runs `cacheRoot` 20 times
+in a browser with `gc` exposed, collecting until each is given: passes in ~0.6 s; with the bucket not held (the bug
+planted back) call 1 of 20 never gave the root. Rate 5 in 160 → 0 in 380.
+
+**#286: not reproduced.** 60 runs three at a time beside four busy loops and 72 six at a time under a 10 GiB cap,
+each with Playwright's protocol log (`DEBUG=pw:protocol`) kept for a failure and the bounded close's note counted as
+one: 0 of 132 stalled or noted a close past 20 s (27 s a run three at a time). Earlier (the issue): 0 of 57. Its three stalls
+were in `scripts/ci.sh`, where the test runs inside the whole file (391 s) beside six other files and the native
+image tests; the file run whole, repeated until a stall, is out of proportion at three stalls in ten days of `ci.sh` runs (2026-11-18 to 11-28). Ruled
+out: a page-side hang (its waits are bounded), CPU load and six at once alone. What the stalls share: each was in a
+target-level call without a timeout of its own (`close`, then `newPage` or `route`), around a page whose machine ran.
+The test now notes each such call (`newPage`, `route`, `goto`, `close`), so a recurrence names it; the close stays
+bounded (loop 96). #286 left open with these rates.
+
+Memory: none (a set of the buckets in flight). CI: `ci.sh` and `ci-machines.sh` passed.

@@ -1,0 +1,45 @@
+{
+ "host": "dev VM (aarch64, 8 vCPUs)",
+ "chromium": "155.0.8059.84",
+ "date": "2026-11-28",
+ "note": "PERF loop 107: one test repeated (rep.sh); c279-* the remote disks cache test, c286-* the page says what's wrong",
+ "arms": {
+  "c279-alone": "before, 1 at a time",
+  "c279-inst": "before, storage calls traced, 2 at a time",
+  "c279-core": "before, traced, on core.html instead of the app, 2 at a time",
+  "c279-fixed": "after, 2 at a time",
+  "c279-fixed-load": "after, 6 at a time beside 4 busy loops",
+  "c286-load": "3 at a time beside 4 busy loops, protocol logs",
+  "c286-six": "6 at a time, protocol logs"
+ },
+ "results": {
+  "c279-alone": {
+   "runs": 60,
+   "failed": 3
+  },
+  "c279-core": {
+   "runs": 120,
+   "failed": 0
+  },
+  "c279-fixed-load": {
+   "runs": 180,
+   "failed": 0
+  },
+  "c279-fixed": {
+   "runs": 200,
+   "failed": 0
+  },
+  "c279-inst": {
+   "runs": 100,
+   "failed": 2
+  },
+  "c286-load": {
+   "runs": 60,
+   "failed": 0
+  },
+  "c286-six": {
+   "runs": 72,
+   "failed": 0
+  }
+ }
+}

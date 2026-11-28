@@ -590,6 +590,7 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
   // the core's Retry): bounded, and the test goes on in a new context (no section needs an earlier one's storage), the
   // old one left to close by itself.
   const close = async (page: Page) => {
+    step('close');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<false>((r) => { timer = setTimeout(() => r(false), 20_000); });
     const closed = await Promise.race([page.close().then(() => true), late]);
@@ -599,9 +600,14 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
     void ctx.close().catch(() => {});
     ctx = await browser.newContext();
   };
+  // Each target-level call noted (#286's second stall was in one of a section's first calls: `newPage` and `route`
+  // have no timeout of their own).
   const open = async (route?: (page: Page) => Promise<unknown>) => {
+    step('newPage');
     const page = await ctx.newPage();
+    step('route');
     await route?.(page);
+    step('goto');
     await page.goto(`${base}/web/app/?autostart=1&machine=buildroot&ncpus=1`);
     return page;
   };
@@ -638,7 +644,6 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
     step('the retry');
     await page.locator('#message-actions button').click();
     assert.equal((await settled(page, 30_000, 'failed')).state, 'running');
-    step('close');
     await close(page);
   }
   // A device that reports 1 GB: the page asks before starting a machine that needs more.
@@ -688,7 +693,6 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
   await answerAsks(page);
   await page.locator('#message-actions button').click();
   assert.equal((await settled(page, 30_000, 'failed')).state, 'running');
-  step('close');
   await close(page);
   await ctx.close();
 });

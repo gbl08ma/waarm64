@@ -64,6 +64,23 @@ type Buckets = {
 /** Storage Buckets (Chromium; not in the DOM types yet). */
 const buckets = () => (navigator as unknown as { storageBuckets?: Buckets }).storageBuckets;
 
+/** The buckets whose `getDirectory()` is in flight (`directoryOf`). */
+const asking = new Set<{ bucket: Bucket }>();
+/**
+ * A bucket's directory, the bucket held until it's given. Chromium (155) drops a call in flight when it collects the
+ * bucket it was made on, and the call's promise then never settles: a `getDirectory()` on a bucket nothing else holds
+ * hung in 5 of 160 runs of the cache's test when a GC fell inside it (#279; docs/remote-disks.md).
+ */
+async function directoryOf(bucket: Bucket) {
+  const held = { bucket };
+  asking.add(held);
+  try {
+    return await bucket.getDirectory();
+  } finally {
+    asking.delete(held);
+  }
+}
+
 /**
  * The directory holding the images' caches: the bucket's root (`use`: its expiry pushed on, as an image is opened), or
  * `remote-cache/` in the origin's OPFS. Where there are buckets, an older page's `remote-cache/` there is deleted.
@@ -76,7 +93,7 @@ export async function cacheRoot(use = false): Promise<FileSystemDirectoryHandle>
   const bucket = await sb.open(CACHE_DIR, { persisted: false, durability: 'relaxed', quota: BUCKET_QUOTA });
   if (use || (await bucket.expires()) === null) await bucket.setExpires(Date.now() + CACHE_EXPIRY_MS);
   await (await navigator.storage.getDirectory()).removeEntry(CACHE_DIR, { recursive: true }).catch(() => {});
-  return bucket.getDirectory();
+  return directoryOf(bucket);
 }
 
 /** The channel on which the page's Clear asks this origin's workers to empty the stores they hold. */
@@ -292,7 +309,7 @@ async function existingRoot(): Promise<FileSystemDirectoryHandle | undefined> {
     const sb = buckets();
     if (!sb) return await opfsDir(CACHE_DIR);
     if (!(await sb.keys()).includes(CACHE_DIR)) return undefined;
-    return await (await sb.open(CACHE_DIR)).getDirectory();
+    return await directoryOf(await sb.open(CACHE_DIR));
   } catch {
     return undefined; // no OPFS, or no such directory
   }

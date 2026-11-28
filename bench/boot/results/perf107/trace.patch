@@ -1,0 +1,42 @@
+--- a/tests/page-modal.test.ts
++++ b/tests/page-modal.test.ts
+@@ -1073,6 +1073,28 @@
+ test("remote disks' blocks: in an expiring bucket of their own, cleared while a machine reads them, gone after a week unused", async () => {
+   const context = await browser.newContext();
+   const page = await context.newPage();
++  await page.addInitScript(() => {
++    const g = globalThis as any; let id = 0; g.__pend = new Map(); g.__log = [];
++    const wrap = (proto: any, name: string, label: string) => {
++      const f = proto?.[name]; if (typeof f !== 'function') return;
++      proto[name] = function (this: any, ...a: any[]) {
++        const r = f.apply(this, a);
++        if (!(r instanceof Promise)) return r;
++        const k = ++id; const what = `${label}.${name}(${a.map((x) => typeof x === 'string' ? x : typeof x === 'object' ? JSON.stringify(x) : typeof x).join(',')}) ${this?.name ?? ''}`;
++        g.__pend.set(k, [what, performance.now(), new Error().stack]); g.__log.push(`+${k} ${Math.round(performance.now())} ${what}`);
++        r.then(() => { g.__pend.delete(k); g.__log.push(`-${k}`); }, (e: any) => { g.__pend.delete(k); g.__log.push(`!${k} ${e?.name}`); });
++        return r;
++      };
++    };
++    for (const n of ['getFileHandle', 'getDirectoryHandle', 'removeEntry']) wrap(FileSystemDirectoryHandle.prototype, n, 'dir');
++    wrap(FileSystemFileHandle.prototype, 'getFile', 'file');
++    wrap(FileSystemFileHandle.prototype, 'createWritable', 'file');
++    wrap(StorageManager.prototype, 'getDirectory', 'storage'); wrap(StorageManager.prototype, 'estimate', 'storage');
++    const SBM = (g as any).StorageBucketManager, SB = (g as any).StorageBucket;
++    if (SBM) { wrap(SBM.prototype, 'open', 'buckets'); wrap(SBM.prototype, 'keys', 'buckets'); }
++    if (SB) for (const n of ['expires', 'setExpires', 'persisted', 'getDirectory']) wrap(SB.prototype, n, 'bucket');
++    wrap(LockManager.prototype, 'request', 'locks');
++  });
+   await page.goto(`${base}/web/app/?autostart=1`);
+   // Each step named (`__step`), the whole bounded: a step that never resolves fails in a minute and names it (#279's
+   // was a collected bucket's `getDirectory()`, dropped by Chromium: `directoryOf` in web/diskcache.ts).
+@@ -1135,8 +1157,8 @@
+   const hung = new Promise<never>((_, reject) => {
+     timer = setTimeout(() => {
+       void page
+-        .evaluate(() => (globalThis as { __step?: string }).__step)
+-        .then((step) => reject(new Error(`no answer in 60 s, at: ${step}`)), reject);
++        .evaluate(() => { const g = globalThis as any; return { step: g.__step, now: performance.now(), pend: [...g.__pend.entries()], log: g.__log.slice(-80) }; })
++        .then((d) => { console.log('HANGDUMP', JSON.stringify(d, null, 1)); reject(new Error(`no answer in 60 s, at: ${d.step}`)); }, reject);
+     }, 60_000);
+   });
+   const got = await Promise.race([run, hung]).finally(() => clearTimeout(timer));

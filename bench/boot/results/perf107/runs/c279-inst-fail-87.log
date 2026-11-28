@@ -1,0 +1,71 @@
+HANGDUMP {
+ "step": "cacheBytes before",
+ "now": 61923.02499961853,
+ "pend": [
+  [
+   20,
+   [
+    "bucket.getDirectory() remote-cache",
+    2008.3849997520447,
+    "Error\n    at proto.<computed> [as getDirectory] (<anonymous>:10:51)\n    at cacheRoot (http://127.0.0.1:44443/web/diskcache.ts:47:16)\n    at async entries (http://127.0.0.1:44443/web/diskcache.ts:133:12)\n    at async Module.cacheBytes (http://127.0.0.1:44443/web/diskcache.ts:168:10)\n    at async eval (eval at evaluate (:370:30), <anonymous>:28:20)\n    at async <anonymous>:396:30"
+   ]
+  ]
+ ],
+ "log": [
+  "+1 1912 storage.getDirectory() ",
+  "-1",
+  "+2 1921 storage.getDirectory() ",
+  "-2",
+  "+3 1931 dir.getDirectoryHandle(disks) ",
+  "+4 1934 storage.getDirectory() ",
+  "!3 NotFoundError",
+  "+5 1987 dir.getDirectoryHandle(overlays) ",
+  "-4",
+  "+6 1987 storage.getDirectory() ",
+  "+7 1990 buckets.open(remote-cache) ",
+  "!5 NotFoundError",
+  "+8 2000 locks.request(waarm64-store,{\"mode\":\"exclusive\",\"ifAvailable\":true},function) ",
+  "-6",
+  "+9 2001 dir.getDirectoryHandle(snapshot-staging,{\"create\":false}) ",
+  "-7",
+  "+10 2004 bucket.expires() remote-cache",
+  "!9 NotFoundError",
+  "-10",
+  "+11 2006 bucket.persisted() remote-cache",
+  "+12 2006 dir.getDirectoryHandle(folders) ",
+  "-11",
+  "+13 2006 buckets.open(remote-cache,{\"persisted\":false,\"durability\":\"relaxed\",\"quota\":2214592512}) ",
+  "!12 NotFoundError",
+  "+14 2007 dir.getDirectoryHandle(overlays) ",
+  "-13",
+  "+15 2007 bucket.expires() remote-cache",
+  "!14 NotFoundError",
+  "+16 2007 dir.getDirectoryHandle(disks) ",
+  "-15",
+  "+17 2007 storage.getDirectory() ",
+  "!16 NotFoundError",
+  "+18 2007 dir.getDirectoryHandle(machines) ",
+  "-17",
+  "+19 2007 dir.removeEntry(remote-cache,{\"recursive\":true}) ",
+  "!18 NotFoundError",
+  "!19 NotFoundError",
+  "+20 2008 bucket.getDirectory() remote-cache",
+  "-8"
+ ]
+}
+✖ remote disks' blocks: in an expiring bucket of their own, cleared while a machine reads them, gone after a week unused (62261.634847ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 62745.086179
+
+✖ failing tests:
+
+test at tests/page-modal.test.ts:1073:1
+✖ remote disks' blocks: in an expiring bucket of their own, cleared while a machine reads them, gone after a week unused (62261.634847ms)
+  Error: no answer in 60 s, at: cacheBytes before
+      at file:///home/gabriel.guest/Development/waarm64/tests/page-modal.test.ts:1166:84

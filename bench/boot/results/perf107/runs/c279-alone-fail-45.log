@@ -1,0 +1,16 @@
+✖ remote disks' blocks: in an expiring bucket of their own, cleared while a machine reads them, gone after a week unused (61764.198056ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 62136.668897
+
+✖ failing tests:
+
+test at tests/page-modal.test.ts:1073:1
+✖ remote disks' blocks: in an expiring bucket of their own, cleared while a machine reads them, gone after a week unused (61764.198056ms)
+  Error: no answer in 60 s, at: cacheBytes before
+      at file:///home/gabriel.guest/Development/waarm64/tests/page-modal.test.ts:1138:32

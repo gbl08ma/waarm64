@@ -322,6 +322,7 @@ test("the disk surface window over URL disks whose machine doesn't run: read fro
     // The cache's bucket, expiring in a day; the raw image's blocks 2 and 5 (of 1 MiB) and the qcow2's one block kept.
     const sb = (navigator as unknown as { storageBuckets: { open(n: string, o?: object): Promise<{ getDirectory(): Promise<FileSystemDirectoryHandle>; expires(): Promise<number | null> }> } }).storageBuckets;
     const bucket = await sb.open(CACHE_DIR, { persisted: false, expires: Date.now() + 86_400_000 });
+    (globalThis as { held?: unknown }).held = bucket; // Chromium drops a call in flight on a bucket it collects (#279)
     const root = await bucket.getDirectory();
     const keep = async (identity: string, map: number[], data: Uint8Array<ArrayBuffer>) => {
       const dir = await root.getDirectoryHandle(await cacheKey(identity, 1 << 20), { create: true }); // BLOCK_CACHE.block
@@ -379,7 +380,9 @@ test("the disk surface window over URL disks whose machine doesn't run: read fro
   assert.deepEqual(fetched, [], 'nothing fetched');
   const expires = await page.evaluate(async () => {
     const sb = (navigator as unknown as { storageBuckets: { open(n: string): Promise<{ expires(): Promise<number | null> }> } }).storageBuckets;
-    return (await sb.open('remote-cache')).expires();
+    const bucket = await sb.open('remote-cache');
+    (globalThis as { held?: unknown }).held = bucket; // Chromium drops a call in flight on a bucket it collects (#279)
+    return bucket.expires();
   });
   assert.equal(expires, ids.expires, "the bucket's expiry isn't pushed on");
   assert.deepEqual(errors, []);

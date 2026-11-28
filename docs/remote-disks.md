@@ -40,6 +40,12 @@ Findings worth not re-measuring:
 - **The browser's HTTP cache gives nothing across boots;** the OPFS store is what makes a second boot local. It sits
   in an expiring Storage Bucket (a week after its last use, at most 2 GiB, which the browser may take back under
   pressure), so a visit to a demo doesn't keep its blocks for good.
+- **Chromium drops a bucket's call in flight when it collects the bucket** (Chromium 155, PERF loop 107,
+  [#279](https://github.com/gbl08ma/waarm64/issues/279)): a `StorageBucket` that nothing holds while its
+  `getDirectory()` is pending is collected by the next GC, and the promise never settles (Blink binds the call to the
+  bucket weakly, and the reply to the bucket's own Mojo remote). A precise major GC right after the call hangs 50 of 50;
+  the bucket held, 0 of 50. So `cacheRoot` asks through `directoryOf` (web/diskcache.ts), which holds the bucket until
+  the directory is given, and a test's own bucket is kept on `globalThis`.
 - **The prefetch pays on a warm edge too** (R6: 9–10 s to Firefox's paint): a dependent miss is a round trip however
   fast the host.
 - **A hosted image's first boot runs its update jobs** (`ldconfig.service` by `ConditionNeedsUpdate`): 2–5 s of the
