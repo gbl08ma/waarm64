@@ -1,0 +1,105 @@
+isolate-0x11c00fb0000-50209-v8.log: ticks 1510 busy 1 (guest 0) idle-path 1509 waiting 0 code events 10461
+isolate-0x11c00fb0000-50213-v8.log: ticks 0 busy 0 (guest 0) idle-path 0 waiting 0 code events 2534
+isolate-0x11c06810000-50209-v8.log: ticks 284 busy 70 (guest 0) idle-path 214 waiting 0 code events 2614
+isolate-0x11c06c50000-50209-v8.log: ticks 133650 busy 38230 (guest 23606) idle-path 909 waiting 94511 code events 75622
+isolate-0x11c08a10000-50209-v8.log: ticks 0 busy 0 (guest 0) idle-path 0 waiting 0 code events 2741
+isolate-0x11c08a80000-50209-v8.log: ticks 2065 busy 11 (guest 0) idle-path 2054 waiting 0 code events 4904
+isolate-0x11c08b60000-50209-v8.log: ticks 134772 busy 39943 (guest 24109) idle-path 946 waiting 93883 code events 75823
+isolate-0x11c08ca0000-50209-v8.log: ticks 2323 busy 6 (guest 0) idle-path 2317 waiting 0 code events 3429
+isolate-0x11c08e10000-50209-v8.log: ticks 410 busy 0 (guest 0) idle-path 410 waiting 0 code events 75148
+isolate-0x11c095b0000-50209-v8.log: ticks 135517 busy 33393 (guest 20503) idle-path 1417 waiting 100707 code events 75688
+isolate-0x11c095d0000-50209-v8.log: ticks 129372 busy 0 (guest 0) idle-path 839 waiting 128533 code events 2548
+isolate-0x11c09f30000-50209-v8.log: ticks 134573 busy 30007 (guest 18447) idle-path 1069 waiting 103497 code events 75719
+isolate-0x11c144b0000-50209-v8.log: ticks 10 busy 0 (guest 0) idle-path 10 waiting 0 code events 2582
+isolate-0x11c14ef0000-50209-v8.log: ticks 8 busy 0 (guest 0) idle-path 8 waiting 0 code events 2581
+isolate-0x11c15250000-50209-v8.log: ticks 12 busy 0 (guest 0) idle-path 12 waiting 0 code events 2581
+isolate-0x11c168b0000-50209-v8.log: ticks 8 busy 0 (guest 0) idle-path 8 waiting 0 code events 2580
+isolate-0x13400fc0000-50210-v8.log: ticks 8 busy 0 (guest 0) idle-path 8 waiting 0 code events 2564
+isolate-0x13c00f90000-50208-v8.log: ticks 21 busy 0 (guest 0) idle-path 21 waiting 0 code events 3621
+
+vCPU busy ticks: 141573
+ 28.3%  guest code: body, user turbofan
+ 18.0%  core: block interpreter
+ 17.1%  guest code: body, kernel turbofan
+  6.0%  guest code: entry (first instruction), user
+  5.2%  guest code: entry (first instruction), kernel
+  4.7%  core: dispatcher, Jit::miss, xmiss
+  3.7%  native: Google Chrome for Testing Framework
+  3.3%  guest code: body, user liftoff
+  2.8%  core: interpreter and helper bodies
+  1.6%  core: TLB miss, walk
+  1.4%  native: libsystem_kernel.dylib
+  1.4%  unresolved
+  1.4%  core: compile, install, sync
+  1.3%  core: helpers' entry
+  1.3%  guest code: body, kernel liftoff
+  1.0%  core: run loop, devices
+  0.4%  core: other
+  0.4%  core: allocator, std
+  0.2%  V8 builtins
+  0.2%  host JS, V8 code
+  0.1%  native: libsystem_platform.dylib
+  0.0%  native: libdyld.dylib
+  0.0%  native: libsystem_pthread.dylib
+  0.0%  native: libsystem_c.dylib
+  0.0%  native: libsystem_malloc.dylib
+  0.0%  native: libdispatch.dylib
+
+top 30 functions (busy vCPU ticks):
+ 61.22%  (guest code)
+ 14.09%  _RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp5block3hotNtNtB6_3mmu3MmuKb0_NCINvNtB6_3jit9interpretBP_Es_0EB6_
+  2.33%  _RNvNtCskfrUJRn6BTh_12waarm64_core3jit5steps
+  1.26%  jit_exec_mmu
+  1.08%  _RNvMs3_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_3Jit4miss
+  1.07%  _RNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB5_5Cache4miss
+  1.03%  xmiss_el0
+  0.90%  _RINvNtCskfrUJRn6BTh_12waarm64_core3jit9interpretNtNtB4_3mmu3MmuEB4_
+  0.64%  _RNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB5_5Cache9count_out
+  0.52%  _RNvNtCskfrUJRn6BTh_12waarm64_core3mmu4walk
+  0.51%  _RNvMs2_NtCskfrUJRn6BTh_12waarm64_core3mmuNtB5_3Mmu4miss
+  0.48%  _RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp5block3hotNtNtB6_3mmu3MmuKb1_NCINvNtB6_3jit9interpretBP_E0EB6_
+  0.48%  _RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp4ldst4execNtNtB6_3mmu3MmuEB6_
+  0.46%  _RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm7run_cpu
+  0.40%  _RNvMs2_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_5Table4sync
+  0.37%  _RNCNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB7_5Cache4miss0Bb_
+  0.37%  _RNvXs3_NtCskfrUJRn6BTh_12waarm64_core3mmuNtB5_3MmuNtB5_3Bus7read_el
+  0.33%  _RNvMs4_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_9PageIndex4file
+  0.28%  _RNvXs3_NtCskfrUJRn6BTh_12waarm64_core3mmuNtB5_3MmuNtB5_3Bus8write_el
+  0.26%  _RNvNtNtCskfrUJRn6BTh_12waarm64_core2vm8parallel9fast_exit
+  0.25%  xmiss_el1
+  0.24%  _RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb4fill
+  0.21%  _RNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB5_5Cache7slot_in
+  0.18%  _RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm10handle_par
+  0.17%  _RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp4ldst6singleNtNtB6_3mmu3MmuEB6_
+  0.16%  _RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb8flush_ng
+  0.15%  _RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb8flush_va
+  0.14%  Builtin:LoadGlobalIC
+  0.13%  _RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp5block3runNtNtB6_3mmu3MmuEB6_
+  0.12%   http://127.0.0.1:51611/web/core.ts:71:31
+
+windows of 20 s: entry / interp / guest body / other, % of busy
+    0 s  n= 16225    5.7  31.1  35.6  27.6
+   20 s  n= 19011    9.3  22.7  43.0  25.0
+   40 s  n= 14752   10.2  17.8  51.7  20.2
+   60 s  n= 12190   12.8  14.4  53.7  19.1
+   80 s  n= 16231   12.0  17.7  52.3  18.0
+  100 s  n=  9700   13.7  11.6  54.1  20.5
+  120 s  n= 22304   11.3  17.3  52.5  18.8
+  140 s  n=  7737   15.3  10.2  53.8  20.6
+  160 s  n= 16410   12.3  15.8  54.9  17.0
+  180 s  n=  6510   15.7   7.4  56.8  20.0
+  200 s  n=   591   11.3   9.3  56.7  22.7
+
+inclusive: busy vCPU ticks with the function on the sampled stack (% of busy; then by the pc's category, % of busy)
+  1.47%  slow arm: jit_exec_span (a group's span)  [core: interpreter and helper bodies 0.89; core: helpers' entry 0.49; native: Google Chrome for Testing Framework 0.04; core: TLB miss, walk 0.03; unresolved 0.02]
+  2.76%  jit_exec_mmu, not under a span (single helper calls)  [core: helpers' entry 0.86; core: TLB miss, walk 0.81; core: interpreter and helper bodies 0.74; core: run loop, devices 0.28; native: libsystem_kernel.dylib 0.03]
+  0.00%  jit_exec_flat
+  4.23%  any helper export (jit_exec_*)  [core: interpreter and helper bodies 1.62; core: helpers' entry 1.35; core: TLB miss, walk 0.84; core: run loop, devices 0.28; native: Google Chrome for Testing Framework 0.05]
+  1.25%  Mmu::miss (TLB miss, walk, fill)  [core: TLB miss, walk 1.23; native: libsystem_kernel.dylib 0.02; native: Google Chrome for Testing Framework 0.00]
+  0.52%  mmu::walk  [core: TLB miss, walk 0.52; native: libsystem_kernel.dylib 0.00]
+  0.01%  take_exception  [core: interpreter and helper bodies 0.01]
+  0.00%  exception_par
+  0.00%  take_irq
+  4.51%  Jit::miss  [core: block interpreter 1.52; core: dispatcher, Jit::miss, xmiss 1.08; core: compile, install, sync 1.00; core: other 0.40; core: allocator, std 0.17]
+ 89.25%  jit::steps (dispatcher, inclusive: everything under it)  [guest code: body, user turbofan 27.50; core: block interpreter 17.82; guest code: body, kernel turbofan 16.72; core: dispatcher, Jit::miss, xmiss 4.34; guest code: entry (first instruction), kernel 3.73]
+ 16.96%  interpret (block interpreter, inclusive)  [core: block interpreter 16.10; core: interpreter and helper bodies 0.45; core: TLB miss, walk 0.24; native: libsystem_kernel.dylib 0.08; native: Google Chrome for Testing Framework 0.05]

@@ -1,0 +1,138 @@
+{
+ "loop54": {
+  "busyTicks": 155025,
+  "categories": {
+   "guest code: body, user turbofan": 26.5,
+   "core: block interpreter": 17.5,
+   "guest code: body, kernel turbofan": 16.6,
+   "guest code: entry (first instruction), user": 6.6,
+   "guest code: entry (first instruction), kernel": 6.1,
+   "core: dispatcher, Jit::miss, xmiss": 4.4,
+   "guest code: body, user liftoff": 3.9,
+   "native: Google Chrome for Testing Framework": 3.6,
+   "core: interpreter and helper bodies": 2.8,
+   "core: helpers' entry": 1.8,
+   "native: libsystem_kernel.dylib": 1.7,
+   "unresolved": 1.6,
+   "guest code: body, kernel liftoff": 1.6,
+   "core: TLB miss, walk": 1.6,
+   "core: compile, install, sync": 1.3,
+   "core: run loop, devices": 0.9,
+   "core: other": 0.4,
+   "core: allocator, std": 0.4,
+   "host JS, V8 code": 0.2,
+   "V8 builtins": 0.2,
+   "native: libsystem_platform.dylib": 0.2,
+   "native: libsystem_pthread.dylib": 0.0,
+   "native: libdyld.dylib": 0.0,
+   "native: libsystem_malloc.dylib": 0.0,
+   "native: libsystem_c.dylib": 0.0,
+   "(guest code)": 61.41
+  }
+ },
+ "loop111": {
+  "busyTicks": 141573,
+  "categories": {
+   "guest code: body, user turbofan": 28.3,
+   "core: block interpreter": 18.0,
+   "guest code: body, kernel turbofan": 17.1,
+   "guest code: entry (first instruction), user": 6.0,
+   "guest code: entry (first instruction), kernel": 5.2,
+   "core: dispatcher, Jit::miss, xmiss": 4.7,
+   "native: Google Chrome for Testing Framework": 3.7,
+   "guest code: body, user liftoff": 3.3,
+   "core: interpreter and helper bodies": 2.8,
+   "core: TLB miss, walk": 1.6,
+   "native: libsystem_kernel.dylib": 1.4,
+   "unresolved": 1.4,
+   "core: compile, install, sync": 1.4,
+   "core: helpers' entry": 1.3,
+   "guest code: body, kernel liftoff": 1.3,
+   "core: run loop, devices": 1.0,
+   "core: other": 0.4,
+   "core: allocator, std": 0.4,
+   "V8 builtins": 0.2,
+   "host JS, V8 code": 0.2,
+   "native: libsystem_platform.dylib": 0.1,
+   "native: libdyld.dylib": 0.0,
+   "native: libsystem_pthread.dylib": 0.0,
+   "native: libsystem_c.dylib": 0.0,
+   "native: libsystem_malloc.dylib": 0.0,
+   "native: libdispatch.dylib": 0.0,
+   "(guest code)": 61.22,
+   "slow arm: jit_exec_span (a group's span)  [core: interpreter and helper bodies 0.89; core: helpers' entry 0.49; native: Google Chrome for Testing Framework 0.04; core: TLB miss, walk 0.03; unresolved 0.02]": 1.47,
+   "jit_exec_mmu, not under a span (single helper calls)  [core: helpers' entry 0.86; core: TLB miss, walk 0.81; core: interpreter and helper bodies 0.74; core: run loop, devices 0.28; native: libsystem_kernel.dylib 0.03]": 2.76,
+   "any helper export (jit_exec_*)  [core: interpreter and helper bodies 1.62; core: helpers' entry 1.35; core: TLB miss, walk 0.84; core: run loop, devices 0.28; native: Google Chrome for Testing Framework 0.05]": 4.23,
+   "Mmu::miss (TLB miss, walk, fill)  [core: TLB miss, walk 1.23; native: libsystem_kernel.dylib 0.02; native: Google Chrome for Testing Framework 0.00]": 1.25,
+   "mmu::walk  [core: TLB miss, walk 0.52; native: libsystem_kernel.dylib 0.00]": 0.52,
+   "take_exception  [core: interpreter and helper bodies 0.01]": 0.01,
+   "Jit::miss  [core: block interpreter 1.52; core: dispatcher, Jit::miss, xmiss 1.08; core: compile, install, sync 1.00; core: other 0.40; core: allocator, std 0.17]": 4.51,
+   "jit::steps (dispatcher, inclusive: everything under it)  [guest code: body, user turbofan 27.50; core: block interpreter 17.82; guest code: body, kernel turbofan 16.72; core: dispatcher, Jit::miss, xmiss 4.34; guest code: entry (first instruction), kernel 3.73]": 89.25,
+   "interpret (block interpreter, inclusive)  [core: block interpreter 16.10; core: interpreter and helper bodies 0.45; core: TLB miss, walk 0.24; native: libsystem_kernel.dylib 0.08; native: Google Chrome for Testing Framework 0.05]": 16.96
+  }
+ },
+ "groups": {
+  "TurboFan bodies": {
+   "loop54": 43.1,
+   "loop111": 45.4
+  },
+  "block interpreter": {
+   "loop54": 17.5,
+   "loop111": 18.0
+  },
+  "entries at a function's first instruction": {
+   "loop54": 12.7,
+   "loop111": 11.2
+  },
+  "Liftoff bodies": {
+   "loop54": 5.5,
+   "loop111": 4.6
+  },
+  "dispatcher, Jit::miss, xmiss": {
+   "loop54": 4.4,
+   "loop111": 4.7
+  },
+  "helpers (bodies + entry)": {
+   "loop54": 4.6,
+   "loop111": 4.1
+  },
+  "TLB miss, walk": {
+   "loop54": 1.6,
+   "loop111": 1.6
+  },
+  "compile, install, sync": {
+   "loop54": 1.3,
+   "loop111": 1.4
+  },
+  "run loop, devices": {
+   "loop54": 0.9,
+   "loop111": 1.0
+  },
+  "native (Chrome, libsystem_*)": {
+   "loop54": 5.5,
+   "loop111": 5.2
+  },
+  "other core, allocator, V8, unresolved": {
+   "loop54": 2.8,
+   "loop111": 2.6
+  }
+ },
+ "units": {
+  "busyVcpuS_prof": 200.85,
+  "interpretedStepNs": 10.6,
+  "compiledStepNs_guestCode": 1.3,
+  "dispatchNs_stepsSelf": 30.8,
+  "spanCallNs": 96.1,
+  "spanInsnNs": 26.1,
+  "singleHelperCallNs": 101.2,
+  "helperInsnNs_all": 50.5,
+  "tlbMissInHelpersNs": 72.5,
+  "note": "ns from the prof session: share x busy vCPU-seconds (96.61 G steps / 481 busy MIPS) / the diag session counts (counts/report.txt); busyVcpuS_prof in s"
+ },
+ "bounds": {
+  "row41_missedSlowArmCalls": 23224734,
+  "row41_nonTlbNsPerSingleCall": 71.5,
+  "row42_afAndWriteFaults": 304864,
+  "spansWithoutMiss": 29454647
+ }
+}

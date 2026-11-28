@@ -10338,3 +10338,91 @@ loop 108 (another session) 697-706 / 625-633 / 7,564-7,712 after and 738-747 / 6
 is the same, the wall time 21-30 s under loop 108's before and 11-20 s over its after, inside the ~8% the host moves
 runs across sessions; the changes add one Chromium launch to tests/serve.test.ts (~0.35 s) and one listener a
 `/target` request.
+
+## PERF loop 111: Firefox's pages session attributed again on today's tree (2026-11-28)
+
+Queue row 40: every busy-time share the queue ranked by was PERF loop 54's, taken at 16-block regions before loops
+64-94. PERF loop 54's method again on b3eb4541 (ABI 74): one pages session with the normal core under V8's `--prof`,
+one with a diagnostic core for the counts (loop 54's dispatcher slots ported, plus the slow arms' helpers and the
+aborts by fault status). M4, macOS 26.6.2, Chrome for Testing 158.0.8127.88, from `pages.waarm64snap`
+(`bench/gpu/ab-mac.sh`, one session each). **The split barely moved: TurboFan bodies 45.4% (43.1), the block
+interpreter 18.0% (17.5) for 3.5% of the steps, entries 11.2% (12.7). Row 41's slow-arm helpers are 4.2% of busy time,
+but only 23.2 M of their 85.5 M calls met a TLB miss: filling those bounds row 41 at ~0.8% (≤ 1.9%). 96% of the span
+calls (29.5 M, ~1.4%) ran with the page in the TLB, and the dispatcher's own 31 ns a dispatch is 2.3%: two new rows.**
+Data: `bench/boot/results/perf111/` (README; the vCPUs' logs, xz, re-derive `attr.txt`).
+
+**The sessions.** Prof: 96.6 G steps, 3.40 G interpreted (3.51%; loop 54 3.66%), 151.9 M dispatches (162.2 M), 2,692
+modules, 119 MB of wasm, 481 busy MIPS, so ~201 busy vCPU-seconds; 141,573 busy vCPU ticks (155,025), ~1.4 ms a tick.
+Diagnostic: 96.7 G steps, 466 busy MIPS, Firefox's starts and loads 70.4 s (72.8 under `--prof`). The vCPU workers'
+CPU 270 s in the diagnostic session, 313 under `--prof`: shares from the profile, counts from the diagnostic run.
+
+**Where a busy vCPU's time goes** (`prof-attr.mjs.txt`, loop 54's categories unchanged: loop 54's logs give its
+`attr.txt` again to the tenth), % of busy vCPU ticks:
+
+| | loop 54 (2026-11-22, 16-block regions) | loop 111 | moved by |
+|---|---|---|---|
+| TurboFan bodies (user / kernel) | 43.1 (26.5 / 16.6) | **45.4** (28.3 / 17.1) | what the others gave up |
+| the block interpreter | 17.5 | **18.0** | its steps −4% a session, each 9.9 → 10.6 ns |
+| entries at a function's first instruction (user / kernel) | 12.7 (6.6 / 6.1) | **11.2** (6.0 / 5.2) | likely 64-block regions (more transfers stay inside a function) and loop 74's entries at members |
+| Liftoff bodies | 5.5 | 4.6 | 4% fewer modules (2,812 → 2,692); not split further |
+| the dispatcher, `Jit::miss`, `xmiss` | 4.4 | 4.7 | dispatches −6%, `jit::steps` alone 2.2 → 2.3% (31 ns a dispatch both times) |
+| helpers (bodies, entries) | 4.6 (2.8, 1.8) | 4.1 (2.8, 1.3) | loop 74's one decode; loop 73's sibling fill |
+| the TLB's miss and walk | 1.6 | 1.6 | loop 73: 21% fewer misses, `Mmu::miss` inclusive 1.35 → 1.25 |
+| compile, install, sync | 1.3 | 1.4 | |
+| the run loop, devices | 0.9 | 1.0 | |
+| native (Chrome's framework, libsystem) | 5.5 | 5.2 | |
+| the rest (core other, allocator, V8, unresolved) | 2.8 | 2.6 | |
+
+The 20 s windows run as loop 54's (the interpreter 31% of the first 20 s, 7-18% after 60 s). The loops since moved
+compiled code's own share by ~2 points out of the entries and Liftoff, and nothing else past the session's ~1% floor:
+regions of 64 blocks (0793f714) and loops 64-69 settled the constants, 71 and 94 changed emission time only, 72-73
+took 21% of the TLB's misses and 8% of the helper instructions, 74 added entries at members (−1.4% on `node`), and none
+touched the interpreter, whose share stays the largest outside compiled code. Its cycle with compiled code (counts,
+loop 54's slots): 151.7 M dispatches, 123.8 M (81.6%; 81.7) after the interpreter stopped before a compiled block,
+10.2 M (6.7%) after an exit, 2.1 M after a chunk's end, 11.3 M after a compiled block with its successor in the jump
+cache and 3.3 M through `Jit::miss` (9.6%; 9.7); compiled code went to interpreted code 126.9 M times (134.5 M), 143.3
+M interpreted runs of 23.6 steps each (151.4 M of 23).
+
+**Unit costs today** (share × 201 busy vCPU-seconds / the diagnostic session's count): an interpreted step 10.6 ns,
+a compiled one 1.3 ns; a dispatch 31 ns (`jit::steps`' own ticks); a helper instruction 51 ns (60 in loop 54); a TLB
+miss with its walk in a helper 72 ns (the TLB category's ticks under the helpers, 0.84%, over their 23.3 M misses;
+loop 54's 68).
+
+**Row 41: the slow arms' helpers** (`jit_exec_span` for a group's cold arm, `jit_exec_mmu` for a single access's and
+every other helper instruction; inclusive ticks, the helper anywhere on the stack):
+
+| | calls | instructions | with a TLB miss | share of busy | a call |
+|---|---|---|---|---|---|
+| `jit_exec_span` | 30.7 M (1.0 M of one instruction; 0.17 M stopped early) | 113.3 M (3.7 a call) | **1.26 M (4.1%)**, 1.31 M misses | 1.47% (pc: helper bodies 0.89, entries 0.49, TLB 0.03) | **96 ns** (26 an instruction) |
+| `jit_exec_mmu` outside a span | 54.8 M (8.0 M not retired: exits) | 54.8 M | **22.0 M (40%)**, 22.0 M misses | 2.76% (pc: entries 0.86, TLB 0.81, bodies 0.74, run loop and devices 0.28) | **101 ns** |
+| loop 54, the same profile's | | | | span 1.59%, singles 3.18% | |
+
+So a data TLB miss in compiled code is almost always a single access's fallback, and the span's cold arm almost never
+misses the TLB. Filling the miss and running the fast arm saves what the helper does past the walk: at the singles'
+average of that (71 ns: their 2.76% less the walk's 0.81%, over 54.8 M calls), 23.2 M calls are 1.66 s, **0.8% of busy
+time, before the fill's own call** (~0.6% with 15-30 ns for it); 1.9% only if every single call's time past the walk
+were a missed one's. At the floor: the row's own count (which misses are fillable: RAM, permitted, inside one page)
+decides whether to build.
+
+**Row 42: aborts by fault status** (the parallel run loop's, 2.72 M exceptions in all): EL0 data aborts 522.9 K
+translation, **108.6 K access flag**, **187.2 K permission on a write**, none on a read; EL1's 10.6 K, **7.3 K**,
+**1.7 K**; EL0 instruction aborts 84.9 K, all translation. FEAT_HAFDBS would take the access-flag faults and the write
+faults on clean pages: ≤ 305 K a session. The core's side of a fault is nothing (`take_exception` 0.01% inclusive); its
+cost is the guest's handler and the round trip, which the profile can't split from other kernel code: at 2-5 K guest
+steps a fault (the session's 2.08 ns a step), **0.3-0.8%**, and 1.6% only at 10 K steps. The row's count is the steps
+a fault takes; the desktop under memory pressure is not measured here.
+
+**What the re-ranking leaves** (bounds past ~1% of busy time, each the whole share its mechanism could remove):
+- *The dispatcher's own work* (`jit::steps` 2.33% self, 31 ns × 152 M; 82% of the calls follow the interpreter, which
+  already hands over the next block's key): ≤ 2.3%, ~1.2% at half. New row 43; its count splits the 31 ns
+  (`fresh`, `enter`'s jump-cache probe, `xc_fill`, the TLB generation check, the call) with those `#[inline(never)]`
+  in a profiled core.
+- *Span cold arms with the page in the TLB* (29.5 M calls, 96 ns each): ≤ 1.4%. New row 44; its count is why the fast
+  arm's guard failed (the span crossing a page, the write array without the entry, a spill memory, a Device page, a
+  tag), one slot a reason, with row 41's core.
+- *The block interpreter* (18.0%) stays the largest share outside compiled code, its per-run bookkeeping
+  (`Cache::miss`, `count_out`, `slot_in`: 2.3% over 143 M runs, as loop 54's 2.2%) included; the threshold (loop 69) and
+  the decoded blocks' budget and slots (loops 1, 38) were measured since or recently, so no row without a new mechanism.
+
+Memory: none (nothing built; the diagnostic patch is in the results only). The tree is unchanged: no CI (docs and
+results only).

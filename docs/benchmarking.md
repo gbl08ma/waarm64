@@ -572,6 +572,13 @@ and energy (`bench/mac/procstat.c`, built there by `bench/run-mac.sh` and `bench
   each result's params.
 - **The helper histogram** (`jit_helper_report`, `web/counters.ts` `helperReport`): helper calls by
   instruction class, most frequent first; it says what to inline next.
+- **Where a busy vCPU's time goes, on the Mac** (V8's `--prof`; bench/boot/REPORT.md "PERF loop 111", the latest):
+  a pages session through `bench/gpu/ab-mac.sh` with `CHROMIUM_JS_FLAGS=--prof CHROMIUM_ARGS=--no-sandbox`, then
+  `bench/boot/results/perf111/prof-attr.mjs.txt` (renamed `.mjs`; `--top 30 --windows 20 --incl`) over the vCPU
+  isolates' logs, beside one diagnostic session for the counts the shares are divided by. The logs (~20 MB a vCPU)
+  land in the mirror's root (`~/waarm64-gpu-bench.noindex/isolate-*-v8.log`, the renderer's cwd: V8 prefixes
+  `isolate-<addr>-<pid>-` to `--logfile`, so it can't point elsewhere), outside the runs' output directories, which
+  `mac-leftovers.sh` doesn't report: move them back with `rsync --remove-source-files` after the session.
 - **PC sampling** (`web/sampler-worker.ts`, `node bench/boot/profile.ts`): reads `Counters.pc` every
   20 µs beside the vCPU worker; symbolized with `System.map` (user space as one bucket). The PC is
   published once per chunk, so its resolution is a chunk (32K steps): coarse under the JIT. A chunk also ends
