@@ -1058,9 +1058,15 @@ assuming load: that hang came one at a time.
 The page tests' files each called `startServer()` (tools/serve.ts), each a dev server of its own that compiled the
 page's modules again. `scripts/ci.sh`, `scripts/ci-fast.sh` and `npm test` run `node --test` with
 `--test-global-setup=./tests/dev-server.ts`: one dev server (mode `test`) in the runner's process for the whole run,
-its port in `WAARM64_DEV_SERVER` for the files, where `startServer()` with its defaults (port 0, loopback, the
-repository, not hot reloading) returns it and its `close` leaves it serving. A file run alone, a topic script and
-any other port, host, root or `dev` start their own. Every test keeps the dev server's coverage (in-page imports,
+its port and root in `WAARM64_DEV_SERVER` (`<port>:<root>`) for the files, where `startServer()` with its defaults
+(port 0, loopback, the repository, not hot reloading) returns it and its `close` leaves it serving. A file run alone, a
+topic script, any other port, host, root or `dev`, and another checkout's tools/serve.ts (bench/ab.ts's arms, should a
+test start one: every process the files start inherits the variable) start their own. What one file's request does
+stays that file's: in mode `test` the client shows no error overlay (Vite sends a failed transform to every page the
+server has; the console gets it instead), and a file under `target/` that can't be read after its stat fails its own
+request, logged with its URL (sirv's stream had no `error` listener: an exception in the runner, the request hanging).
+The server compiles each module once a run and watches nothing, so a run in a tree edited while it runs mixes old and
+new modules; CI runs at a fixed commit (a checkout nobody edits) for that reason as for every other step's. Every test keeps the dev server's coverage (in-page imports,
 harness pages, modules as written). PERF loop 108 (bench/boot/REPORT.md): a file's first page load 1.5 → 0.43 s, its
 Node CPU and RSS halved; `ci.sh` 747/738 → 706/702 s, its peak 8.9-9.1 → 7.6-7.7 GiB.
 

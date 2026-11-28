@@ -10294,3 +10294,47 @@ serving, another port or the hot-reloading server is its own) fails with the sha
 "after" run failed tests/clock.test.ts's wall-clock bound (5 ms between two reads on a loaded host), now bracketed by
 the wall clock read before and after. #169 is closed: the bundle's remaining prize (Chromium's ~1 s a load) needs
 the in-page imports and harness pages reworked for a bundle, out of proportion to it.
+
+## PERF loop 110: the review of the tests' shared dev server fixed (2026-11-28)
+
+Queue row 39: the out-of-context review of loop 108's shared dev server (`review/test-dev-server`, ff63ba42, four
+findings). Dev VM, Chromium 155 headless. Data: `results/perf110/ci.json`. Three held, one answered; each held one has
+its test in tests/serve.test.ts, seen failing before its fix, both alone and under the global setup (the run's
+server), and seen failing again with the fix taken out.
+
+1. **Held: Vite's error overlay over every file's pages.** A failed transform goes to every page connected to the
+   server (`logError` sends `{type: 'error'}` on the HMR channel), and the client served in mode `test` had
+   `enableOverlay = true`, so with one server a run one file's broken module covered every other running file's
+   pages. Fixed: `server.hmr.overlay: false` in mode `test` (vite.config.ts; the client logs the error on the console
+   instead). Test "an error in one page's module puts no overlay over the server's other pages" (Chromium, a server of
+   its own so the error reaches no other file): a page connected, a module importing a missing file fetched (500),
+   then the console's message and no `vite-error-overlay`. Before the fix (and planted back): "the error overlay
+   covers the page".
+2. **Held: a read error under `target/` an exception in the runner, the request hanging.** sirv stats, then pipes
+   `fs.createReadStream` with no `error` listener. Fixed: a middleware ahead of sirv (`readErrors`) listens for the
+   response's `pipe` and ends a failed read by destroying the response, logged with its URL (`dev server:
+   /target/…: EACCES …`). The HEAD test's unreadable file now also gets a GET, which must fail within 10 s and not be a
+   200. Before: alone, the file's hook got the EACCES as an uncaught exception; under the global setup the GET hung
+   its 10 s and the runner printed "A resource generated asynchronous activity after the test ended … caught by the
+   test runner" without the file, exactly the review's scenario.
+3. **Answered: modules compiled once a run, mixed after an edit during it.** True, and not new in kind: before loop
+   108 each file's server also compiled lazily, so a file's own pages mixed modules read before and after an edit,
+   and every Node-side import (each file's `web/*.ts` at its start), the wasm built at the run's start and the test
+   files themselves are read at different times anyway. A run's result belongs to a commit only in a tree nobody
+   edits while it runs, which is how CI is run (a checkout nobody edits during the run).
+   Watching (`watch` with invalidation) would cost the watcher over the repository for no such guarantee. Written in
+   docs/testing.md "The shared dev server".
+4. **Held (latent): the variable reaches every descendant, whatever tree it imports.** `WAARM64_DEV_SERVER` is now
+   `<port>:<root>` (tools/serve.ts `sharedValue`), and `startServer()` takes the shared server only when that root is
+   its own, so another checkout's tools/serve.ts (bench/ab.ts's two arms) starts its own server. The shared-server
+   test sets another root and expects a server of its own; with the root check taken out (planted) it fails
+   "another tree's startServer() was the run's server".
+
+The notes: vite.config.ts's comment on pre-bundling says what runs now; the global teardown closes the server once
+(it ran twice on a SIGTERM, harmless).
+
+**Loop 108's gain kept.** `scripts/ci.sh` at the change: 717 s wall, the JS step 645 s, peak 7,596 MiB, 0 failures;
+loop 108 (another session) 697-706 / 625-633 / 7,564-7,712 after and 738-747 / 666-673 / 8,856-9,075 before. The peak
+is the same, the wall time 21-30 s under loop 108's before and 11-20 s over its after, inside the ~8% the host moves
+runs across sessions; the changes add one Chromium launch to tests/serve.test.ts (~0.35 s) and one listener a
+`/target` request.

@@ -14,12 +14,17 @@ export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CONFIG = `${ROOT}vite.config.ts`;
 
 /**
- * The port of a dev server a test run shares (tests/dev-server.ts, node --test's global setup in scripts/ci.sh,
- * scripts/ci-fast.sh and `npm test`): set, a test file's `startServer()` is that server, already listening, and its
- * `close` leaves it running. One server's modules compiled once for the run instead of once a file (PERF loop 108,
- * bench/boot/REPORT.md: the page's first load 1.5 s → 0.43 s a file, ~225 MiB less a file running).
+ * A dev server a test run shares (tests/dev-server.ts, node --test's global setup in scripts/ci.sh,
+ * scripts/ci-fast.sh and `npm test`), as `<port>:<root>` (`sharedValue`): set, a test file's `startServer()` over that
+ * root is that server, already listening, and its `close` leaves it running. Every process the files start inherits
+ * it, so the root is in it: another checkout's tools/serve.ts (bench/ab.ts's arms) starts its own. One server's modules
+ * compiled once for the run instead of once a file (PERF loop 108, bench/boot/REPORT.md: the page's first load 1.5 s →
+ * 0.43 s a file, ~225 MiB less a file running).
  */
 export const SHARED_SERVER = 'WAARM64_DEV_SERVER';
+
+/** `SHARED_SERVER`'s value for a dev server over this repository listening on `port`. */
+export const sharedValue = (port: number) => `${port}:${ROOT}`;
 
 /** The page (docs/frontend.md): served at the root. */
 export const APP = '/';
@@ -31,8 +36,8 @@ export const APP = '/';
  * server). Closing the server closes Vite's too.
  */
 export async function startServer(port = 0, host = '127.0.0.1', root = ROOT, { dev = false } = {}): Promise<Server> {
-  const shared = process.env[SHARED_SERVER];
-  if (shared && root === ROOT && !dev && port === 0 && host === '127.0.0.1') return sharedServer(Number(shared));
+  const shared = /^(\d+):(.*)$/s.exec(process.env[SHARED_SERVER] ?? '');
+  if (shared && shared[2] === ROOT && root === ROOT && !dev && port === 0 && host === '127.0.0.1') return sharedServer(Number(shared[1]));
   if (!root.endsWith(sep)) root += sep;
   const quiet = { logLevel: dev ? 'info' : 'warn', clearScreen: false } as const;
   if (root === ROOT) {

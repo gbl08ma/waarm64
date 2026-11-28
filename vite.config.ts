@@ -132,6 +132,21 @@ const headOnly = (dir: string, headers: () => OutgoingHttpHeaders) => (req: Inco
 const CONTENT_TYPES: Record<string, string> = { '.wasm': 'application/wasm', '.json': 'application/json', '.js': 'text/javascript' };
 
 /**
+ * A read error of a file sirv serves (unreadable, removed or cut short after its stat) fails that response: sirv pipes
+ * the file with no `error` listener, so it was an exception in the server's process (a test run's shared server is in
+ * the runner's: the request hung and the error landed unattributed). Logged with its URL.
+ */
+const readErrors = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+  res.once('pipe', (src) =>
+    src.once('error', (e: Error) => {
+      console.error(`dev server: /target${req.url}: ${e.message}`);
+      res.destroy();
+    }),
+  );
+  next();
+};
+
+/**
  * The dev server's `/`: the page, which is web/app/ in the repository. And target/ (the guest images, the binaries) as
  * plain files, with range requests, ahead of Vite's own handling, which takes a file without an extension (a kernel's
  * `Image`) for a module.
@@ -141,6 +156,7 @@ const rootPage = (): Plugin => ({
   configureServer(server) {
     const headers = () => server.config.server.headers ?? {};
     server.middlewares.use('/target', headOnly(`${ROOT}target`, headers));
+    server.middlewares.use('/target', readErrors);
     server.middlewares.use('/target', sirv(`${ROOT}target`, { dev: true, dotfiles: false, setHeaders: (res) => { for (const [k, v] of Object.entries(headers())) res.setHeader(k, v as string); } }));
     server.middlewares.use((req, res, next) => {
       const url = new URL(req.url ?? '/', 'http://x');
@@ -197,13 +213,15 @@ export default defineConfig(({ command, mode }) => ({
   plugins: [plainGzip(), svelte({ compilerOptions: { runes: true, discloseVersion: false, ...(mode === 'test' ? { dev: false, hmr: false } : {}) } }), stamp(), about(), coreSize(), rootPage(), demosPage(), nodeModules()],
   resolve: mode === 'test' ? { conditions: ['module', 'browser', 'production'] } : {},
   worker: { format: 'es', plugins: () => [coreSize(), nodeModules()], rollupOptions: { output: { assetFileNames } } },
-  // No pre-bundling: the few packages the page uses are ES modules, and every test process runs its own dev server (a
-  // shared cache directory would race). Svelte's plugin adds Svelte unless it is excluded.
+  // No pre-bundling: the few packages the page uses are ES modules, and dev servers run side by side (a test run's
+  // shared one, the topic scripts' and benchmarks' own; a shared cache directory would race). Svelte's plugin adds Svelte unless it is excluded.
   optimizeDeps: { noDiscovery: true, include: [], exclude: ['svelte'] },
   server: {
     headers: { ...ISOLATION, 'Cache-Control': 'no-store' },
     // Mode `test` keeps Vite's client its connection (a page's CSS loads through the client, which would say on the
-    // console that it has none) but watches nothing, so nothing reloads.
+    // console that it has none) but watches nothing, so nothing reloads, and shows no error overlay: a failed transform
+    // goes to every page of the server, a run's shared one being every test file's (the client logs it instead).
+    hmr: mode === 'test' ? { overlay: false } : {},
     // The guest images and build outputs are many gigabytes: never watched.
     watch: mode === 'test' ? null : { ignored: ['**/target/**', '**/node_modules/**', '**/.git/**', '**/bench/results/**'] },
     fs: { strict: true, allow: [ROOT] },
