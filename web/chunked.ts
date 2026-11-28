@@ -42,21 +42,31 @@ export const STALL_MS = 20_000;
 /** Tries of a read whose connections stall (a failed or refused one isn't tried again: the guest's I/O error retries). */
 export const STALL_TRIES = 2;
 
+/** `fetchBytes`'s options: `headers` (a range), its stall bound, `signal` (aborts it), `accept` (the answer's headers). */
+export type FetchOptions = {
+  headers?: Record<string, string>;
+  stallMs?: number;
+  tries?: number;
+  signal?: AbortSignal;
+  /** Whether the answer is the one asked for, by its headers (a range of the file the read's validator names). */
+  accept?: (h: Headers) => boolean;
+};
+
 /**
- * `url`'s body (with `headers`: a range) if the answer's status is `ok`, else undefined (the network failed, another
- * status, or every try stalled). Bounded by progress, not by a total deadline: a slow server's read takes as long as
- * its bytes keep coming, and a connection that went quiet (the network lost without an error, which `fetch` would
- * wait out for good) doesn't hold the read, the block cache's fetch slots and the drain of a pause behind it.
+ * `url`'s body if the answer's status is `ok` (and `accept` takes it), else undefined (the network failed, another
+ * status, every try stalled, or `signal` aborted it). Bounded by progress, not by a total deadline: a slow server's read
+ * takes as long as its bytes keep coming, and a connection that went quiet (the network lost without an error, which
+ * `fetch` would wait out for good) doesn't hold the read, the block cache's fetch slots and the drain of a pause behind it.
  */
 export async function fetchBytes(
   url: string,
   ok: number,
-  headers?: Record<string, string>,
-  stallMs = STALL_MS,
-  tries = STALL_TRIES,
+  { headers, stallMs = STALL_MS, tries = STALL_TRIES, signal, accept }: FetchOptions = {},
 ): Promise<Uint8Array | undefined> {
-  for (let t = 0; t < tries; t++) {
+  for (let t = 0; t < tries && !signal?.aborted; t++) {
     const quiet = new AbortController();
+    const stop = () => quiet.abort();
+    signal?.addEventListener('abort', stop);
     let timer = setTimeout(() => quiet.abort(), stallMs);
     const progress = () => {
       clearTimeout(timer);
@@ -64,7 +74,7 @@ export async function fetchBytes(
     };
     try {
       const r = await fetch(url, { headers, signal: quiet.signal });
-      if (r.status !== ok) return void r.body?.cancel();
+      if (r.status !== ok || (accept && !accept(r.headers))) return void r.body?.cancel();
       if (!r.body) return new Uint8Array(0);
       progress();
       // Into one buffer of the length it says, as `arrayBuffer()` would (an encoded body: the parts, joined).
@@ -95,9 +105,10 @@ export async function fetchBytes(
       }
       return joined;
     } catch {
-      if (!quiet.signal.aborted) return undefined; // the network
+      if (!quiet.signal.aborted || signal?.aborted) return undefined; // the network, or aborted
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
     }
   }
   return undefined;
@@ -216,22 +227,27 @@ export function chunkedSource(url: string, get: SyncGet = xhrGet, chunked?: stri
     return last![1].subarray(off, off + len);
   };
   /** `readPiece` without blocking (`fetch`; the platform's digest). */
-  const readPieceAsync = async (i: number, off: number, len: number): Promise<Uint8Array | undefined> => {
+  const readPieceAsync = async (
+    i: number,
+    off: number,
+    len: number,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array | undefined> => {
     if (last?.[0] === i) return last[1].subarray(off, off + len);
-    const b = await fetchBytes(pieceUrl(i), 200);
+    const b = await fetchBytes(pieceUrl(i), 200, { signal });
     if (b?.length !== pieceLen(i) || (await sha256(b)) !== m.hashes[i]) return undefined;
     return checked(i, b)?.subarray(off, off + len);
   };
   return {
     size: m.size,
     manifest: m,
-    async readAsync(off, len) {
+    async readAsync(off, len, signal) {
       if (off < 0 || len < 0 || off + len > m.size) return undefined;
       const parts: Promise<Uint8Array | undefined>[] = [];
       for (let at = off; at < off + len;) {
         const i = Math.floor(at / m.piece);
         const n = Math.min(off + len, (i + 1) * m.piece) - at;
-        parts.push(readPieceAsync(i, at - i * m.piece, n));
+        parts.push(readPieceAsync(i, at - i * m.piece, n, signal));
         at += n;
       }
       const got = await Promise.all(parts);

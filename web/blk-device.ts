@@ -375,11 +375,13 @@ function liveImage(src: Source, base: Disk): LiveDisk['disk'] {
       if (!kept.has(k)) return false;
     return true;
   };
+  // A remote image's tables from what's held as it is (not through the guest's cache, never fetched).
+  const readKept = kept?.read?.bind(kept);
   const size = base.size;
   const examine = (): ReturnType<LiveImage['examine']> => {
     if (base.format === 'raw' || !base.allocation)
       return { kind: 'opaque', id: 'disk', size, why: 'raw', ...(kept ? { kept } : {}) };
-    const allocation = base.allocation((off, n) => (here(off, n) ? src.read(off, n) : undefined));
+    const allocation = base.allocation(readKept ?? ((off, n) => (here(off, n) ? src.read(off, n) : undefined)));
     return {
       kind: 'clusters',
       id: 'disk',

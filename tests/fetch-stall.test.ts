@@ -35,7 +35,7 @@ function serve(plan: (n: number) => { status?: number; parts: [number, number][]
 test('a connection that goes quiet is aborted and tried again', async () => {
   const tries = serve((n) => (n === 0 ? { parts: [[0, 1]], stall: true } : { parts: [[0, 2], [0, 3]] }));
   const t = performance.now();
-  const b = await fetchBytes('http://h/x', 206, undefined, 100);
+  const b = await fetchBytes('http://h/x', 206, { stallMs: 100 });
   assert.deepEqual([...(b ?? [])], [2, 2, 2, 2, 3, 3, 3, 3]);
   assert.equal(tries(), 2);
   assert.ok(performance.now() - t < 1000);
@@ -44,7 +44,7 @@ test('a connection that goes quiet is aborted and tried again', async () => {
 test('a slow server that keeps bringing bytes is waited for past the stall time', async () => {
   const tries = serve(() => ({ parts: Array.from({ length: 8 }, (_, i): [number, number] => [40, i]) }));
   const t = performance.now();
-  const b = await fetchBytes('http://h/x', 206, undefined, 100);
+  const b = await fetchBytes('http://h/x', 206, { stallMs: 100 });
   assert.equal(b?.length, 32);
   assert.equal(tries(), 1);
   assert.ok(performance.now() - t > 200, 'longer than the stall time in all');
@@ -52,9 +52,21 @@ test('a slow server that keeps bringing bytes is waited for past the stall time'
 
 test('every try stalled, or another status: no bytes (the guest gets an I/O error)', async () => {
   let tries = serve(() => ({ parts: [], stall: true }));
-  assert.equal(await fetchBytes('http://h/x', 206, undefined, 50, 3), undefined);
+  assert.equal(await fetchBytes('http://h/x', 206, { stallMs: 50, tries: 3 }), undefined);
   assert.equal(tries(), 3);
   tries = serve(() => ({ status: 404, parts: [[0, 1]] }));
-  assert.equal(await fetchBytes('http://h/x', 206, undefined, 50), undefined);
+  assert.equal(await fetchBytes('http://h/x', 206, { stallMs: 50 }), undefined);
   assert.equal(tries(), 1, 'a refusal is not tried again');
+});
+
+test('a read aborted by its signal stops at once, not tried again', async () => {
+  const tries = serve(() => ({ parts: [[0, 1], [200, 2]] }));
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 50);
+  const t = performance.now();
+  assert.equal(await fetchBytes('http://h/x', 206, { stallMs: 1000, signal: stop.signal }), undefined);
+  assert.ok(performance.now() - t < 150, 'it ended with the abort');
+  assert.equal(tries(), 1);
+  assert.equal(await fetchBytes('http://h/x', 206, { signal: stop.signal }), undefined, 'aborted before: no fetch');
+  assert.equal(tries(), 1);
 });

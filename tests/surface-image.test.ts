@@ -106,6 +106,32 @@ test('the tables: read once from a local image, from a remote one only where kep
   assert.deepEqual([ha.missing(), hc.held[0], hc.unknown[0], hc.unknown[128]], [tables - 1, 16, 0, 1024], 'the table read counted, the rest not examined');
 });
 
+test("a remote qcow2's tables for the map are read from what's kept directly: not through the guest's cache (its memory, its counts), never fetched", async () => {
+  const { bytes, l2At, cs } = qcow2(SIZE, 16, CLUSTERS);
+  const fetched: [number, number][] = [];
+  const src: Source = { size: bytes.length, read: (off, len) => (fetched.push([off, len]), readerOf(bytes)(off, len)) };
+  const [data, map] = [memFile(), memFile()];
+  const first = cachedSource(src, { block: cs, bytes: 64 * cs }, blockStore(data, map, bytes.length, cs, 256));
+  first.read(l2At.get(0)!, 8); // a session before kept the table's block
+  first.close?.();
+  const c = cachedSource(src, { block: cs, bytes: 64 * cs }, blockStore(data, map, bytes.length, cs, 256));
+  const ctx = { ram: () => [new Uint8Array(MiB)] } as unknown as Ctx;
+  const b = blk(ctx, c);
+  const surface = async () => ((await b.inspect!({ kind: 'disk-surface', disk: 0, cells: 8 })) as Extract<InspectAnswer, { kind: 'disk-surface' }>).surface;
+  const counts = () => [c.stats.hits, c.stats.misses, c.stats.requests, c.stats.store!.hits, fetched.length];
+  const before = counts();
+  assert.deepEqual([...(await surface()).layers[0].held], [32, 16, 16, 16], 'the table read from the store');
+  assert.deepEqual(counts(), before, "the guest's cache untouched, nothing fetched");
+  // A block the store holds but whose read falls short: not examined, and not fetched either.
+  const again = cachedSource(src, { block: cs, bytes: 64 * cs }, blockStore(data, map, bytes.length, cs, 256));
+  const b2 = blk(ctx, again);
+  data.truncate(0);
+  const n = fetched.length;
+  const s2 = ((await b2.inspect!({ kind: 'disk-surface', disk: 0, cells: 8 })) as Extract<InspectAnswer, { kind: 'disk-surface' }>).surface;
+  assert.equal(fetched.length, n, 'nothing fetched for the map');
+  assert.ok(s2.layers[0].unknown, 'its table not examined');
+});
+
 test('a URL image read offline from the blocks kept: the store map\'s slots as the store takes them; a qcow2\'s tables where kept', async () => {
   // Block 1 in slot 0, block 3 in slot 1; block 4 claims slot 1 again (not held), block 5 a slot past the data.
   const slots = keptSlots(Uint32Array.from([0, 1, 0, 2, 2, 9]), 2 * 4096 + 100, 5 * 4096 + 100, 4096);

@@ -127,9 +127,16 @@ export async function makeRoom() {
 export const cacheIdentity = (i: { chunked: string } | { url: string; size: number; validator: string }) =>
   'chunked' in i ? `chunked:${i.chunked}` : JSON.stringify({ url: i.url, size: i.size, validator: i.validator });
 
-/** The directory name for an image's identity (any string: a JSON of what identifies it). */
-export async function cacheKey(identity: string) {
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity)));
+/** The store's layout (`blockStore`'s files): a store of another is never read, as one of another block size. */
+const STORE_FORMAT = 1;
+
+/**
+ * The directory name for an image's identity (any string: a JSON of what identifies it) kept in `block`-byte slots: the
+ * map's slots are offsets in those, so a store written in other blocks is another directory.
+ */
+export async function cacheKey(identity: string, block: number) {
+  const named = `waarm64-cache ${STORE_FORMAT} ${block}\n${identity}`;
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(named)));
   return [...h.subarray(0, 16)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
@@ -390,7 +397,11 @@ export async function openBlockStore(key: string, size: number, block: number): 
   }
 }
 
-/** The store over its two files (memory files in the tests): `slots` blocks at most. */
+/**
+ * The store over its two files (memory files in the tests): `slots` blocks at most. `map` is a u32 a block (its slot
+ * plus one, 0: not held), then a u32 for the slot to reuse next once all are filled (so they're reused in the order
+ * they were filled across openings too; a hint: any value is safe).
+ */
 export function blockStore(
   data: SyncFile,
   mapFile: SyncFile,
@@ -399,32 +410,45 @@ export function blockStore(
   slots: number,
   close: () => void = () => {},
 ): BlockStore {
-  [data, mapFile] = [shortOnFull(data), shortOnFull(mapFile)]; // a refused write gives up, as a short one does, never throws into a read
+  [data, mapFile] = [shortOnFull(data), shortOnFull(mapFile)]; // a refused write gives up, as a short one does
   const blocks = Math.ceil(size / block);
   const map = new Uint32Array(blocks);
   mapFile.read(new Uint8Array(map.buffer, 0, Math.min(mapFile.getSize(), blocks * 4)), { at: 0 });
+  const lengthOf = (b: number) => Math.min(block, size - b * block);
+  const dataBytes = data.getSize();
   const owner = new Int32Array(slots).fill(-1);
   let used = 0;
   const dropped: number[] = [];
   for (let b = 0; b < blocks; b++) {
     const s = map[b] - 1;
     if (s < 0) continue;
-    if (s >= slots || owner[s] >= 0) {
-      map[b] = 0; // past a smaller budget, or a slot claimed twice: not held
+    if (s >= slots || owner[s] >= 0 || s * block + lengthOf(b) > dataBytes) {
+      map[b] = 0; // past a smaller budget, a slot claimed twice, or past the data (as `keptSlots`): not held
       dropped.push(b);
     } else {
       owner[s] = b;
       used = Math.max(used, s + 1);
     }
   }
-  let next = used % slots; // once full, slots are reused from here on
-  const lengthOf = (b: number) => Math.min(block, size - b * block);
+  const NEXT_AT = blocks * 4;
+  const nextBytes = new Uint32Array(1);
+  if (mapFile.getSize() >= NEXT_AT + 4) mapFile.read(new Uint8Array(nextBytes.buffer), { at: NEXT_AT });
+  let next = nextBytes[0] % slots; // once full, slots are reused from here on
   /** Writes block `b`'s map entry; false if the write fell short. */
   const entry = (b: number) => mapFile.write(new Uint8Array(map.buffer, b * 4, 4), { at: b * 4 }) === 4;
   // In the file too: a stale entry would claim its slot again in a later session, once another block holds it.
   for (const b of dropped) entry(b);
+  // A smaller budget's slots past it: space the cache would hold and not use.
+  if (dataBytes > slots * block) data.truncate(slots * block);
   const n = { reads: 0, writes: 0, ms: 0 };
   let gaveUp = false;
+  /** Block `b` not held any more (its slot read short): its entry cleared, so what is fetched for it is kept again. */
+  const forget = (b: number, s: number) => {
+    map[b] = 0;
+    owner[s] = -1;
+    if (!entry(b)) store.giveUp();
+  };
+  // Any other error of the files (a closed handle, the file gone) gives up too: never thrown into a read.
   const store: BlockStore = {
     active: () => !gaveUp,
     has: (b) => !gaveUp && map[b] > 0,
@@ -432,38 +456,49 @@ export function blockStore(
       if (gaveUp) return undefined;
       const s = map[b] - 1;
       if (s < 0) return undefined;
-      const t = performance.now();
-      const bytes = new Uint8Array(lengthOf(b));
-      const k = data.read(bytes, { at: s * block });
-      n.reads++;
-      n.ms += performance.now() - t;
-      return k === bytes.length ? bytes : undefined;
+      try {
+        const t = performance.now();
+        const bytes = new Uint8Array(lengthOf(b));
+        const k = data.read(bytes, { at: s * block });
+        n.reads++;
+        n.ms += performance.now() - t;
+        if (k === bytes.length) return bytes;
+        forget(b, s);
+      } catch {
+        store.giveUp();
+      }
+      return undefined;
     },
     put(b, bytes) {
       if (gaveUp || map[b] || bytes.length !== lengthOf(b)) return;
-      const t = performance.now();
-      let s: number;
-      if (used < slots) s = used++;
-      else {
-        s = next;
-        next = (next + 1) % slots;
-        const old = owner[s];
-        if (old >= 0) {
-          map[old] = 0;
-          owner[s] = -1;
-          if (!entry(old)) return store.giveUp();
+      try {
+        const t = performance.now();
+        let s: number;
+        if (used < slots) s = used++;
+        else {
+          s = next;
+          next = (next + 1) % slots;
+          const old = owner[s];
+          if (old >= 0) {
+            map[old] = 0;
+            owner[s] = -1;
+            if (!entry(old)) return store.giveUp();
+          }
+          if (mapFile.write(new Uint8Array(Uint32Array.of(next).buffer), { at: NEXT_AT }) !== 4) return store.giveUp();
           mapFile.flush();
         }
+        // A short write (the storage is full: Chromium's sync handles return a short count or throw
+        // `QuotaExceededError`, which `shortOnFull` makes a short count) gives up.
+        if (data.write(bytes, { at: s * block }) !== bytes.length) return store.giveUp();
+        data.flush();
+        owner[s] = b;
+        map[b] = s + 1;
+        if (!entry(b)) return store.giveUp();
+        n.writes++;
+        n.ms += performance.now() - t;
+      } catch {
+        store.giveUp();
       }
-      // A short write (the storage is full: Chromium's sync handles return a short count or throw `QuotaExceededError`,
-      // which `shortOnFull` makes a short count) gives up.
-      if (data.write(bytes, { at: s * block }) !== bytes.length) return store.giveUp();
-      data.flush();
-      owner[s] = b;
-      map[b] = s + 1;
-      if (!entry(b)) return store.giveUp();
-      n.writes++;
-      n.ms += performance.now() - t;
     },
     stats: () => ({ held: gaveUp ? 0 : owner.filter((b) => b >= 0).length, slots, ...n, gaveUp }),
     giveUp() {
@@ -476,11 +511,17 @@ export function blockStore(
         mapFile.flush();
         data.truncate(0);
         data.flush();
-      } catch {}
+      } catch {
+        // given up already: what's left of the files is unmapped
+      }
     },
     close() {
       stores.delete(store);
-      if (!gaveUp) mapFile.flush();
+      try {
+        if (!gaveUp) mapFile.flush();
+      } catch {
+        // the handle gone: its entries were written as they changed
+      }
       close();
     },
   };

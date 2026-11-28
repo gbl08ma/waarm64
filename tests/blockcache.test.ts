@@ -287,11 +287,141 @@ test("prefetch without a store: it stays a window ahead past the menu, so it nev
       await new Promise((r) => setTimeout(r, 40)); // the guest busy: the prefetch runs as far as it may
       const p = c.stats.prefetch!;
       assert.equal(p.window, AHEAD_START);
-      assert.ok(p.fetched <= i + 1 + AHEAD_START + 8, `${p.fetched} of the list fetched, the guest at ${i}`);
+      // Blocks: each list entry's piece is two.
+      assert.ok(p.fetched <= 2 * (i + 1 + AHEAD_START + 8), `${p.fetched} blocks of the list's pieces fetched, the guest at ${i}`);
     }
     await new Promise((r) => setTimeout(r, 1));
   }
   const twice = list.filter((b) => (times.get(b) ?? 0) > 1);
   assert.equal(twice.length, 0, `blocks of the list fetched again: ${twice.slice(0, 8).join(', ')}`);
   c.close?.();
+});
+
+/** A source whose fetches end when the test says (`next()`: the oldest one waiting), each logged as it starts. */
+function heldSource(size: number, bytes: Uint8Array) {
+  const started: { off: number; len: number; signal?: AbortSignal }[] = [];
+  const waiting: (() => void)[] = [];
+  const src: Source = {
+    size,
+    read: (off, len) => bytes.slice(off, off + len),
+    readAsync: async (off, len, signal) => {
+      started.push({ off, len, signal });
+      await new Promise<void>((go) => waiting.push(go));
+      return bytes.slice(off, off + len);
+    },
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 1));
+  return { src, started, next: async () => (waiting.shift()?.(), await tick(), await tick()), tick };
+}
+
+test("prefetch: the guest's place is how many blocks of the list it read, so one read far down it moves the window by one", async () => {
+  // A restored guest's first reads, or a boot that differs from the traced one, can be of a block late in the list:
+  // the window mustn't open to all the list before it.
+  const { AHEAD_START } = await import('../web/blockcache.ts');
+  const { blockStore } = await import('../web/diskcache.ts');
+  const { memFile } = await import('../web/overlay.ts');
+  const N = 1024, B = 4096;
+  const bytes = Uint8Array.from({ length: N * B }, (_, i) => (i * 7 + 3) & 0xff);
+  let blocks = 0;
+  const src: Source = { size: N * B, read: (off, len) => bytes.slice(off, off + len), readAsync: async (off, len) => {
+    blocks += len / B;
+    await new Promise((r) => setTimeout(r, 1));
+    return bytes.slice(off, off + len);
+  } };
+  const c = cachedSource(src, { block: B, bytes: 16 * B }, blockStore(memFile(), memFile(), N * B, B, N));
+  void c.prefetch(Array.from({ length: 500 }, (_, i) => i));
+  await new Promise((r) => setTimeout(r, 40));
+  const got = await c.readAsync!(400 * B, 10); // list index 400
+  assert.ok(got && Buffer.compare(got, bytes.subarray(400 * B, 400 * B + 10)) === 0);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(blocks <= 1 + AHEAD_START + 8, `${blocks} blocks fetched after one read at the list's 400th block`);
+  assert.equal(c.stats.prefetch!.window, AHEAD_START);
+  c.close?.();
+});
+
+test("prefetch's stats: a block pushed out before the guest read it isn't used, and needed the network; blocks, not list entries", async () => {
+  const B = 4096, N = 64;
+  const bytes = Uint8Array.from({ length: N * B }, (_, i) => (i * 11 + 1) & 0xff);
+  const src: Source = { size: N * B, read: (off, len) => bytes.slice(off, off + len), readAsync: async (off, len) => {
+    await new Promise((r) => setTimeout(r, 1));
+    return bytes.slice(off, off + len);
+  } };
+  const c = cachedSource(src, { block: B, bytes: 8 * B });
+  await c.prefetch([0, 2, 4, 6]);
+  await new Promise((r) => setTimeout(r, 20));
+  for (let b = 10; b < 18; b++) await c.readAsync!(b * B, 10); // off the list: the four pushed out
+  const before = c.stats.requests;
+  for (const b of [0, 2, 4, 6]) await c.readAsync!(b * B, 10);
+  assert.equal(c.stats.requests - before, 4, 'all four fetched again');
+  const p = c.stats.prefetch!;
+  assert.deepEqual([p.fetched, p.used, p.late], [4, 0, 4]);
+  c.close?.();
+  // A piece of two blocks (`span`): one list entry fetches two.
+  const wide = cachedSource({ ...src, span: (off, len) => [Math.floor(off / (2 * B)) * 2 * B, Math.ceil((off + len) / (2 * B)) * 2 * B] }, { block: B, bytes: 8 * B });
+  await wide.prefetch([4]);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(wide.stats.prefetch!.fetched, 2);
+  wide.close?.();
+});
+
+test("a guest's read of a block the prefetch has queued goes before the guest's fetches queued after it", async () => {
+  const B = 4096, N = 512;
+  const bytes = Uint8Array.from({ length: N * B }, (_, i) => (i * 3 + 7) & 0xff);
+  const h = heldSource(N * B, bytes);
+  const c = cachedSource(h.src, { block: B, bytes: 64 * B });
+  const reads: Promise<unknown>[] = [];
+  for (let b = 200; b < 208; b++) reads.push(c.readAsync!(b * B, 10)); // every fetch slot the guest's
+  await h.tick();
+  void c.prefetch([0, 10, 20, 30]); // queued behind them
+  await h.tick();
+  for (const b of [300, 302, 304]) reads.push(c.readAsync!(b * B, 10)); // the guest's, queued
+  await h.tick();
+  const zero = c.readAsync!(10, 10); // block 0: the prefetch's, queued
+  await h.tick();
+  assert.equal(h.started.length, 8);
+  await h.next(); // a slot frees
+  assert.equal(h.started[8].off, 0, `the 9th fetch is of block ${h.started[8].off / B}, not the waited-on block 0`);
+  for (let i = 0; i < 20; i++) await h.next();
+  assert.ok(await zero);
+  await Promise.all(reads);
+  c.close?.();
+});
+
+test("close aborts the cache's fetches, and what they bring after it goes nowhere (no write to the closed store, no rejection)", async () => {
+  const { blockStore } = await import('../web/diskcache.ts');
+  const { memFile } = await import('../web/overlay.ts');
+  const B = 4096, N = 256;
+  const bytes = Uint8Array.from({ length: N * B }, (_, i) => (i * 5 + 3) & 0xff);
+  const h = heldSource(N * B, bytes);
+  // The store's files refuse every call once closed, as a closed sync handle does.
+  let shut = false, refused = 0;
+  const guard = (f: ReturnType<typeof memFile>) => {
+    const on = <T extends unknown[], R>(g: (...a: T) => R) => (...a: T) => {
+      if (shut) {
+        refused++;
+        throw new DOMException('closed', 'InvalidStateError');
+      }
+      return g(...a);
+    };
+    return { read: on(f.read), write: on(f.write), getSize: on(f.getSize), truncate: on(f.truncate), flush: on(f.flush) };
+  };
+  const store = blockStore(guard(memFile()), guard(memFile()), N * B, B, N, () => (shut = true));
+  const c = cachedSource(h.src, { block: B, bytes: 16 * B }, store);
+  const rejected: unknown[] = [];
+  const onRejection = (e: unknown) => rejected.push(e);
+  process.on('unhandledRejection', onRejection);
+  try {
+    void c.prefetch([0, 10, 20, 30, 40]);
+    await h.tick();
+    assert.equal(h.started.length, 4);
+    c.close?.();
+    assert.ok(h.started.every((f) => f.signal?.aborted), 'the fetches in flight aborted');
+    for (let i = 0; i < 6; i++) await h.next();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.started.length, 4, 'nothing fetched after the close');
+    assert.deepEqual(rejected, []);
+    assert.equal(refused, 0, 'nothing written to the closed store');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
 });

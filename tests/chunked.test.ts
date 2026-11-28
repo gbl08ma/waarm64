@@ -228,3 +228,47 @@ test('the URL check takes a chunked image\'s manifest, with its id as the identi
   assert.deepEqual(r, { ok: true, problems: [], bytes: m.size, chunked: m.id, etag: undefined, head: 512 });
   await page.close();
 });
+
+test("a chunked image's boot trace is fetched ahead from a boot, never on a restore (the restored guest isn't where it starts)", async () => {
+  const { remoteSource } = await import('../web/disk-sources.ts');
+  const dir = join(tmp, 'out');
+  const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as Manifest;
+  writeFileSync(join(dir, 'prefetch.json'), JSON.stringify({ ...m, prefetch: { block: MiB, blocks: [0, 2, 4] } }));
+  const h = host(dir, false);
+  const g = globalThis as { XMLHttpRequest?: unknown };
+  g.XMLHttpRequest = class {
+    status = 0;
+    response: ArrayBuffer | null = null;
+    responseType = '';
+    timeout = 0;
+    url = '';
+    open(_m: string, url: string) {
+      this.url = url;
+    }
+    setRequestHeader() {}
+    send() {
+      const r = h.get(this.url);
+      this.status = r.status;
+      this.response = r.body ? r.body.slice().buffer : null;
+    }
+  };
+  const realFetch = globalThis.fetch;
+  let pieces = 0;
+  globalThis.fetch = (async (u: string | URL | Request) => {
+    pieces++;
+    const r = h.get(String(u));
+    return new Response(r.body ? (r.body as BodyInit) : null, { status: r.status });
+  }) as typeof fetch;
+  try {
+    for (const restored of [true, false]) {
+      pieces = 0;
+      const src = await remoteSource('http://h/prefetch.json', false, { realtime: true, restored }, m.id);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(pieces > 0, !restored, `${pieces} pieces fetched ahead, ${restored ? 'restored' : 'a boot'}`);
+      src.close?.();
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    delete g.XMLHttpRequest;
+  }
+});

@@ -324,7 +324,7 @@ test("the disk surface window over URL disks whose machine doesn't run: read fro
     const bucket = await sb.open(CACHE_DIR, { persisted: false, expires: Date.now() + 86_400_000 });
     const root = await bucket.getDirectory();
     const keep = async (identity: string, map: number[], data: Uint8Array<ArrayBuffer>) => {
-      const dir = await root.getDirectoryHandle(await cacheKey(identity), { create: true });
+      const dir = await root.getDirectoryHandle(await cacheKey(identity, 1 << 20), { create: true }); // BLOCK_CACHE.block
       for (const [name, bytes] of [['map', new Uint8Array(Uint32Array.from(map).buffer)], ['data', data]] as const) {
         const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
         await w.write(bytes);
@@ -358,7 +358,7 @@ test("the disk surface window over URL disks whose machine doesn't run: read fro
     const { keptIdentity } = await import('/web/app/surface-source.ts' as string);
     const { cacheKey } = await import('/web/diskcache.ts' as string);
     const store = await Store.open();
-    const key = await cacheKey(keptIdentity(await store.get('disks', id)));
+    const key = await cacheKey(keptIdentity(await store.get('disks', id)), 1 << 20); // BLOCK_CACHE.block
     store.close();
     await new Promise<void>((held) => void navigator.locks.request(`waarm64-cache:${key}`, () => {
       held();

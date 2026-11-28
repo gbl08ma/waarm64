@@ -12,14 +12,21 @@ export type Source = {
   close?(): void;
   /** What a read of [off, off + len) fetches anyway, if more (a chunked image's whole piece where the host has no ranges): a cache asks for all of it and keeps it. */
   span?(off: number, len: number): [number, number];
-  /** The same as `read`, without blocking (`fetch`: a remote disk's, which several requests then read at once, R4). */
-  readAsync?(off: number, len: number): Promise<Uint8Array | undefined>;
+  /**
+   * The same as `read`, without blocking (`fetch`: a remote disk's, which several requests then read at once, R4);
+   * `signal` aborts it (a failed read).
+   */
+  readAsync?(off: number, len: number, signal?: AbortSignal): Promise<Uint8Array | undefined>;
   /** The 4 KiB blocks that may read as other than zeros, ascending (every other block reads as zeros), where the source knows them: a stored disk's held blocks, a blank disk's none. */
   held?(): Iterable<number>;
   /** Its block map, where it is one (a stored disk's: web/stored.ts `blockSource`; a blank disk's, empty), read-only (web/surface.ts). */
   leaves?(): Pick<MapLeaves, 'top' | 'recs' | 'n'>;
-  /** Which of its file's bytes are here without a fetch, in blocks of `block` bytes (a remote image's: in the block cache's memory or kept in OPFS; web/blockcache.ts), read-only (web/surface.ts). */
-  kept?: { block: number; has(k: number): boolean };
+  /**
+   * Which of its file's bytes are here without a fetch, in blocks of `block` bytes (a remote image's: in the block
+   * cache's memory or kept in OPFS; web/blockcache.ts), read-only (web/surface.ts); `read`, those bytes as they are
+   * held (undefined where one isn't, or its read fails), never fetched and not through the guest's cache.
+   */
+  kept?: { block: number; has(k: number): boolean; read?(off: number, len: number): Uint8Array | undefined };
 };
 
 /** What a server's HEAD said of an image: its size and what says it changed (its ETag, or its modification time). */
@@ -45,17 +52,33 @@ export function httpSource(url: string, head?: DiskHead): Source & { validator?:
     if (x?.status !== 200) throw new Error(`${url}: ${x?.status ?? 'no answer'}`);
     head = headOf((n) => x.getResponseHeader(n));
   }
+  const { validator } = head;
+  // An answer of another file than the HEAD's (replaced on the server since) is a failed read: the store keeps the
+  // blocks under the HEAD's validator, and the guest would read a torn image. By the answer's validator of the same
+  // kind, weak or strong alike; one that says none is taken (`If-Match` would cost a CORS preflight a read).
+  const etag = validator !== undefined && /^(W\/)?"/.test(validator);
+  const bare = (v: string) => v.replace(/^W\//, '');
+  const same = (get: (name: string) => string | null) => {
+    const v = validator === undefined ? null : get(etag ? 'etag' : 'last-modified');
+    return v === null || bare(v) === bare(validator!);
+  };
   return {
     size: head.size,
     // What says the file changed (for the cache kept in OPFS).
-    validator: head.validator,
+    validator,
     read(off, len) {
       const x = syncXhr('GET', url, `bytes=${off}-${off + len - 1}`);
       const b = x?.response as ArrayBuffer | null | undefined;
-      return x?.status === 206 && b?.byteLength === len ? new Uint8Array(b) : undefined;
+      return x?.status === 206 && b?.byteLength === len && same((n) => x.getResponseHeader(n))
+        ? new Uint8Array(b)
+        : undefined;
     },
-    async readAsync(off, len) {
-      const b = await fetchBytes(url, 206, { Range: `bytes=${off}-${off + len - 1}` });
+    async readAsync(off, len, signal) {
+      const b = await fetchBytes(url, 206, {
+        headers: { Range: `bytes=${off}-${off + len - 1}` },
+        signal,
+        accept: (h) => same((n) => h.get(n)),
+      });
       return b?.length === len ? b : undefined;
     },
   };
@@ -64,10 +87,17 @@ export function httpSource(url: string, head?: DiskHead): Source & { validator?:
 /**
  * A disk on a web server, as the device worker reads it: a chunked image (by its manifest) or a file, through the block
  * cache, over the blocks kept in OPFS where the image has an identity that changes with it (a chunked image's id, a
- * server's validator) and this browser has room (web/diskcache.ts). `chunked`: a chunked image's content id, which its
- * manifest must name; `head`, a file's HEAD made already (`httpSource`).
+ * server's validator) and this browser has room (web/diskcache.ts). `start`: realtime mode's or not, and whether the
+ * machine is restored (from a snapshot, a Suspend). `chunked`: a chunked image's content id, which its manifest must
+ * name; `head`, a file's HEAD made already (`httpSource`).
  */
-export async function remoteSource(url: string, keep: boolean, realtime: boolean, chunked?: string, head?: DiskHead) {
+export async function remoteSource(
+  url: string,
+  keep: boolean,
+  start: { realtime: boolean; restored: boolean },
+  chunked?: string,
+  head?: DiskHead,
+) {
   const src = isManifestUrl(url) ? chunkedSource(url, undefined, chunked) : httpSource(url, head);
   const identity =
     'manifest' in src
@@ -77,12 +107,16 @@ export async function remoteSource(url: string, keep: boolean, realtime: boolean
         : undefined;
   const store =
     identity && keep
-      ? await openBlockStore(await cacheKey(identity), src.size, BLOCK_CACHE.block).catch(() => undefined)
+      ? await openBlockStore(await cacheKey(identity, BLOCK_CACHE.block), src.size, BLOCK_CACHE.block).catch(
+          () => undefined,
+        )
       : undefined;
   const cached = cachedSource(src, BLOCK_CACHE, store);
-  // A chunked image's boot trace, fetched ahead of the guest (realtime: the deterministic mode reads one at a time).
+  // A chunked image's boot trace, fetched ahead of the guest from a boot (realtime: the deterministic mode reads one at
+  // a time). Not on a restore: the restored guest is somewhere else (its reads would pull the boot's blocks in).
   const trace = 'manifest' in src ? src.manifest.prefetch : undefined;
-  if (trace && realtime) void cached.prefetch(reblock(trace.blocks, trace.block, BLOCK_CACHE.block));
+  if (trace && start.realtime && !start.restored)
+    void cached.prefetch(reblock(trace.blocks, trace.block, BLOCK_CACHE.block));
   return cached;
 }
 

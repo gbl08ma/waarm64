@@ -8,9 +8,14 @@ import { SYNC_STALL_MS, STALL_TRIES, xhrGet } from '../web/chunked.ts';
 import { httpSource } from '../web/disk-sources.ts';
 
 const g = globalThis as { XMLHttpRequest?: unknown; document?: unknown };
+const realFetch = globalThis.fetch;
+/** The headers each fake answer carries (an image's validator), by lower-case name. */
+let answerHeaders: Record<string, string> = {};
 afterEach(() => {
   delete g.XMLHttpRequest;
   delete g.document;
+  globalThis.fetch = realFetch;
+  answerHeaders = {};
 });
 
 /** Fakes XMLHttpRequest: each send takes the next of `answers` (`hang`: it times out if a timeout is set). */
@@ -28,7 +33,7 @@ function fake(answers: ('hang' | number)[]) {
     }
     setRequestHeader() {}
     getResponseHeader(name: string) {
-      return name === 'content-length' ? '8' : null;
+      return name === 'content-length' ? '8' : (answerHeaders[name] ?? null);
     }
     send() {
       if (this.timeout && g.document) throw new DOMException('a window refuses it', 'InvalidAccessError');
@@ -97,4 +102,28 @@ test("an HTTP source opened with the machine worker's HEAD makes none of its own
     again.map((s) => s.method),
     ['HEAD'],
   );
+});
+
+test("an HTTP source's range reads are of the file its HEAD saw: an answer with another validator is a failed read, weak or strong alike", async () => {
+  // The store keeps the file's blocks under its validator: a file replaced on the server mid-session mustn't mix in.
+  for (const [validator, same, other, name] of [
+    ['"v1"', 'W/"v1"', '"v2"', 'etag'],
+    ['Tue, 01 Sep 2026 00:00:00 GMT', 'Tue, 01 Sep 2026 00:00:00 GMT', 'Wed, 02 Sep 2026 00:00:00 GMT', 'last-modified'],
+  ]) {
+    fake([206, 206, 206]);
+    const src = httpSource('http://h/disk.img', { size: 8, validator });
+    answerHeaders = { [name]: same };
+    assert.equal(src.read(0, 8)?.length, 8, `${name}: the same file`);
+    answerHeaders = { [name]: other };
+    assert.equal(src.read(0, 8), undefined, `${name}: another file`);
+    answerHeaders = name === 'etag' ? { 'last-modified': 'Thu, 03 Sep 2026 00:00:00 GMT' } : {};
+    assert.equal(src.read(0, 8)?.length, 8, `${name}: none of its kind said: taken`);
+    // The same by `fetch`.
+    let headers: Record<string, string> = {};
+    globalThis.fetch = (async () => new Response(new Uint8Array(8), { status: 206, headers })) as typeof fetch;
+    headers = { [name]: same };
+    assert.equal((await src.readAsync!(0, 8))?.length, 8, `${name}, fetch: the same file`);
+    headers = { [name]: other };
+    assert.equal(await src.readAsync!(0, 8), undefined, `${name}, fetch: another file`);
+  }
 });

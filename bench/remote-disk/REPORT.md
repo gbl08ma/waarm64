@@ -338,3 +338,59 @@ Three sessions, the arms alternated in each; painted (s, each round), median, an
 - The widening rule is gone (no arm needed it: past the menu the window is the ceiling over a store, and a wider one
   hurts without). Memory: unchanged (the block cache's 256 MiB, the store's slots). The guest sees nothing (realtime
   mode's fetching only; the deterministic mode doesn't prefetch).
+
+## PERF loop 105: the review of the block cache fixed (2026-11-28)
+
+The out-of-context review after loop 102 (`review/remote-disk-cache`, nine findings, deleted after this loop): each
+judged against the code, all nine held, each fixed with its test failing first (or, for the restore, its planted bug)
+and every new rule planted and caught. web/blockcache.ts, web/diskcache.ts, web/disk-sources.ts, web/chunked.ts,
+web/blk-device.ts, web/devices.ts; tests in tests/blockcache, diskcache, chunked, sync-xhr, fetch-stall and
+surface-image.
+
+1. **The guest's place in the list was the furthest entry read** (medium-high, held): one read of entry 400 had the
+   prefetch fetch all 500 before it (the test: 500 blocks over a store). Now the place is how many entries the guest
+   has read, and `EAGER_AFTER` counts them too; and the trace isn't fetched on a restore (a snapshot's, a Suspend's:
+   `remoteSource`'s `start.restored`), whose guest is elsewhere. On the traced boot the two measures differ little:
+   replayed from loop 102's twelve runs (`place.ts`, `results/p105-place.json`) the furthest less the count is 0 blocks
+   at the median, 0-6 at p90, 14 at most (of a window of 128 over the store, 16 without), and both pass `EAGER_AFTER`
+   at the same read in every run.
+2. **A whole file's ranges weren't pinned to the HEAD's validator** (medium, held): a 206 whose `ETag` (weak or strong
+   alike) or `Last-Modified`, of the kind the HEAD gave, differs is now a failed read, synchronous or by `fetch`; an
+   answer that says none (CORS doesn't expose it) is taken. Not `If-Match`/`If-Range`: a header past CORS's safelist
+   costs a preflight a read and a host that doesn't allow it fails every read; `If-Range` answers a change with the
+   whole file.
+3. **The store's key lacked its block size** (latent, held): `cacheKey(identity, block)` hashes the block size and a
+   store format number with the identity. Existing caches are orphaned once (they expire in a week, or go first when
+   room is made).
+4. **Fetches outlived `close`** (low, held): the cache aborts its fetches (`Source.readAsync`'s `signal`, through
+   `fetchBytes`, which now takes an options object), drops what lands after it, and the store's `get`/`put` give the
+   store up on any file error instead of throwing into a read.
+5. **A short slot was refetched for good** (low, held): at the opening a slot past the data isn't held (as `keptSlots`
+   reads it), and a read that falls short forgets the block, so the refetched one is kept.
+6. **The prefetch's stats** (low, held): `used` only while the block is still held, `late` after the list's end too,
+   `fetched` in blocks (a piece's two). **Loop 102's numbers stand:** its table and verdicts use painted times, the
+   server's bytes and `late` over the store, where after the list's end every list block is in the store (late
+   unchanged), and never `used` or `fetched`.
+7. **A guest's read waiting on a queued prefetch fetch waited behind later guest fetches** (low, held): the fetch moves
+   among the guest's, in its turn (`promote`).
+8. **The disk surface's inspect read through the guest's cache** (low, held): `kept.read` reads memory or the store as
+   they are, never filling memory, counting, or fetching (a failed store read no longer meant a synchronous XHR).
+9. **The store's FIFO restarted at slot 0 each session; a smaller budget left dead space** (low, held): the slot to
+   reuse next is kept after the map's entries (a hint), and the data is cut to the budget's slots at the opening.
+
+**Measured** (1 and 7 change the prefetch on the measured path): loop 102's kept arm F, the Desktop Demo over
+`local:/d47/R20`, dev VM, Chromium 153 headless, fresh profiles, base (HEAD's web/) and loop 105 alternated, three
+rounds each (`results/p105-base-*.json`, `p105-new-*`):
+
+| arm | painted, rounds (s) | **median** | login (median) | MiB at the menu | MiB sent | late |
+|---|---|---|---|---|---|---|
+| base | 61.4 / 60.9 / 61.0 | **61.0** | 28.3 | 24 | 590 | 18-23 |
+| loop 105 | 61.4 / 61.4 / 61.9 | **61.4** | 28.4 | 24 | 590 | 19-21 |
+
+The rounds overlap and differ by 0.7%, under the floor: the same (loop 102's F was 61.6). Without the store the replay's
+lag is 0 at p90 in two of its three runs and 14 at most against a window of 16; not re-measured. Memory: unchanged (a
+byte per list entry, 531 for the desktop's).
+
+CI: `ci.sh` met #279 once (the cache test's hang at `cacheBytes before`, a path this loop doesn't change: `entries`,
+`cacheRoot`; it passed 5 of 5 alone and 18 of 18 six at a time after, noted on the issue, queue row 37's), then passed;
+`ci-debian.sh` and `ci-machines.sh` passed.

@@ -1004,16 +1004,23 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   remote boot went 0.7 s → 17 ms.
   **A chunked image's boot trace is fetched ahead** (R5): its manifest's `prefetch` (`tools/disk-trace.ts` writes a
   boot's reads there: 1 MiB blocks in the order it first read them) is fetched in the background from the opening
-  (realtime only): runs of adjacent blocks a request each, at most 4 of the 8 fetches, the guest's reads first in the
-  queue (slots granted in order), and into the store alone where there is one. **It runs a window ahead of the guest's
-  place in the list** (`AHEAD_START` 16 blocks) until the guest has read `EAGER_AFTER` (16) blocks of it, so a guest at
+  (realtime only, and from a boot: not on a restore, a snapshot's or a Suspend's, whose guest is elsewhere): runs of
+  adjacent blocks a request each, at most 4 of the 8 fetches, the guest's reads first in the queue (slots granted in
+  order; a guest's read that waits on a prefetch's fetch still queued moves it among the guest's, in its turn), and
+  into the store alone where there is one. **It runs a window ahead of the guest's place in the list**
+  (`AHEAD_START` 16 blocks) until the guest has read `EAGER_AFTER` (16) blocks of it, so a guest at
   its boot menu costs a window (the desktop's firmware and menu read 4); past that, over a store, the window is
   `AHEAD_MAX` (128, never past half of the store's slots), so the boot's fetching runs ahead of it rather than beside
   it. Without a store (another tab has the image, no room) the blocks it fetches are kept in memory with the guest's,
   and it stays at `AHEAD_START`: a wider window pushed out what it had fetched before the guest got there (a chunked
-  image's 2 MiB piece brings two blocks), and the guest fetched them again (PERF loop 102). It stops if the store gives
-  up. A synchronous read (the
-  image's opening) of a block the prefetch is fetching fetches it itself. A remote desktop boot's first boot: 96 →
+  image's 2 MiB piece brings two blocks), and the guest fetched them again (PERF loop 102). The guest's place is how
+  many blocks of the list it has read, not the furthest one: a read far down the list (a boot that differs from the
+  traced one) moves it by one, where the furthest opened the window to all the list before it (on the traced boot the
+  two differ by 0 blocks at the median, 14 at most: PERF loop 105). It stops if the store gives
+  up. Its stats (`?iostats`): blocks fetched (a piece's all), those the guest read while still held, and the guest's
+  reads of the list that needed the network (after the list's end too). A synchronous read (the
+  image's opening) of a block the prefetch is fetching fetches it itself. Closing the cache aborts its fetches in
+  flight, and what they bring after it is dropped. A remote desktop boot's first boot: 96 →
   65 s, a local file's time (bench/remote-disk/REPORT.md "R5"). A read that throws is an IOERR, not a failed device.
   **The blocks are kept in OPFS** (`web/diskcache.ts`), in a Storage Bucket of their own where the browser has
   them (Chromium): `remote-cache`, not persisted (the browser may take it back under pressure even when the origin's
@@ -1024,11 +1031,19 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   modification time, touched at opening) is deleted when the page next looks. The blocks are kept where the image has an identity that changes with it (a chunked
   image's id, or the URL, size and the server's `ETag` or `Last-Modified`; without one nothing is kept), so a reload, a
   second boot or a resume reads them locally: a block missing in memory is looked for there before it is fetched, and
-  what is fetched is written there. `<root>/<key>/`: `data` in 1 MiB slots, `map` a u32 per block; a reused
+  what is fetched is written there. A whole file's range answers must be of the file the HEAD saw: one whose `ETag`
+  (weak or strong alike) or `Last-Modified`, of the kind the HEAD gave, differs is a failed read (the file replaced on
+  the server mid-session would be a torn image, and its blocks kept under the old identity); one that says none (not
+  exposed by CORS) is taken. Not `If-Match`: a request header past CORS's safelist costs a preflight. The key is the
+  identity's hash with the block size and the store's format, so a store written in other blocks is never read.
+  `<root>/<key>/`: `data` in 1 MiB slots, `map` a u32 per block then the slot to reuse next; a reused
   slot's old entry is cleared durably before its block is written, and the block before its entry, so a crash loses
   blocks but never maps one to other bytes (`tests/diskcache.test.ts`). Bounded at opening by what it holds plus a
   quarter of the free quota, at most 2 GiB: other images' caches go first (least recently used), then this image's
-  slots are reused in the order they were filled. The device worker holds the image's Web Lock (`waarm64-cache:<key>`,
+  slots are reused in the order they were filled, across sessions too (a smaller budget's slots past it cut off the
+  data). At the opening a slot past the data isn't held (as the disk surface reads the map), and a block whose read
+  falls short is forgotten, so what is fetched for it is kept again; any error of the files other than the quota gives
+  the store up for the session, never failing a read. The device worker holds the image's Web Lock (`waarm64-cache:<key>`,
   waiting 2 s for a restarting machine's old worker); another tab on the same image reads without it. **The guest's
   writes go first:** the store checks each write's count (Chromium's sync handles come back short or throw at the quota;
   off the record a refused write returns 4294967288, and a fresh incognito profile takes ~0.8 GB while `estimate()`
@@ -1238,7 +1253,8 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   requests need them, and keeps them; each inspect reads those not read yet from a local file (a bounded read: at most
   `ALLOCATION_MAX`, 32 MiB of tables, an image of 256 GiB at 64 KiB clusters; past it, only those the guest's requests
   read), and from a remote image only those the block cache holds in memory or in OPFS (`Source.kept`,
-  web/blockcache.ts): nothing is fetched for the map. The layer is counted per table as tables are known
+  web/blockcache.ts), read from there as they are (`kept.read`: not through the guest's cache, so its memory and
+  counts are left alone): nothing is fetched for the map, even where a kept block's read fails. The layer is counted per table as tables are known
   (`allocationCounts`, each table once: the image doesn't change while open), the blocks under a table not known yet
   in its `unknown` (not examined: `why` `'tables'` remote, `'large'` local). The tables it reads it keeps for the
   guest's reads too. A raw image is not examined (`'raw'`), nor read by the content check. **Kept**: a remote image

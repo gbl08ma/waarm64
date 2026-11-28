@@ -45,7 +45,8 @@ Findings worth not re-measuring:
 - **A hosted image's first boot runs its update jobs** (`ldconfig.service` by `ConditionNeedsUpdate`): 2–5 s of the
   guest's time, no extra bytes ([#30](https://github.com/gbl08ma/waarm64/issues/30)).
 - **When the prefetch runs ahead** (PERF loop 102, bench/remote-disk/REPORT.md): a window of 16 blocks while the guest
-  is at its boot menu (it has read 4 of the list there), its ceiling (128) once it has read 16. A window that widens
+  is at its boot menu (it has read 4 of the list there), its ceiling (128) once it has read 16, counted as blocks of
+  the list read, not the furthest one read (PERF loop 105); never on a restore (the trace is a boot's). A window that widens
   only when it held the guest back reached 40 by the login prompt and cost 3.7 s of 65 on a 20 MB/s link (R6 measured
   1.5 s from a warm edge, where the network keeps up); the ceiling from the start gains 3 s more by fetching ~50 MiB
   at the menu, which pacing is there to avoid.
@@ -89,7 +90,9 @@ and a `handle` of `OPTIONS` there answering 204 with `Allow-Methods: GET, HEAD`,
 An image's identity (what its overlays, kept blocks and snapshots' pins belong to) is a chunked image's `id` (a hash
 of its pieces' hashes: it changes with the content, whatever the URL or host: docs/machines.md §3.1), or for a whole
 file its URL's path, size and the server's `ETag` or `Last-Modified`. Replacing a whole file under the same URL leaves the machines that had it with overlays that no
-longer match (refused at open).
+longer match (refused at open), and a machine running on it fails its reads from then on: each range answer's
+validator must be the HEAD's (docs/devices.md "Over HTTP"), so give the ranges the same `ETag` or `Last-Modified` as
+the HEAD (weak or strong alike), exposed as the HEAD's is.
 
 ## Publishing an image
 

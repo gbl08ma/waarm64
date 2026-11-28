@@ -54,7 +54,7 @@ test("a kept snapshot's writer finds the storage full: the remote disks' kept bl
       import { cacheKey, makeRoom, openBlockStore } from 'ORIGIN/web/diskcache.ts';
       const MiB = 1 << 20;
       // The remote disks' cache holds 20 MiB of the 32.
-      const store = await openBlockStore(await cacheKey('an image'), 64 * MiB, MiB);
+      const store = await openBlockStore(await cacheKey('an image', MiB), 64 * MiB, MiB);
       for (let b = 0; b < 20; b++) store.put(b, new Uint8Array(MiB).fill(b + 1));
       const fill = async (path, mib) => {
         const w = await fileWriter(path, makeRoom);
@@ -116,7 +116,7 @@ test("a stored disk's import and merge, and Import changes…, find the storage 
           changes = new Uint8Array(await new Blob(parts).arrayBuffer());
         }
         // The remote disks' cache holds 20 MiB.
-        const store = await openBlockStore(await cacheKey('an image'), 64 * MiB, MiB);
+        const store = await openBlockStore(await cacheKey('an image', MiB), 64 * MiB, MiB);
         for (let b = 0; b < 20; b++) store.put(b, new Uint8Array(MiB).fill(b + 1));
         try {
           if ('${job}' === 'import') {

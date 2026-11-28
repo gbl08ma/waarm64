@@ -154,7 +154,7 @@ async function remoteOf(job: SurfaceJob): Promise<DetailLayer | 'in-use'> {
   const r = job.remote;
   if (!r?.identity) return none;
   const got = await withKept(
-    await cacheKey(r.identity),
+    await cacheKey(r.identity, BLOCK_CACHE.block),
     r.bytes,
     BLOCK_CACHE.block,
     async (k): Promise<DetailLayer> => {

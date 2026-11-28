@@ -854,7 +854,13 @@ export class Devices {
         if (d.file) return blobSource(d.file);
         if (!d.url) throw new Error('a disk with no image (url, file or source)');
         if (d.url.startsWith('file:')) return fileSource(d.url);
-        return remoteSource(d.url, d.keep ?? true, !init.deterministic, d.chunked, d.head);
+        return remoteSource(
+          d.url,
+          d.keep ?? true,
+          { realtime: !init.deterministic, restored: !!init.state },
+          d.chunked,
+          d.head,
+        );
       }),
       closeSource,
     ).catch((e: unknown) => {

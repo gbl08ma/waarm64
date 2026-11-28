@@ -40,9 +40,9 @@ export type BlockCacheStats = {
   ms: number;
   store?: ReturnType<BlockStore['stats']> & { hits: number };
   /**
-   * `prefetch`'s: blocks fetched ahead, how many the guest then read before they went, whether it got to the list's
-   * end, the window (blocks ahead of the guest) and how many times the guest's read needed a block of the list from the
-   * network (`late`).
+   * `prefetch`'s: blocks fetched ahead (a chunked image's piece brings all its blocks), how many the guest then read
+   * while still held (in memory or the store), whether it got to the list's end, the window (blocks ahead of the guest)
+   * and how many times the guest's read needed a block of the list from the network (`late`; after the list's end too).
    */
   prefetch?: { fetched: number; used: number; done: boolean; window: number; late: number };
 };
@@ -93,8 +93,9 @@ export function cachedSource(
   ) => {
     stats.ms += ms;
     stats.requests++;
-    if (!bytes) return false;
+    if (!bytes || closed) return false; // after `close`: the store's handles are closed, and nothing reads them
     stats.fetched += len;
+    if (background) prefetched.fetched += b - a + 1;
     for (let k = a; k <= b; k++) {
       // A block of a run is kept as a copy of its own: a view would keep the run's whole buffer alive for as long as
       // any one of its blocks stays (a chunked image's piece, the prefetch's 8 blocks), past the cache's budget.
@@ -113,55 +114,85 @@ export function cachedSource(
     const bytes = src.read(off, len);
     return fetched(x, y, len, bytes, performance.now() - t);
   };
+  /**
+   * A fetch's place in the slots: its class (the prefetch's, `background`, until a guest's read waits on it), its turn
+   * (`seq`), and its wake-up while queued.
+   */
+  type Slot = { background: boolean; seq: number; go?: () => void };
   /** Blocks being fetched without blocking (`readAsync`): a read that needs one waits for that fetch. */
-  const pending = new Map<number, Promise<boolean>>();
+  const pending = new Map<number, { p: Promise<boolean>; slot: Slot }>();
   let fetching = 0,
-    prefetching = 0;
+    prefetching = 0,
+    seq = 0;
   /**
    * The fetches' slots: taken when granted (so a fetch woken and not yet running counts), first come first served,
    * the guest's reads before the prefetch's, which also stays under PREFETCH_FETCHES.
    */
-  const queued: (() => void)[] = [];
-  const queuedAhead: (() => void)[] = [];
+  const queued: Slot[] = [];
+  const queuedAhead: Slot[] = [];
   const free = (background: boolean) =>
     fetching < MAX_FETCHES && (!background || (prefetching < PREFETCH_FETCHES && !queued.length));
-  const take = (background: boolean) => {
+  const take = (s: Slot) => {
     fetching++;
-    if (background) prefetching++;
+    if (s.background) prefetching++;
   };
-  const acquire = (background: boolean) => {
-    if (free(background) && !queued.length && !(background && queuedAhead.length)) return take(background);
-    return new Promise<void>((go) => (background ? queuedAhead : queued).push(go));
+  const acquire = (s: Slot) => {
+    if (free(s.background) && !queued.length && !(s.background && queuedAhead.length)) return take(s);
+    return new Promise<void>((go) => {
+      s.go = go;
+      (s.background ? queuedAhead : queued).push(s);
+    });
   };
-  const release = (background: boolean) => {
-    fetching--;
-    if (background) prefetching--;
+  const grant = (s: Slot) => {
+    take(s);
+    s.go!();
+    s.go = undefined;
+  };
+  const pump = () => {
     for (;;) {
-      if (queued.length && free(false)) {
-        take(false);
-        queued.shift()!();
-      } else if (queuedAhead.length && free(true)) {
-        take(true);
-        queuedAhead.shift()!();
-      } else return;
+      if (queued.length && free(false)) grant(queued.shift()!);
+      else if (queuedAhead.length && free(true)) grant(queuedAhead.shift()!);
+      else return;
     }
   };
+  const release = (s: Slot) => {
+    fetching--;
+    if (s.background) prefetching--;
+    pump();
+  };
+  /**
+   * A guest's read waits on the prefetch's fetch `s`: if it's still queued, it goes with the guest's fetches, in its
+   * turn among them (else the read would wait behind every guest fetch queued after it).
+   */
+  const promote = (s: Slot) => {
+    const i = queuedAhead.indexOf(s);
+    if (i < 0) return;
+    queuedAhead.splice(i, 1);
+    s.background = false;
+    const at = queued.findIndex((q) => q.seq > s.seq);
+    queued.splice(at < 0 ? queued.length : at, 0, s);
+    pump();
+  };
+  /** Aborts the fetches in flight at `close`. */
+  const abort = new AbortController();
   /** `fetch` with `src.readAsync`, at most MAX_FETCHES at once (`background`: the prefetch's, at most PREFETCH_FETCHES). */
   const fetchAsync = (a: number, b: number, background = false) => {
     const [x, y, off, len] = widen(a, b);
+    const slot: Slot = { background, seq: seq++ };
     let p!: Promise<boolean>; // its `finally` runs after the assignment
     p = (async () => {
-      await acquire(background);
+      await acquire(slot);
       const t = performance.now();
       try {
-        return fetched(x, y, len, await src.readAsync!(off, len), performance.now() - t, background);
+        if (closed) return false;
+        return fetched(x, y, len, await src.readAsync!(off, len, abort.signal), performance.now() - t, background);
       } finally {
-        release(background);
-        for (let k = x; k <= y; k++) if (pending.get(k) === p) pending.delete(k);
+        release(slot);
+        for (let k = x; k <= y; k++) if (pending.get(k)?.p === p) pending.delete(k);
         moved();
       }
     })();
-    for (let k = x; k <= y; k++) if (!blocks.has(k)) pending.set(k, p);
+    for (let k = x; k <= y; k++) if (!blocks.has(k)) pending.set(k, { p, slot });
     return p;
   };
   /**
@@ -180,14 +211,19 @@ export function cachedSource(
     let run = -1;
     for (let k = first; k <= end; k++) {
       const at = order.get(k);
-      if (at !== undefined && ceiling && !prefetched.done && !blocks.has(k) && !store?.has(k)) prefetched.late++;
-      if (at !== undefined && at > reached) {
-        reached = at;
+      const held = blocks.has(k) || !!store?.has(k);
+      if (at !== undefined && ceiling && !held) prefetched.late++;
+      // The guest's place is how many blocks of the list it has read, not the furthest one: a read far down the list
+      // (a restored guest's, a boot that differs from the traced one) moves the window by one block.
+      if (at !== undefined && !listRead[at]) {
+        listRead[at] = 1;
+        reached++;
         // Past the boot menu: over a store, as far ahead as it may.
         if (reached >= EAGER_AFTER && store?.active()) prefetched.window = ceiling;
         moved();
       }
-      if (ahead.delete(k)) prefetched.used++;
+      // Used only if still held: one pushed out before the guest got to it was fetched again.
+      if (ahead.delete(k) && held) prefetched.used++;
     }
     for (let k = first; k <= end + 1; k++) {
       if (k <= end && store && !blocks.has(k) && (sync || !pending.has(k))) {
@@ -198,7 +234,10 @@ export function cachedSource(
         }
       }
       const wait = k <= end && !blocks.has(k) && !sync ? pending.get(k) : undefined;
-      if (wait) waits.push(wait);
+      if (wait) {
+        promote(wait.slot);
+        waits.push(wait.p);
+      }
       const missing = k <= end && !blocks.has(k) && !wait;
       if (k <= end && (missing || wait)) stats.misses++;
       else if (k <= end) {
@@ -215,8 +254,12 @@ export function cachedSource(
     }
     return waits;
   };
-  /** The prefetch's list (block → its index), how far in it the guest's reads got, and a wake-up for the prefetch. */
+  /**
+   * The prefetch's list (block → its index), which of its entries the guest has read, how many (less one: the guest's
+   * place in the list), and a wake-up for the prefetch.
+   */
   let order = new Map<number, number>();
+  let listRead = new Uint8Array(0);
   let reached = -1;
   let wake: (() => void) | undefined;
   const moved = () => {
@@ -236,6 +279,7 @@ export function cachedSource(
   const prefetch = async (list: number[]) => {
     if (!src.readAsync || !list.length) return;
     order = new Map(list.map((b, i) => [b, i]));
+    listRead = new Uint8Array(list.length);
     Object.defineProperty(stats, 'prefetch', { enumerable: true, get: () => ({ ...prefetched }) });
     ceiling = Math.min(AHEAD_MAX, Math.max(8, Math.floor((store ? store.stats().slots : max) / 2)));
     prefetched.window = Math.min(AHEAD_START, ceiling);
@@ -255,7 +299,6 @@ export function cachedSource(
       }
       let j = i + 1;
       while (j < list.length && j - i < 8 && list[j] === list[j - 1] + 1 && list[j] <= last && !held(list[j])) j++;
-      prefetched.fetched += j - i;
       outstanding++;
       void fetchAsync(list[i], list[j - 1], true).finally(() => {
         outstanding--;
@@ -286,10 +329,27 @@ export function cachedSource(
     size: src.size,
     stats,
     prefetch,
-    // What the disk surface asks (never a request's path): a block in memory, or kept in OPFS.
-    kept: { block, has: (k: number) => blocks.has(k) || !!store?.has(k) },
+    // What the disk surface asks (never a request's path): a block in memory, or kept in OPFS; read from there as it
+    // is, so an inspect neither fills memory with the store's blocks nor counts in the stats, and never fetches.
+    kept: {
+      block,
+      has: (k: number) => blocks.has(k) || !!store?.has(k),
+      read(off: number, len: number) {
+        if (off < 0 || len <= 0 || off + len > src.size) return undefined;
+        const out = new Uint8Array(len);
+        for (let k = Math.floor(off / block); k <= Math.floor((off + len - 1) / block); k++) {
+          const b = blocks.get(k) ?? store?.get(k);
+          if (!b) return undefined;
+          const from = Math.max(off, k * block),
+            to = Math.min(off + len, k * block + b.length);
+          out.set(b.subarray(from - k * block, to - k * block), from - off);
+        }
+        return out;
+      },
+    },
     close: () => {
       closed = true;
+      abort.abort();
       moved();
       store?.close();
       src.close?.();

@@ -3,7 +3,7 @@
 // mapped to another block's bytes.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockStore } from '../web/diskcache.ts';
+import { blockStore, cacheKey } from '../web/diskcache.ts';
 import { memFile, type SyncFile } from '../web/overlay.ts';
 
 const BLOCK = 4096;
@@ -110,7 +110,7 @@ test('on OPFS: kept across an opening, one opener at a time, Clear empties the o
         import { openBlockStore, clearCaches, cacheBytes, cacheKey } from '${location.origin}/web/diskcache.ts';
         const B = 65536, SIZE = 10 * B;
         const block = (b) => Uint8Array.from({ length: B }, (_, i) => (b + i) & 255);
-        const key = await cacheKey('an image'), other = await cacheKey('another');
+        const key = await cacheKey('an image', B), other = await cacheKey('another', B);
         const a = await openBlockStore(key, SIZE, B);
         a.put(2, block(2)); a.put(7, block(7));
         const second = await openBlockStore(key, SIZE, B); // held by a: none (after 2 s)
@@ -154,4 +154,60 @@ test("a slot claimed twice in the map file (damage) is mended in the file at the
     const got = third.get(b);
     if (got) sameBlock(got, b);
   }
+});
+
+test("a store's directory is named by its block size too: a store written in other blocks is never read in these", async () => {
+  // Its map's slots are offsets in blocks of the size it was written with.
+  assert.notEqual(await cacheKey('an image', 1 << 20), await cacheKey('an image', 1 << 21));
+  assert.equal(await cacheKey('an image', 1 << 20), await cacheKey('an image', 1 << 20));
+  assert.notEqual(await cacheKey('an image', 1 << 20), await cacheKey('another', 1 << 20));
+});
+
+test('a mapped slot past the data file is dropped at the opening, and one that reads short is fetched and kept again', () => {
+  const [data, map] = [memFile(), memFile()];
+  const s = blockStore(data, map, SIZE, BLOCK, 8);
+  for (const b of [1, 2, 3]) s.put(b, blockOf(b));
+  s.close();
+  data.truncate(2 * BLOCK + 10); // block 3's slot (2) cut short
+  const again = blockStore(data, map, SIZE, BLOCK, 8);
+  assert.deepEqual([again.has(1), again.has(2), again.has(3)], [true, true, false], 'past the data: not held');
+  again.put(3, blockOf(3));
+  sameBlock(again.get(3), 3);
+  // The data cut short while open (or a read of it falls short): the block is fetched, and what's fetched kept.
+  data.truncate(BLOCK + 10);
+  assert.equal(again.get(2), undefined);
+  assert.equal(again.has(2), false, 'not held once it read short');
+  again.put(2, blockOf(2));
+  sameBlock(again.get(2), 2);
+});
+
+test('a full store reuses its slots in the order they were filled across openings too, and gives back what a smaller budget left', () => {
+  const [data, map] = [memFile(), memFile()];
+  const s = blockStore(data, map, SIZE, BLOCK, 4);
+  for (let b = 0; b < 6; b++) s.put(b, blockOf(b)); // 4 and 5 in slots 0 and 1
+  s.close();
+  const again = blockStore(data, map, SIZE, BLOCK, 4);
+  again.put(6, blockOf(6)); // slot 2, the oldest: block 2's
+  assert.deepEqual([2, 3, 4, 5, 6].map((b) => again.has(b)), [false, true, true, true, true]);
+  for (const b of [3, 4, 5, 6]) sameBlock(again.get(b), b);
+  again.close();
+  const small = blockStore(data, map, SIZE, BLOCK, 2);
+  assert.equal(data.getSize(), 2 * BLOCK, 'the slots past the budget cut off');
+  for (let b = 0; b < 7; b++) { const got = small.get(b); if (got) sameBlock(got, b); }
+});
+
+test("a store's file that throws (not the quota) gives the store up, never throws into a read", () => {
+  const f = memFile();
+  let fail = false;
+  const data: SyncFile = { ...f, getSize: f.getSize.bind(f), truncate: f.truncate.bind(f), flush: f.flush.bind(f),
+    read: (buf, o) => { if (fail) throw new DOMException('gone', 'NotReadableError'); return f.read(buf, o); },
+    write: (buf, o) => { if (fail) throw new DOMException('closed', 'InvalidStateError'); return f.write(buf, o); } };
+  const s = blockStore(data, memFile(), SIZE, BLOCK, 8);
+  s.put(1, blockOf(1));
+  fail = true;
+  assert.equal(s.get(1), undefined);
+  assert.equal(s.stats().gaveUp, true);
+  const t = blockStore(data, memFile(), SIZE, BLOCK, 8);
+  t.put(2, blockOf(2));
+  assert.equal(t.stats().gaveUp, true);
 });
