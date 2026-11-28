@@ -172,10 +172,16 @@ every row:
 - Rows 3-4 changed which blocks a region gets (on regions of 64 blocks: loop 64; batches of 50K steps: loop 65; `REGION_AFTER` 1000: loop 66): run them one at a time, each on the last one's winner; the compile threshold was re-checked after them (loop 69:
   1000/2000 stays).
 
-Refilled on 2026-11-28 (after loop 104) from the block cache's review, #214 and the open Performance and test issues
-the dev VM or the Mac can try; each row's figures are its issue's or the review's, to re-count on today's tree first.
+Refilled on 2026-11-28 (after loop 109) from the review of loop 108's shared dev server and a static survey of the
+code (the core outside the emitters, the host's I/O, start-up, memory, the ISA); each row's figures are the survey's
+reading of the code and the REPORTs, nothing run: a bound to check, its count first.
 
-The queue is empty after loop 108, for the supervisor to refill.
+| # | Entry | Kind | Notes |
+|---|---|---|---|
+| 39 | **Next**: Fix the out-of-context review of the tests' shared dev server (`review/test-dev-server`, ff63ba42: four findings in its REVIEW.md) | fix | each held finding fixed with its test failing first, the others answered in the REPORT; delete the branch after |
+| 40 | A fresh attribution of Firefox's pages session on today's tree (loop 54's method, `bench/boot/results/perf54/`) | count | every busy-time share used to rank rows is loop 54's, taken at 16-block regions before loops 64-94; one session on the Mac; re-rank what follows (the interpreted share: 3.6% of steps for 17.5% of busy time then), and give row 41 its unit costs measured |
+| 41 | A data TLB miss in compiled code filled and the fast arm run, instead of the slow arm's `jit_exec_span` interpreting the span (core/src/jit/emit.rs `access`/`close`, core/src/jit/mod.rs `jit_exec_span`) | count, build | the survey's bound: a miss ~260-290 ns of which the walk is 68 (loop 72), ~25 M data misses on the pages session after the sibling fill: ≤1.7-2.5% there, ~1.3-1.8% of the gates; count first which slow-arm calls are fillable (RAM, permitted, inside one page); watch cold-arm bytes, `emitNs`, Liftoff code |
+| 42 | FEAT_HAFDBS (the access flag, then DBM, in hardware): count EL0/EL1 data and instruction aborts by fault status code | count | `ID_AA64MMFR1_EL1` reads 0 today (docs/cpu.md: software-managed AF); build only if access-flag faults plus write faults on present clean pages pass ~1% of busy time on the pages session and a desktop guest under memory pressure; risk: the walk writes descriptors, DBM and the sibling fill |
 
 Not queued: Vulkan's (the VK4 track's, several on NVIDIA), `needs-human` ones (#5, #73-#75, #132, #185), #13 (only if
 FP16 is advertised), #6 (only if a debugged program's speed matters), the page's and demos' (#144, #157, #163, #191,
