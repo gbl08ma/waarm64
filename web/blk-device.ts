@@ -98,7 +98,7 @@ export function blk(
    */
   const change = async (w: () => Promise<boolean>) => {
     let tried = await attempt(w);
-    if (tried !== true && releaseStores()) tried = await attempt(w);
+    if (tried === 'full' && releaseStores()) tried = await attempt(w);
     return outcome(tried);
   };
   const outcome = (r: boolean | 'full') => {
@@ -139,9 +139,8 @@ export function blk(
         // The data follows the header in the readable buffers. Read-only: IOERR.
         const len = r.read.reduce((k, s) => k + s.len, 0);
         const payload = st ? st.time('gather', len, () => gather(ram, r.read, len)) : gather(ram, r.read, len);
-        const ok = rw
-          ? await change(() => rw.write(Number(h.getBigUint64(8, true)) * 512, payload.subarray(16)))
-          : false;
+        const at = Number(h.getBigUint64(8, true)) * 512;
+        const ok = rw && at + len - 16 <= disk.size ? await change(() => rw.write(at, payload.subarray(16))) : false;
         status = ok ? S_OK : S_IOERR;
         if (ok) io[1] += len - 16;
       } else if (h.byteLength === 16 && h.getUint32(0, true) === T_FLUSH && rw) {

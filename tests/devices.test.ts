@@ -797,6 +797,36 @@ test('virtio-blk: a write the storage refuses (short, or QuotaExceededError) is 
   assert.deepEqual([await write(8), told], [IOERR, 2], 'another error fails the request, and is no full storage');
 });
 
+test("virtio-blk: a partial write whose base can't be read (a remote disk offline), or past the end, fails without the storage called full or the kept blocks given up", async () => {
+  const { blockStore } = await import('../web/diskcache.ts');
+  const size = 16 * 4096;
+  const ram = new Uint8Array(1 << 16);
+  const ctx = { ram: () => [ram] } as unknown as Ctx;
+  let online = false;
+  const src = { size, read: (off: number, len: number) => (online ? new Uint8Array(len).fill(7) : undefined) };
+  const kept = memFile();
+  const store = blockStore(kept, memFile(), size, 4096, 8);
+  store.put(0, new Uint8Array(4096).fill(1));
+  let told = 0;
+  const b = blk(ctx, src, { data: memFile(), map: memFile(), meta: memFile(), close() {} }, true, undefined, 'waarm64-blk', false, () => told++);
+  /** 512 bytes (OUT) at `sector`; the status. */
+  const write = async (sector: number) => {
+    const h = new DataView(ram.buffer, 0, 16);
+    h.setUint32(0, 1, true);
+    h.setBigUint64(8, BigInt(sector), true);
+    ram.fill(9, 16, 16 + 512);
+    ram[8192] = 0xff;
+    await b.request({ w0: 0, queue: 0, read: [{ off: 0, len: 16, mem: 0 }, { off: 16, len: 512, mem: 0 }], write: [{ off: 8192, len: 1, mem: 0 }] });
+    return ram[8192];
+  };
+  const [OK, IOERR] = [0, 1];
+  assert.deepEqual([await write(1), told, store.stats().gaveUp, kept.getSize()], [IOERR, 0, false, 4096], 'the base unreadable');
+  assert.deepEqual([await write(size / 512), told, store.stats().gaveUp], [IOERR, 0, false], 'past the end');
+  online = true;
+  assert.deepEqual([await write(1), told], [OK, 0], 'back online: it lands');
+  store.close();
+});
+
 test('the I/O counters: blk counts the bytes of completed reads and writes, net the frames to and from the guest', async () => {
   const ram = new Uint8Array(1 << 16);
   const io = new Float64Array(4); // two devices' worth: each backend gets its own two slots, as `Devices` hands them out

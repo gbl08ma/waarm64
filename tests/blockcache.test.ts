@@ -425,3 +425,85 @@ test("close aborts the cache's fetches, and what they bring after it goes nowher
     process.off('unhandledRejection', onRejection);
   }
 });
+
+test("a guest's read that waited on the prefetch's fetch, which failed, fetches the blocks itself", async () => {
+  const B = 4096, N = 32;
+  const bytes = Uint8Array.from({ length: N * B }, (_, i) => (i * 13 + 5) & 0xff);
+  const asked: [number, number][] = [];
+  const src: Source = { size: N * B, read: (off, len) => bytes.slice(off, off + len), readAsync: async (off, len) => {
+    asked.push([off, len]);
+    await new Promise((r) => setTimeout(r, 2));
+    return asked.length === 1 ? undefined : bytes.slice(off, off + len); // the first (the prefetch's) fails
+  } };
+  const c = cachedSource(src, { block: B, bytes: 16 * B });
+  void c.prefetch([9]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(asked.length, 1, "the prefetch's fetch in flight");
+  const got = await c.readAsync!(9 * B + 10, 20);
+  assert.ok(got && Buffer.compare(got, bytes.subarray(9 * B + 10, 9 * B + 30)) === 0, 'the read got its bytes');
+  assert.deepEqual(asked, [[9 * B, B], [9 * B, B]], 'and asked for them itself');
+  assert.equal(c.stats.misses, 1, 'one read, one miss');
+  // A guest fetch of its own that fails fails the read (the source tried already): no retry of it.
+  const once: Source = { ...src, readAsync: async (off, len) => (asked.push([off, len]), undefined) };
+  const d = cachedSource(once, { block: B, bytes: 16 * B });
+  asked.length = 0;
+  assert.equal(await d.readAsync!(3 * B, 10), undefined);
+  assert.equal(asked.length, 1);
+  c.close?.();
+  d.close?.();
+});
+
+test("the stats count a read's blocks once, whatever it waited on; the prefetch is done only at its list's end; the surface's reads count nothing", async () => {
+  const { blockStore } = await import('../web/diskcache.ts');
+  const { memFile } = await import('../web/overlay.ts');
+  const B = 4096, N = 64;
+  const bytes = Uint8Array.from({ length: N * B }, (_, i) => (i * 17 + 1) & 0xff);
+  const h = heldSource(N * B, bytes);
+  const store = blockStore(memFile(), memFile(), N * B, B, N);
+  const c = cachedSource(h.src, { block: B, bytes: 16 * B }, store);
+  void c.prefetch([5, 6, 7]);
+  await h.tick();
+  const r = c.readAsync!(5 * B, 10); // waits on the prefetch's fetch, then finds the block in the store
+  await h.tick();
+  await h.next();
+  assert.ok(await r);
+  assert.deepEqual([c.stats.hits, c.stats.misses, c.stats.store!.hits], [0, 1, 0], 'one miss, no hit, no store hit');
+  // The surface reads what's kept without counting, in the cache's stats or the store's.
+  const reads = store.stats().reads;
+  assert.ok(c.kept.read!(6 * B, 10)); // in the store alone
+  assert.deepEqual([c.stats.hits, c.stats.misses, c.stats.store!.hits, store.stats().reads], [0, 1, 0, reads]);
+  c.close?.();
+  // A prefetch that stops because the store gave up, or the cache closed, isn't done.
+  for (const stop of ['giveUp', 'close'] as const) {
+    const g = heldSource(N * B, bytes);
+    const s = blockStore(memFile(), memFile(), N * B, B, N);
+    const x = cachedSource(g.src, { block: B, bytes: 16 * B }, s);
+    const run = x.prefetch(Array.from({ length: 40 }, (_, i) => i * 2)); // 40 runs of one block: past one window
+    await g.tick();
+    if (stop === 'giveUp') s.giveUp();
+    else x.close?.();
+    for (let i = 0; i < 8; i++) await g.next();
+    await run;
+    assert.equal(x.stats.prefetch!.done, false, stop);
+    x.close?.();
+  }
+  // At the list's end: done.
+  const e = cachedSource({ ...h.src, readAsync: async (off, len) => bytes.slice(off, off + len) }, { block: B, bytes: 16 * B });
+  await e.prefetch([1, 2]);
+  assert.equal(e.stats.prefetch!.done, true);
+  e.close?.();
+});
+
+test('a read past the cache (larger than it) is aborted at close too', async () => {
+  const B = 4096, N = 64;
+  const bytes = new Uint8Array(N * B);
+  const h = heldSource(N * B, bytes);
+  const c = cachedSource(h.src, { block: B, bytes: 2 * B });
+  const r = c.readAsync!(0, 8 * B);
+  await h.tick();
+  assert.equal(h.started.length, 1);
+  c.close?.();
+  assert.equal(h.started[0].signal?.aborted, true, 'its fetch aborted');
+  await h.next();
+  await r;
+});

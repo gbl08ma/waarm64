@@ -1017,10 +1017,16 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   many blocks of the list it has read, not the furthest one: a read far down the list (a boot that differs from the
   traced one) moves it by one, where the furthest opened the window to all the list before it (on the traced boot the
   two differ by 0 blocks at the median, 14 at most: PERF loop 105). It stops if the store gives
-  up. Its stats (`?iostats`): blocks fetched (a piece's all), those the guest read while still held, and the guest's
-  reads of the list that needed the network (after the list's end too). A synchronous read (the
-  image's opening) of a block the prefetch is fetching fetches it itself. Closing the cache aborts its fetches in
-  flight, and what they bring after it is dropped. A remote desktop boot's first boot: 96 →
+  up. Its stats (`?iostats`): blocks fetched (a piece's all), those the guest read while still held, whether it got to
+  the list's end (not when it stopped), and the guest's reads of the list that needed the network (after the list's end
+  too); the cache's hits, misses and store hits count a read's blocks once, at its first look. A synchronous read (the
+  image's opening) of a block the prefetch is fetching fetches it itself; a guest's read that waited on a prefetch's
+  fetch that failed fetches the blocks itself (the prefetch's runs of up to 8 blocks stall more readily than its
+  read, and Linux doesn't retry a failed one), while one whose own fetch failed fails (the source tried twice). Closing
+  the cache aborts its fetches in flight, the reads past it too, and what they bring after it is dropped. The manifest's
+  `prefetch` isn't part of its identity, so it's checked (`checkManifest`): a block a power of two from 512 bytes to 1
+  GiB, entries integers that are blocks of the image, no more of them than it has; one that isn't is dropped and the
+  image read without it. A remote desktop boot's first boot: 96 →
   65 s, a local file's time (bench/remote-disk/REPORT.md "R5"). A read that throws is an IOERR, not a failed device.
   **The blocks are kept in OPFS** (`web/diskcache.ts`), in a Storage Bucket of their own where the browser has
   them (Chromium): `remote-cache`, not persisted (the browser may take it back under pressure even when the origin's
@@ -1037,18 +1043,23 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   exposed by CORS) is taken. Not `If-Match`: a request header past CORS's safelist costs a preflight. The key is the
   identity's hash with the block size and the store's format, so a store written in other blocks is never read.
   `<root>/<key>/`: `data` in 1 MiB slots, `map` a u32 per block then the slot to reuse next; a reused
-  slot's old entry is cleared durably before its block is written, and the block before its entry, so a crash loses
-  blocks but never maps one to other bytes (`tests/diskcache.test.ts`). Bounded at opening by what it holds plus a
+  slot's old entry is cleared durably before its block is written, the entries dropped at the opening are flushed
+  before a slot is filled, and the block goes before its entry, so a crash or a power loss loses blocks but never maps
+  one to other bytes (`tests/diskcache.test.ts`). Bounded at opening by what it holds plus a
   quarter of the free quota, at most 2 GiB: other images' caches go first (least recently used), then this image's
   slots are reused in the order they were filled, across sessions too (a smaller budget's slots past it cut off the
   data). At the opening a slot past the data isn't held (as the disk surface reads the map), and a block whose read
   falls short is forgotten, so what is fetched for it is kept again; any error of the files other than the quota gives
   the store up for the session, never failing a read. The device worker holds the image's Web Lock (`waarm64-cache:<key>`,
-  waiting 2 s for a restarting machine's old worker); another tab on the same image reads without it. **The guest's
+  waiting 2 s for a restarting machine's old worker); another tab on the same image reads without it, as does a second
+  disk of the same image in one machine (at once: its own worker holds the lock). A Clear that comes while a store is
+  opening (the lock's wait included) has it give up as soon as it's made, and answers for it. **The guest's
   writes go first:** the store checks each write's count (Chromium's sync handles come back short or throw at the quota;
   off the record a refused write returns 4294967288, and a fresh incognito profile takes ~0.8 GB while `estimate()`
   reports 3.2) and gives up for the session on a refused one (map cleared, data cut off); a guest's write, zeroing or
-  discard that fails makes every open store give up (`releaseStores`) and is tried once more, and a kept snapshot's, a
+  discard that the storage refused makes every open store give up (`releaseStores`) and is tried once more (one
+  that failed otherwise doesn't: a write in part of a block the overlay doesn't hold whose base can't be read, a
+  remote image offline, throws in the overlay, and a write past the end is an IOERR before it), and a kept snapshot's, a
   suspended machine's, a restore's fork's or a snapshot file import's write does the same across workers (`makeRoom`:
   every image's cache, as Clear; docs/machines.md "Storage"). The Home
   page's storage footer shows and clears it (a machine reading one is asked over a BroadcastChannel to give its store

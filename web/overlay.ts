@@ -58,7 +58,10 @@ const TRAILER = 0xfffffffd;
 export const ORDERED = true;
 
 export type WritableDisk = Disk & {
-  /** Writes `bytes` at `off` (inside the disk); false on a failed write. */
+  /**
+   * Writes `bytes` at `off` (inside the disk); false on a failed write (short or refused: the storage). Throws when the
+   * base can't be read for a block it covers in part (a remote image offline).
+   */
   write(off: number, bytes: Uint8Array): Promise<boolean>;
   /**
    * The guest has no use for `len` bytes at `off` (inside the disk): the whole blocks among them
@@ -795,7 +798,8 @@ export function overlay(
         const block = new Uint8Array(BLOCK);
         if (!ent(b)) {
           const old = await base.read(b * BLOCK, blockLen(b));
-          if (!old) return false;
+          // A failed read, not a refused write (a remote base offline): thrown, so no one takes it for the storage full.
+          if (!old) throw new Error(`the base's block ${b} unreadable`);
           block.set(old);
         }
         const end = Math.min(stop, (b + 1) * BLOCK);

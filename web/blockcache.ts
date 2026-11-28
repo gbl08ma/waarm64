@@ -116,9 +116,10 @@ export function cachedSource(
   };
   /**
    * A fetch's place in the slots: its class (the prefetch's, `background`, until a guest's read waits on it), its turn
-   * (`seq`), and its wake-up while queued.
+   * (`seq`), its wake-up while queued, and whether the prefetch made it (`ahead`: a read that waited on it and saw it
+   * fail looks again).
    */
-  type Slot = { background: boolean; seq: number; go?: () => void };
+  type Slot = { background: boolean; seq: number; go?: () => void; ahead: boolean };
   /** Blocks being fetched without blocking (`readAsync`): a read that needs one waits for that fetch. */
   const pending = new Map<number, { p: Promise<boolean>; slot: Slot }>();
   let fetching = 0,
@@ -178,7 +179,7 @@ export function cachedSource(
   /** `fetch` with `src.readAsync`, at most MAX_FETCHES at once (`background`: the prefetch's, at most PREFETCH_FETCHES). */
   const fetchAsync = (a: number, b: number, background = false) => {
     const [x, y, off, len] = widen(a, b);
-    const slot: Slot = { background, seq: seq++ };
+    const slot: Slot = { background, seq: seq++, ahead: background };
     let p!: Promise<boolean>; // its `finally` runs after the assignment
     p = (async () => {
       await acquire(slot);
@@ -197,19 +198,22 @@ export function cachedSource(
   };
   /**
    * The blocks of [first, end]: held ones (in memory or in the store) made most recent, missing ones fetched in runs of
-   * adjacent ones (`get`), blocks already being fetched waited for. Returns what to wait for (`fetchAsync`'s), or false
-   * if a synchronous fetch failed. `sync` (a synchronous read: the image's opening) can't wait: a block being fetched
-   * (a prefetch's) is fetched again.
+   * adjacent ones (`get`), blocks already being fetched waited for. Returns what to wait for (`fetchAsync`'s; a
+   * prefetch's fetch that failed isn't the read's failure: it never asked for those blocks itself, and looks again), or
+   * false if a synchronous fetch failed. `sync` (a synchronous read: the image's opening) can't wait: a block being fetched (a
+   * prefetch's) is fetched again. `count`: the read's first look, which the stats and the prefetch's place count (a
+   * read that looks again after waiting is the same read).
    */
   const gather = (
     first: number,
     end: number,
     get: (a: number, b: number) => boolean | Promise<boolean>,
     sync = false,
+    count = true,
   ) => {
     const waits: Promise<boolean>[] = [];
     let run = -1;
-    for (let k = first; k <= end; k++) {
+    for (let k = first; k <= end && count; k++) {
       const at = order.get(k);
       const held = blocks.has(k) || !!store?.has(k);
       if (at !== undefined && ceiling && !held) prefetched.late++;
@@ -230,18 +234,19 @@ export function cachedSource(
         const kept = store.get(k);
         if (kept) {
           keep(k, kept);
-          storeHits++;
+          if (count) storeHits++;
         }
       }
       const wait = k <= end && !blocks.has(k) && !sync ? pending.get(k) : undefined;
       if (wait) {
         promote(wait.slot);
-        waits.push(wait.p);
+        waits.push(wait.slot.ahead ? wait.p.then(() => true) : wait.p);
       }
       const missing = k <= end && !blocks.has(k) && !wait;
-      if (k <= end && (missing || wait)) stats.misses++;
-      else if (k <= end) {
-        stats.hits++;
+      if (k <= end && (missing || wait)) {
+        if (count) stats.misses++;
+      } else if (k <= end) {
+        if (count) stats.hits++;
         keep(k, blocks.get(k)!); // most recent now, so this read's fetches don't evict it
       }
       if (missing && run < 0) run = k;
@@ -286,7 +291,8 @@ export function cachedSource(
     const held = (b: number) => blocks.has(b) || pending.has(b) || !!store?.has(b);
     let outstanding = 0; // the prefetch's fetches not yet done: at most PREFETCH_FETCHES, so none waits long in the queue
     // It stops if the store gives up (the page's Clear, or the storage full): what it fetched would have nowhere to go.
-    for (let i = 0; i < list.length && !closed && (!store || store.active());) {
+    let i = 0;
+    for (; i < list.length && !closed && (!store || store.active());) {
       if (held(list[i]) || list[i] > last) {
         i++;
         continue;
@@ -310,7 +316,7 @@ export function cachedSource(
           wake = go;
         });
     }
-    prefetched.done = true;
+    prefetched.done = i >= list.length; // not when it stopped: the cache closed, or the store gave up
   };
   /** [off, off + len) from the blocks held, or undefined where one isn't (evicted meanwhile, or never fetched). */
   const assemble = (off: number, len: number, first: number, end: number) => {
@@ -338,7 +344,7 @@ export function cachedSource(
         if (off < 0 || len <= 0 || off + len > src.size) return undefined;
         const out = new Uint8Array(len);
         for (let k = Math.floor(off / block); k <= Math.floor((off + len - 1) / block); k++) {
-          const b = blocks.get(k) ?? store?.get(k);
+          const b = blocks.get(k) ?? store?.get(k, false);
           if (!b) return undefined;
           const from = Math.max(off, k * block),
             to = Math.min(off + len, k * block + b.length);
@@ -368,15 +374,16 @@ export function cachedSource(
         if (len === 0) return new Uint8Array(0);
         const first = Math.floor(off / block),
           end = Math.floor((off + len - 1) / block);
-        if (end - first + 1 > max) return src.readAsync!(off, len);
-        // Other reads' fetches may evict this one's blocks while it waits: then it looks again.
+        if (end - first + 1 > max) return src.readAsync!(off, len, abort.signal);
+        // Other reads' fetches may evict this one's blocks while it waits, or a prefetch's fetch it waited on failed:
+        // then it looks again (and fetches what's missing itself).
         for (let tries = 0; tries < 3; tries++) {
-          const waits = gather(first, end, fetchAsync) as Promise<boolean>[];
+          const waits = gather(first, end, fetchAsync, false, tries === 0) as Promise<boolean>[];
           if ((await Promise.all(waits)).includes(false)) return undefined;
           const out = assemble(off, len, first, end);
           if (out) return out;
         }
-        return src.readAsync!(off, len); // evicted each time: past the cache
+        return src.readAsync!(off, len, abort.signal); // evicted each time: past the cache
       },
     }),
   };

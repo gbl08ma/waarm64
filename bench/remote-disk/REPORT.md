@@ -394,3 +394,34 @@ byte per list entry, 531 for the desktop's).
 CI: `ci.sh` met #279 once (the cache test's hang at `cacheBytes before`, a path this loop doesn't change: `entries`,
 `cacheRoot`; it passed 5 of 5 alone and 18 of 18 six at a time after, noted on the issue, queue row 37's), then passed;
 `ci-debian.sh` and `ci-machines.sh` passed.
+
+## PERF loop 109: the second review of the block cache fixed (2026-11-28)
+
+The out-of-context review after loop 105 (`review/remote-disk-cache-2`, seven findings, deleted after this loop): each
+judged against the code, six held and one held in part; each fix's test written first and seen failing, every new rule
+planted and caught. web/blk-device.ts, web/overlay.ts, web/blockcache.ts, web/diskcache.ts, web/chunked.ts,
+web/disk-sources.ts; tests in tests/devices, blockcache, diskcache and chunked.
+
+1. **A failed base read in a partial write was taken for the storage full** (medium, held): a 512-byte write into a
+   block the overlay doesn't hold, over a remote image offline, had every open store give up and the user told the
+   storage is full. The overlay now throws when the base can't be read, a write past the end is an IOERR before the
+   overlay, and only a refused write (`'full'`) releases the stores.
+2. **A guest's read that waited on a prefetch's failed fetch failed** (medium, held): it now looks again and fetches
+   the blocks itself; a read whose own fetch failed still fails (the source tried twice).
+3. **The manifest's `prefetch` was taken unchecked** (low-medium, held): `checkManifest` drops one whose block isn't a
+   power of two in 512 B-1 GiB or whose entries aren't blocks of the image (integers under its end, no more than it
+   has); the trace is reblocked before the store opens.
+4. **The stats** (low, held): a read's blocks count once (hits, misses, store hits) at its first look, not again on its
+   second try (one read after a prefetch counted `hits 1, misses 1, store hits 1`, now `0, 1, 0`); `done` only at the
+   list's end; the surface's store reads count nothing (`BlockStore.get`'s `count`).
+5. **Reads past the cache weren't aborted at close** (low, held): they take the cache's signal.
+6. **Entries dropped at the opening weren't flushed before their slots were filled** (low, power loss only, held):
+   flushed at the opening (a test that keeps only flushed bytes read block 5's bytes as block 2 before).
+7. **Lock waits** (low, held in part): a second disk of the same image in one worker went without a store after
+   waiting 2 s for its own lock: now at once (the Chromium test: 2002 ms before); a Clear while a store opens (the
+   lock's wait included) went unanswered and the store filled: the store now gives up as soon as it's made and answers
+   (the test's Clear freed 0 after 2 s before). Answered: `withKept` holding the lock past 2 s while the machine starts:
+   its function reads a raw head or a qcow2's tables from local OPFS files (tens of ms), and its lock goes with it.
+
+**Not measured:** no fix changes what the prefetch fetches on a healthy run (2 acts only after a failed fetch, 3 keeps
+a sound trace as it was, 4 changes counters, 7 the start's lock paths), so loop 105's numbers stand. Memory unchanged.

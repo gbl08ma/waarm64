@@ -122,8 +122,22 @@ const isHash = (h: unknown) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)
 export const contentId = (hashes: string[]) => sha256Hex(hashes.join('\n'));
 
 /**
+ * Whether a manifest's boot trace is sound: its block a power of two from a sector to a GiB, its entries blocks of the
+ * image (integers, each under its end), no more of them than the image has blocks. It isn't part of the identity, so
+ * whoever republishes the manifest can change it: one that isn't is dropped, and the image read without it.
+ */
+const soundTrace = (p: Manifest['prefetch'], size: number) => {
+  if (!p || typeof p !== 'object') return false;
+  const { block, blocks } = p;
+  if (!Number.isInteger(block) || block < 512 || block > 2 ** 30 || block & (block - 1) || !Array.isArray(blocks))
+    return false;
+  const n = Math.ceil(size / block);
+  return blocks.length <= n && blocks.every((b) => Number.isInteger(b) && b >= 0 && b < n);
+};
+
+/**
  * Checks a parsed manifest: its fields, its hashes hex (they go into the pieces' URLs), its id its hashes'; throws
- * saying what's wrong.
+ * saying what's wrong. A boot trace that isn't sound is dropped (`soundTrace`).
  */
 export function checkManifest(m: unknown): Manifest {
   const x = m as Manifest;
@@ -140,6 +154,10 @@ export function checkManifest(m: unknown): Manifest {
     contentId(x.hashes) !== x.id
   )
     throw new MsgError('disks:chunked.malformed');
+  if (x.prefetch !== undefined && !soundTrace(x.prefetch, x.size)) {
+    const { prefetch: _, ...rest } = x;
+    return rest;
+  }
   return x;
 }
 

@@ -28,8 +28,8 @@ const FREE_SHARE = 0.25;
 
 /** Blocks of one image kept across sessions. */
 export type BlockStore = {
-  /** Block `b`'s bytes if held. */
-  get(b: number): Uint8Array | undefined;
+  /** Block `b`'s bytes if held; `count` false: not in the stats (the disk surface's reads). */
+  get(b: number, count?: boolean): Uint8Array | undefined;
   /** Whether it still keeps blocks (not since `giveUp`). */
   active(): boolean;
   /** Whether block `b` is held (without reading it). */
@@ -48,6 +48,11 @@ export type BlockStore = {
 
 /** The stores open in this worker, which `releaseStores` empties, by their image's key. */
 const stores = new Map<BlockStore, string>();
+/**
+ * The images whose store this worker is opening (`openBlockStore`), and whether a Clear came meanwhile: the opening's
+ * store then gives up as soon as it's made, and answers for it.
+ */
+const opening = new Map<string, { cleared: boolean }>();
 
 type Bucket = {
   getDirectory(): Promise<FileSystemDirectoryHandle>;
@@ -105,6 +110,7 @@ function answerClear() {
   clearChannel = new BroadcastChannel(CLEAR_CHANNEL);
   clearChannel.onmessage = (e) => {
     if (e.data?.clear !== true) return;
+    for (const o of opening.values()) o.cleared = true;
     const keys = [...stores].map(([s, key]) => (s.giveUp(), key));
     if (keys.length) clearChannel!.postMessage({ cleared: keys });
   };
@@ -366,6 +372,27 @@ export async function withKept<T>(
  */
 export async function openBlockStore(key: string, size: number, block: number): Promise<BlockStore | undefined> {
   if (typeof FileSystemSyncAccessHandle === 'undefined' || !(await hasOpfs())) return undefined;
+  // The same image twice in this worker (two disks of one URL): the second goes without, rather than wait for a lock its
+  // own worker holds.
+  if (opening.has(key) || [...stores.values()].includes(key)) return undefined;
+  const asked = { cleared: false };
+  opening.set(key, asked);
+  try {
+    // From here on a Clear is answered for this image (`asked`), the lock's wait included.
+    answerClear();
+    const store = await openStore(key, size, block);
+    if (store && asked.cleared) {
+      store.giveUp();
+      clearChannel?.postMessage({ cleared: [key] });
+    }
+    return store;
+  } finally {
+    opening.delete(key);
+  }
+}
+
+/** `openBlockStore`'s opening, under the image's lock. */
+async function openStore(key: string, size: number, block: number): Promise<BlockStore | undefined> {
   const release = await tryLock(key, LOCK_WAIT_MS);
   if (!release) return undefined;
   const handles: FileSystemSyncAccessHandle[] = [];
@@ -400,7 +427,6 @@ export async function openBlockStore(key: string, size: number, block: number): 
     mapFile.read(first, { at: 0 });
     mapFile.write(first, { at: 0 });
     mapFile.flush();
-    answerClear();
     const store = blockStore(data, mapFile, size, block, Math.min(slots, blocks), () => {
       for (const h of handles) h.close();
       release();
@@ -453,8 +479,10 @@ export function blockStore(
   let next = nextBytes[0] % slots; // once full, slots are reused from here on
   /** Writes block `b`'s map entry; false if the write fell short. */
   const entry = (b: number) => mapFile.write(new Uint8Array(map.buffer, b * 4, 4), { at: b * 4 }) === 4;
-  // In the file too: a stale entry would claim its slot again in a later session, once another block holds it.
+  // In the file too, durably: a stale entry would claim its slot again in a later session (or after a power loss, before
+  // the map's next flush) once another block holds it, and the fill path flushes no map before it fills a slot.
   for (const b of dropped) entry(b);
+  if (dropped.length) mapFile.flush();
   // A smaller budget's slots past it: space the cache would hold and not use.
   if (dataBytes > slots * block) data.truncate(slots * block);
   const n = { reads: 0, writes: 0, ms: 0 };
@@ -469,7 +497,7 @@ export function blockStore(
   const store: BlockStore = {
     active: () => !gaveUp,
     has: (b) => !gaveUp && map[b] > 0,
-    get(b) {
+    get(b, count = true) {
       if (gaveUp) return undefined;
       const s = map[b] - 1;
       if (s < 0) return undefined;
@@ -477,8 +505,10 @@ export function blockStore(
         const t = performance.now();
         const bytes = new Uint8Array(lengthOf(b));
         const k = data.read(bytes, { at: s * block });
-        n.reads++;
-        n.ms += performance.now() - t;
+        if (count) {
+          n.reads++;
+          n.ms += performance.now() - t;
+        }
         if (k === bytes.length) return bytes;
         forget(b, s);
       } catch {

@@ -105,6 +105,11 @@ export async function remoteSource(
       : src.validator
         ? cacheIdentity({ url, size: src.size, validator: src.validator })
         : undefined;
+  // A chunked image's boot trace, fetched ahead of the guest from a boot (realtime: the deterministic mode reads one at
+  // a time). Not on a restore: the restored guest is somewhere else (its reads would pull the boot's blocks in).
+  const trace = 'manifest' in src ? src.manifest.prefetch : undefined;
+  const ahead =
+    trace && start.realtime && !start.restored ? reblock(trace.blocks, trace.block, BLOCK_CACHE.block) : undefined;
   const store =
     identity && keep
       ? await openBlockStore(await cacheKey(identity, BLOCK_CACHE.block), src.size, BLOCK_CACHE.block).catch(
@@ -112,11 +117,7 @@ export async function remoteSource(
         )
       : undefined;
   const cached = cachedSource(src, BLOCK_CACHE, store);
-  // A chunked image's boot trace, fetched ahead of the guest from a boot (realtime: the deterministic mode reads one at
-  // a time). Not on a restore: the restored guest is somewhere else (its reads would pull the boot's blocks in).
-  const trace = 'manifest' in src ? src.manifest.prefetch : undefined;
-  if (trace && start.realtime && !start.restored)
-    void cached.prefetch(reblock(trace.blocks, trace.block, BLOCK_CACHE.block));
+  if (ahead) void cached.prefetch(ahead);
   return cached;
 }
 

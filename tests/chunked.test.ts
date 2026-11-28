@@ -272,3 +272,25 @@ test("a chunked image's boot trace is fetched ahead from a boot, never on a rest
     delete g.XMLHttpRequest;
   }
 });
+
+test("a manifest's boot trace is taken only when it's sound (its block a power of two, its entries blocks of the image); else dropped, the image read without it", () => {
+  const m = JSON.parse(readFileSync(join(tmp, 'out/manifest.json'), 'utf8')) as Manifest;
+  const blocks = Math.ceil(m.size / MiB);
+  const kept = (prefetch: unknown) => checkManifest({ ...m, prefetch }).prefetch;
+  assert.deepEqual(kept({ block: MiB, blocks: [3, 0, blocks - 1] }), { block: MiB, blocks: [3, 0, blocks - 1] });
+  assert.deepEqual(kept({ block: 4096, blocks: [5, 1] }), { block: 4096, blocks: [5, 1] });
+  for (const bad of [
+    { block: 2 * MiB }, // no blocks
+    { block: MiB, blocks: 'x' },
+    { block: 3 * MiB, blocks: [0] }, // not a power of two
+    { block: 1e15, blocks: [0] }, // huge
+    { block: 256, blocks: [0] }, // under a sector
+    { block: MiB, blocks: [1.5] },
+    { block: MiB, blocks: [-1] },
+    { block: MiB, blocks: [blocks] }, // past the image
+    { block: MiB, blocks: [0, '1'] },
+    { block: MiB, blocks: Array.from({ length: blocks + 1 }, () => 0) }, // longer than the image's blocks
+    'x',
+  ])
+    assert.equal(kept(bad), undefined, JSON.stringify(bad).slice(0, 60));
+});

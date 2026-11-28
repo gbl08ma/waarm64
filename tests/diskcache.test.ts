@@ -113,7 +113,9 @@ test('on OPFS: kept across an opening, one opener at a time, Clear empties the o
         const key = await cacheKey('an image', B), other = await cacheKey('another', B);
         const a = await openBlockStore(key, SIZE, B);
         a.put(2, block(2)); a.put(7, block(7));
-        const second = await openBlockStore(key, SIZE, B); // held by a: none (after 2 s)
+        const t0 = performance.now();
+        const second = await openBlockStore(key, SIZE, B); // held by a, in this worker: none, at once (not after 2 s)
+        const waited = performance.now() - t0;
         a.close();
         const b = await openBlockStore(key, SIZE, B);
         const back = [2, 7, 3].map((k) => { const x = b.get(k); return x ? x[5] === ((k + 5) & 255) : null; });
@@ -124,11 +126,12 @@ test('on OPFS: kept across an opening, one opener at a time, Clear empties the o
         await clearCaches(); // the other image's goes; b, open, gives its space back
         const after = await cacheBytes();
         b.close();
-        postMessage({ second: second === undefined, back, before, after, held: b.stats().held, active: b.active() });`;
+        postMessage({ second: second === undefined, waited, back, before, after, held: b.stats().held, active: b.active() });`;
       const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), { type: 'module' });
       return await new Promise((resolve, reject) => { w.onmessage = (e) => resolve(e.data); w.onerror = (e) => reject(new Error(e.message)); });
-    }) as { second: boolean; back: (boolean | null)[]; before: number; after: number; held: number; active: boolean };
+    }) as { second: boolean; waited: number; back: (boolean | null)[]; before: number; after: number; held: number; active: boolean };
     assert.deepEqual([r.second, r.back, r.held, r.active], [true, [true, true, null], 0, false]);
+    assert.ok(r.waited < 1000, `the second opening waited ${r.waited} ms for its own worker's lock`);
     assert.ok(r.before >= 3 * 65536 && r.after === 0, `${r.before} → ${r.after}`);
   } finally {
     await browser.close();
@@ -210,4 +213,76 @@ test("a store's file that throws (not the quota) gives the store up, never throw
   const t = blockStore(data, memFile(), SIZE, BLOCK, 8);
   t.put(2, blockOf(2));
   assert.equal(t.stats().gaveUp, true);
+});
+
+test('a power loss keeps only what was flushed: an entry dropped at the opening is durable before its slot is filled again', () => {
+  /** A memory file whose flushed bytes are what a power loss leaves (`lost`). */
+  const durable = () => {
+    const f = memFile();
+    let saved = new Uint8Array(0);
+    const file: SyncFile = { read: f.read.bind(f), write: f.write.bind(f), getSize: f.getSize.bind(f), truncate: f.truncate.bind(f),
+      flush: () => { f.flush(); saved = f.bytes().slice(0, f.getSize()); } };
+    const lost = () => { const g = memFile(); g.write(saved, { at: 0 }); return g; };
+    return { file, lost };
+  };
+  const [data, map] = [durable(), durable()];
+  // Block 0 in slot 0; block 2's entry names slot 1, past the data (a smaller budget's, cut off): both flushed.
+  data.file.write(blockOf(0), { at: 0 });
+  data.file.flush();
+  const entries = new Uint32Array(21);
+  entries[0] = 1;
+  entries[2] = 2;
+  map.file.write(new Uint8Array(entries.buffer), { at: 0 });
+  map.file.flush();
+  const s = blockStore(data.file, map.file, SIZE, BLOCK, 4);
+  assert.equal(s.get(2), undefined, 'block 2 dropped');
+  s.put(5, blockOf(5)); // slot 1, its data flushed
+  // The power goes: the files as flushed.
+  const after = blockStore(data.lost(), map.lost(), SIZE, BLOCK, 4);
+  for (let b = 0; b < 21; b++) { const got = after.get(b); if (got) sameBlock(got, b); }
+});
+
+test("on OPFS: Clear while a store is opening (its lock still waited for) empties it too, and counts it", async () => {
+  const { chromium } = await import('playwright-core');
+  const { startServer } = await import('../tools/serve.ts');
+  const server = await startServer();
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/tests/browser/core.html`);
+    const r = await page.evaluate(async () => {
+      const src = `
+        import { openBlockStore, clearCaches, cacheBytes, cacheKey } from '${location.origin}/web/diskcache.ts';
+        const B = 65536, SIZE = 10 * B;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const key = await cacheKey('an opening image', B);
+        const first = await openBlockStore(key, SIZE, B);
+        first.put(1, Uint8Array.from({ length: B }, (_, i) => i & 255));
+        first.close();
+        // The image's previous reader (a machine's old device worker) lets go 300 ms on.
+        let letGo;
+        void navigator.locks.request('waarm64-cache:' + key, () => new Promise((r) => (letGo = r)));
+        await sleep(20);
+        const opening = openBlockStore(key, SIZE, B);
+        await sleep(100);
+        const t0 = performance.now();
+        const clearing = clearCaches();
+        await sleep(200);
+        letGo();
+        const s = await opening;
+        const freed = await clearing;
+        const took = performance.now() - t0;
+        const after = await cacheBytes();
+        s?.close();
+        postMessage({ opened: !!s, active: s?.active(), freed, took, after });`;
+      const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), { type: 'module' });
+      return await new Promise((resolve, reject) => { w.onmessage = (e) => resolve(e.data); w.onerror = (e) => reject(new Error(e.message)); });
+    }) as { opened: boolean; active: boolean; freed: number; took: number; after: number };
+    assert.deepEqual([r.opened, r.active], [true, false], 'the store opened, and gave up for the Clear');
+    assert.ok(r.freed >= 65536 && r.after < 65536, `freed ${r.freed}, ${r.after} left`);
+    assert.ok(r.took < 1500, `the Clear took ${r.took} ms`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 });

@@ -70,7 +70,8 @@ In an off-the-record profile (an Incognito window; Playwright's `newContext`) OP
 sync handles refuse writes at ~0.8 GB in all while `estimate()` reports ~3.2 GB. The block cache sizes its budget
 from that estimate (a quarter of the free quota, web/diskcache.ts), so it can hold what was the room for everything
 else. Nothing tells a page it is off the record, so the cache isn't made smaller there; instead what needs the room
-gets it back: a guest's disk write that is refused empties the open stores (`releaseStores`) and is tried once more,
+gets it back: a guest's disk write that the storage refused empties the open stores (`releaseStores`) and is tried
+once more (not one that failed for another reason: a remote base unreadable, the network down),
 and a kept snapshot, a Suspend, a Restore's fork, a snapshot file's import, a stored disk's import or merge and Import
 changes… do the same through `makeRoom` (every
 image's cache, as the Home page's Clear: a running machine's device worker gives its store up over the
@@ -122,7 +123,8 @@ cp -al target/images/remote/<name> target/disks/<name> && deploy/disks/deploy.sh
   last mark (`--until <mark>` for an earlier one; `bench/remote-disk/boot.ts` marks the loader, init, login, the
   session, sway, Firefox and its paint). `local::` serves `target/images/remote/` (`local:/d47/r20:` adds 47 ms and 20
   MB/s); the trace is the guest's, so a local run's is a remote one's. Not part of the `id`: `manifest.json` and
-  `prefetch.json` are the same image, with and without it.
+  `prefetch.json` are the same image, with and without it; so the page takes it only when it's sound (a power-of-two
+  block, entries that are blocks of the image) and otherwise reads the image without it.
 - Publish the pieces before the manifests, so a manifest never names a piece that isn't there yet.
 - **One `pieces/` for the site** (the demos' layout: decisions.md "Demos"): `--pieces <site>/pieces` writes the
   pieces there and the manifest names them relative to itself (`../pieces/{hash}.bin`), so every image, template
