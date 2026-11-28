@@ -78,10 +78,11 @@ native_pid=$!
 # npm test's files, with each file's wall time written to target/ci/timings.json (tools/test-timings.ts: tests/areas.ts's
 # check keeps the fast lane's smoke set to the quick files from it). A test without its own timeout fails after 10 min
 # (the longest here take ~100 s): a hang then names its test instead of holding the step until the run's timeout.
+# The test files share one dev server (tests/dev-server.ts; docs/testing.md "The shared dev server").
 # WAARM64_JS_JOBS=N runs N files at a time instead of node's default (7 here): 4 was ~38 s slower and peaked ~1.9 GiB
 # lower (2026-11-18), for a host with less memory.
 mkdir -p target/ci
-step js tests;    js=0; node --disable-warning=ExperimentalWarning --test --test-timeout=600000 ${WAARM64_JS_JOBS:+--test-concurrency=$WAARM64_JS_JOBS} --test-reporter=spec --test-reporter-destination=stdout \
+step js tests;    js=0; node --disable-warning=ExperimentalWarning --test --test-global-setup=./tests/dev-server.ts --test-timeout=600000 ${WAARM64_JS_JOBS:+--test-concurrency=$WAARM64_JS_JOBS} --test-reporter=spec --test-reporter-destination=stdout \
   --test-reporter=./tools/test-timings.ts --test-reporter-destination=target/ci/timings.json.new 'tests/**/*.test.ts' || js=$?
 # The reporter writes only at the end: a cancelled step leaves an empty file, which doesn't replace the last timings.
 if [[ -s target/ci/timings.json.new ]]; then mv target/ci/timings.json.new target/ci/timings.json; fi

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { startServer } from '../tools/serve.ts';
+import { SHARED_SERVER, startServer } from '../tools/serve.ts';
 
 let base: string;
 let close: () => void;
@@ -70,4 +70,29 @@ test('the page, its modules compiled, `/` sending the browser to it', async () =
   const component = await (await fetch(base + '/web/app/ui/Icon.svelte')).text();
   assert.match(component, /from "\/node_modules\/[^"]*svelte\/src\/internal\/client\/index\.js/);
   assert.doesNotMatch(component, /<script/);
+});
+
+test("a run's shared dev server: startServer() is it, and its close leaves it serving", async () => {
+  const outer = process.env[SHARED_SERVER];
+  delete process.env[SHARED_SERVER];
+  const own = await startServer();
+  const port = (own.address() as { port: number }).port;
+  try {
+    process.env[SHARED_SERVER] = String(port);
+    const file = await startServer();
+    await new Promise<void>((done) => file.close(() => done())); // closed first: a server of its own would hold the file
+    assert.equal((file.address() as { port: number }).port, port);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/tests/dtb/waarm64.dts`, { signal: AbortSignal.timeout(10_000) })).status, 200, "a file's close closed the run's server");
+    // Another port, a host or the hot-reloading server is a server of its own.
+    const other = await startServer(0, '127.0.0.1', undefined, { dev: true });
+    try {
+      assert.notEqual((other.address() as { port: number }).port, port);
+    } finally {
+      await new Promise<void>((done) => other.close(() => done()));
+    }
+  } finally {
+    if (outer === undefined) delete process.env[SHARED_SERVER];
+    else process.env[SHARED_SERVER] = outer;
+    await new Promise<void>((done) => own.close(() => done()));
+  }
 });

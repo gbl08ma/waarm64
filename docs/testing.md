@@ -8,7 +8,7 @@ comments) needs none (`tools/i18n-check.ts` when it changes a `(ui:` quote; the 
 | Tier | When | What | Time (dev VM, 2026-11-18) |
 |---|---|---|---|
 | **T1, the fast lane**: `scripts/ci-fast.sh` | after every change | the static checks; the changed areas' crates; the smoke set, the areas' heavy files, reduced | ~2–3 min: 111 s for a network change (net/ts's crate beside 129 files), 161 s for a JIT one (the core's crate, 143 s, the tail; 133 files); peaks 4.2 and 3.3 GiB |
-| **T2, before a push**: `scripts/ci.sh` + the areas' topic scripts | before a push or a merge; a piece of work is done when it passed | everything but the Debian boots and the topic scripts' layers; the scripts the change table names | ci.sh ~10.5 min (635 s: the JS tests 581 s of it, CPU-bound), plus the topic scripts |
+| **T2, before a push**: `scripts/ci.sh` + the areas' topic scripts | before a push or a merge; a piece of work is done when it passed | everything but the Debian boots and the topic scripts' layers; the scripts the change table names | ci.sh ~11.7 min (702-706 s on 2026-11-28: the JS tests 630-633 s of it, CPU-bound; peak 7.7 GiB), plus the topic scripts |
 | **T3, the full set** | a track's end | every script, the track-end column below | ~85 min, ~160 with dEQP's `--full` |
 
 **The fast lane** (`scripts/ci-fast.sh`, the areas map `tests/areas.ts`, the selection `tools/ci-select.ts`). For
@@ -1052,6 +1052,23 @@ bucket's `getDirectory()` first). To find which call it is, wrap the page's stor
 logs each call's start and end (`bench/boot/results/perf107/trace.patch`), and dump the ones pending when the test's own bound
 fires; a test's own bucket is held to the end (`globalThis.held`). Repeat the one test (`rep.sh` there) before
 assuming load: that hang came one at a time.
+
+## The shared dev server
+
+The page tests' files each called `startServer()` (tools/serve.ts), each a dev server of its own that compiled the
+page's modules again. `scripts/ci.sh`, `scripts/ci-fast.sh` and `npm test` run `node --test` with
+`--test-global-setup=./tests/dev-server.ts`: one dev server (mode `test`) in the runner's process for the whole run,
+its port in `WAARM64_DEV_SERVER` for the files, where `startServer()` with its defaults (port 0, loopback, the
+repository, not hot reloading) returns it and its `close` leaves it serving. A file run alone, a topic script and
+any other port, host, root or `dev` start their own. Every test keeps the dev server's coverage (in-page imports,
+harness pages, modules as written). PERF loop 108 (bench/boot/REPORT.md): a file's first page load 1.5 → 0.43 s, its
+Node CPU and RSS halved; `ci.sh` 747/738 → 706/702 s, its peak 8.9-9.1 → 7.6-7.7 GiB.
+
+**The build behind the preview server was measured and not used** (#169, the same loop): a bundle loads the page in
+~0.18 s with 13 requests against the warm dev server's ~0.43 s with 795, but 41 of the 92 server files import the
+page's live modules in the page and 20 drive harness pages, none of which a bundle serves; the 27 left gave ~1.5% of
+`ci.sh` before the build's ~2 s. The bundle's own paths (workers and the worklet bundled, hashed assets, the root and
+demos pages, minified code) are tested by `tests/dist.test.ts` and the deploy only.
 
 ## Booted-Debian fixtures
 

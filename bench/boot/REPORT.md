@@ -10231,3 +10231,66 @@ The test now notes each such call (`newPage`, `route`, `goto`, `close`), so a re
 bounded (loop 96). #286 left open with these rates.
 
 Memory: none (a set of the buckets in flight). CI: `ci.sh` and `ci-machines.sh` passed.
+
+## PERF loop 108: the page tests' server, the build or one dev server a run (#169) (2026-11-28)
+
+Queue row 38: [#169](https://github.com/gbl08ma/waarm64/issues/169), the page tests on the vite build behind the
+preview server. Dev VM (aarch64, 8 vCPUs), Chromium 155.0.8059.84 headless. Data: `results/perf108/` (`serve-ab.ts`
+and `serve-ab.json`, a test file's cost a sample; `subset-build.sh`, `subset-shared.sh` and `subsets.json`, groups of
+page files run as `ci.sh` runs them, 7 at a time; `ci.json`, four `scripts/ci.sh` runs with every file's time).
+
+**What a test file pays for its server.** Each test file is its own process and started its own dev server, so each
+compiled the page's modules again. `serve-ab.ts`: a fresh process a sample (6 rounds, the arms alternated): start the
+server, load the page to `idle` twice (new contexts), start Buildroot to `running` twice; ranges over the rounds:
+
+| | dev server, one a file | the build, preview server | one dev server, warm (the run's) |
+|---|---|---|---|
+| first load to `idle`, ms | 1,430-1,541 (795 requests) | 179-190 (13) | 426-477 (795) |
+| second load, ms | 402-416 | 169-182 | 417-451 |
+| Buildroot `running`, first / second, ms | 829-955 / 788-854 | 681-792 / 632-647 | 815-856 / 814-926 |
+| the file's Node CPU, s | 4.28-4.49 | 1.54-1.84 | 1.22-1.25, + 0.77-1.05 in the shared server |
+| the file's Node peak RSS, MiB | 463-487 | 279-282 | 245-250 |
+| Chromium's CPU, s | 9.93-10.28 | 5.59-5.74 | 9.78-10.03 |
+
+Of the 795 requests to `idle`, 497 are web/app/'s own modules, 113 svelte's, 75 the icons'. The build itself (`writeDist`, in
+process) 1.55-2.3 s.
+
+**The build, for the files that can use it: under the floor.** Of `ci.sh`'s 92 files that start a server (2,118 s of
+the run's 4,176 file-seconds), 41 import the page's modules in the page (`import('/web/app/store.ts')`: they reach its
+live state, which a bundle has no URL for) and 20 drive harness pages (`tests/browser/`, `bench/`), which aren't build
+entries: those need the dev server. The 27 left (by grep) ran on the build through a temporary hook in `startServer`,
+7 at a time, two rounds an arm: 11 tests in 6 files failed there (in-page imports the grep missed, two waits timing
+out), and the 9 files that passed on both took 171.5 s of file time on the dev server, 97.4 on the build (−43%), peak
+5.9 → 3.9 GiB for the group. In `ci.sh` that is ~74 file-seconds out of ~4,200 over 7 slots, ~11 s of the run's
+~740 (1.5%) before the build's ~2 s: under the ~3% bar, and it leaves the other 61 files' cost where it was. Not built.
+
+**What each path catches.** The dev server: the page's modules as written, one module a URL (an import cycle runs
+in another order than in a bundle), in-page imports of the page's live modules, the harness pages; what `npm run
+serve` runs. The build: what only bundling makes, the workers and the worklet bundled from their literal forms, the
+assets' hashed URLs (`new URL(<literal>)`), the root and demos pages, the copy's `/web/app/` redirect, minified
+production code: tested today by `tests/dist.test.ts` (the copy's files, installable, `idle`, Buildroot boots) and
+the deploy; a bundling bug past that one boot is missed by the page tests either way.
+
+**Built instead: one dev server a run.** The cost the dev server's tests pay is the compile in each file's own
+server, not serving from source: a warm server's first load is 0.43 s against 1.5 s cold, and a file's Node CPU and RSS
+fall by half (table, third column; Chromium's cost, ~1 s of CPU a load for its 795 modules, stays: only a bundle saves
+that). `tests/dev-server.ts`, node --test's global setup in `scripts/ci.sh`, `scripts/ci-fast.sh` and `npm test`,
+starts one dev server in the runner's process and gives its port to the files in `WAARM64_DEV_SERVER`; there
+`startServer()` (port 0, loopback, the repository, not hot reloading) returns it and its `close` leaves it running.
+Every test keeps the dev server's coverage. The 21 in-page-import files (`subset-shared.sh`): 84.4 and 84.9 s → 71.6
+and 71.3 s (−15%), peak 5.6-5.8 → 4.4-4.5 GiB. `scripts/ci.sh`, alternated:
+
+| run | wall, s | JS step, s | peak (the scope's `memory.peak`), MiB |
+|---|---|---|---|
+| before (8b52a4f1) | 747 | 673 | 8,856 |
+| after | 706 | 633 | 7,712 |
+| after | 702 | 630 | 7,638 |
+| before | 738 | 666 | 9,075 |
+| after (the commit's run, the clock test fixed) | 697 | 625 | 7,564 |
+
+−39 s (−5.3%) and −1.3 GiB at the peak, the rounds apart; the server files' summed time 2,187 → 1,990 s. A test
+(tests/serve.test.ts "a run's shared dev server…": a file's `startServer()` is the run's, its close leaves it
+serving, another port or the hot-reloading server is its own) fails with the shared server ignored (planted). The second
+"after" run failed tests/clock.test.ts's wall-clock bound (5 ms between two reads on a loaded host), now bracketed by
+the wall clock read before and after. #169 is closed: the bundle's remaining prize (Chromium's ~1 s a load) needs
+the in-page imports and harness pages reworked for a bundle, out of proportion to it.

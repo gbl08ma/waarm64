@@ -13,6 +13,14 @@ import { prepareTailnetClient } from './tailscale.ts';
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CONFIG = `${ROOT}vite.config.ts`;
 
+/**
+ * The port of a dev server a test run shares (tests/dev-server.ts, node --test's global setup in scripts/ci.sh,
+ * scripts/ci-fast.sh and `npm test`): set, a test file's `startServer()` is that server, already listening, and its
+ * `close` leaves it running. One server's modules compiled once for the run instead of once a file (PERF loop 108,
+ * bench/boot/REPORT.md: the page's first load 1.5 s → 0.43 s a file, ~225 MiB less a file running).
+ */
+export const SHARED_SERVER = 'WAARM64_DEV_SERVER';
+
 /** The page (docs/frontend.md): served at the root. */
 export const APP = '/';
 
@@ -23,6 +31,8 @@ export const APP = '/';
  * server). Closing the server closes Vite's too.
  */
 export async function startServer(port = 0, host = '127.0.0.1', root = ROOT, { dev = false } = {}): Promise<Server> {
+  const shared = process.env[SHARED_SERVER];
+  if (shared && root === ROOT && !dev && port === 0 && host === '127.0.0.1') return sharedServer(Number(shared));
   if (!root.endsWith(sep)) root += sep;
   const quiet = { logLevel: dev ? 'info' : 'warn', clearScreen: false } as const;
   if (root === ROOT) {
@@ -32,6 +42,13 @@ export async function startServer(port = 0, host = '127.0.0.1', root = ROOT, { d
   }
   const vite = await preview({ configFile: CONFIG, build: { outDir: root }, preview: { port, host, strictPort: true, open: false }, ...quiet });
   return closing(vite.httpServer as Server, () => vite.close());
+}
+
+/** The run's shared dev server as a test file sees it: its address, and a `close` that leaves it to the run. */
+function sharedServer(port: number): Server {
+  const address = { port, address: '127.0.0.1', family: 'IPv4' };
+  const server = { address: () => address, close: (cb?: () => void) => (queueMicrotask(() => cb?.()), server) };
+  return server as unknown as Server;
 }
 
 /** The HTTP server, its `close` closing Vite's server around it (which closes the HTTP server with its own `close`). */

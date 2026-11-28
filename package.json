@@ -19,7 +19,7 @@
     "lint:style": "tools/lint/node_modules/.bin/stylelint --config tools/lint/stylelint.config.ts --max-warnings 0 'web/app/**/*.svelte' web/app/index.html 'web/app/theme/*.css'",
     "lint:format": "tools/lint/node_modules/.bin/prettier --config tools/lint/prettier.config.ts --log-level warn --check 'web/app/**/*.{svelte,ts}' 'web/*.ts' || { echo 'fix: npm run format' >&2; exit 1; }",
     "format": "tools/lint/node_modules/.bin/prettier --config tools/lint/prettier.config.ts --log-level warn --write 'web/app/**/*.{svelte,ts}' 'web/*.ts'",
-    "test": "node --disable-warning=ExperimentalWarning --test 'tests/**/*.test.ts'",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-global-setup=./tests/dev-server.ts 'tests/**/*.test.ts'",
     "serve": "node --disable-warning=ExperimentalWarning tools/serve.ts",
     "dist": "node --disable-warning=ExperimentalWarning tools/dist.ts",
     "bench": "node --disable-warning=ExperimentalWarning bench/run.ts"

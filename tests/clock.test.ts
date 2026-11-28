@@ -39,8 +39,11 @@ test('a read gives the clock in ns; what the device lacks is refused with the he
 
 test("the browser's clock reads the wall clock with sub-millisecond steps", () => {
   const now = browserClock();
+  // Bracketed by the wall clock read before and after: a loaded host can hold the thread between two reads for ms.
+  const before = Date.now();
   const [a, b] = [now(), now()];
+  const after = Date.now();
   assert.ok(b >= a);
   const ms = Number(a / 1_000_000n);
-  assert.ok(Math.abs(ms - Date.now()) < 5, `${ms} vs ${Date.now()}`);
+  assert.ok(ms >= before - 3 && ms <= after + 3, `${ms} outside the wall clock's ${before}..${after}`);
 });

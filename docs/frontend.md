@@ -2821,7 +2821,10 @@ Node never goes through it: tools, tests and `bench/` run `.ts` directly, as bef
   headers and range requests: `npm start`, `npm run dist -- --serve`, `tests/dist.test.ts`.
 
 Why the tests use the dev server and not the build: their harness pages and in-page imports would each have to be
-a build entry; the build itself is tested end to end by `tests/dist.test.ts` (Buildroot boots from it). The Mac
+a build entry; the build itself is tested end to end by `tests/dist.test.ts` (Buildroot boots from it). The files
+that need neither would gain ~1.5% of `scripts/ci.sh` on the build (PERF loop 108, bench/boot/REPORT.md), so they
+stay too. A test run shares one dev server among its files (docs/testing.md "The shared dev server": tools/serve.ts
+`SHARED_SERVER`, `tests/dev-server.ts`), so the modules are compiled once a run. The Mac
 benchmark scripts (`bench/run-mac.sh`, `bench/gpu/*-mac.sh`) install the packages there with `npm ci`
 (`bench/mac-packages.sh`): Vite's native parts are per platform.
 
