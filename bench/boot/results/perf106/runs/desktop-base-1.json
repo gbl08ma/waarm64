@@ -1,0 +1,133 @@
+{
+ "guest": "desktop",
+ "tree": "a0ea4881",
+ "chromium": "Chromium 155.0.8059.84 stable",
+ "settleS": 10,
+ "before": {
+  "rss": 2170,
+  "anon": 2015,
+  "threads": 12,
+  "workers": {
+   "device-worker.ts": 1,
+   "gpu-worker.ts": 1,
+   "jit-compile-worker.ts": 1,
+   "vcpu-worker.ts": 4,
+   "inflate-worker.ts": 4,
+   "worker.ts": 1
+  }
+ },
+ "loads": [
+  {
+   "load": 0,
+   "ms": 1660,
+   "rss": 2099,
+   "anon": 1940,
+   "threads": 8,
+   "workers": {
+    "vcpu-worker.ts": 4,
+    "worker.ts": 1,
+    "gpu-worker.ts": 1,
+    "device-worker.ts": 1,
+    "jit-compile-worker.ts": 1
+   }
+  },
+  {
+   "load": 1,
+   "ms": 1441,
+   "rss": 2104,
+   "anon": 1941,
+   "threads": 8,
+   "workers": {
+    "jit-compile-worker.ts": 1,
+    "vcpu-worker.ts": 4,
+    "device-worker.ts": 1,
+    "gpu-worker.ts": 1,
+    "worker.ts": 1
+   }
+  },
+  {
+   "load": 2,
+   "ms": 1437,
+   "rss": 2092,
+   "anon": 1925,
+   "threads": 8,
+   "workers": {
+    "device-worker.ts": 1,
+    "gpu-worker.ts": 1,
+    "vcpu-worker.ts": 4,
+    "worker.ts": 1,
+    "jit-compile-worker.ts": 1
+   }
+  },
+  {
+   "load": 3,
+   "ms": 1439,
+   "rss": 2085,
+   "anon": 1927,
+   "threads": 8,
+   "workers": {
+    "vcpu-worker.ts": 4,
+    "device-worker.ts": 1,
+    "jit-compile-worker.ts": 1,
+    "gpu-worker.ts": 1,
+    "worker.ts": 1
+   }
+  },
+  {
+   "load": 4,
+   "ms": 1443,
+   "rss": 2093,
+   "anon": 1930,
+   "threads": 8,
+   "workers": {
+    "device-worker.ts": 1,
+    "vcpu-worker.ts": 4,
+    "worker.ts": 1,
+    "gpu-worker.ts": 1,
+    "jit-compile-worker.ts": 1
+   }
+  },
+  {
+   "load": 5,
+   "ms": 1446,
+   "rss": 2094,
+   "anon": 1927,
+   "threads": 8,
+   "workers": {
+    "device-worker.ts": 1,
+    "vcpu-worker.ts": 4,
+    "gpu-worker.ts": 1,
+    "jit-compile-worker.ts": 1,
+    "worker.ts": 1
+   }
+  },
+  {
+   "load": 6,
+   "ms": 1445,
+   "rss": 2084,
+   "anon": 1925,
+   "threads": 8,
+   "workers": {
+    "device-worker.ts": 1,
+    "vcpu-worker.ts": 4,
+    "gpu-worker.ts": 1,
+    "worker.ts": 1,
+    "jit-compile-worker.ts": 1
+   }
+  },
+  {
+   "load": 7,
+   "ms": 1438,
+   "rss": 2087,
+   "anon": 1924,
+   "threads": 8,
+   "workers": {
+    "vcpu-worker.ts": 4,
+    "worker.ts": 1,
+    "device-worker.ts": 1,
+    "jit-compile-worker.ts": 1,
+    "gpu-worker.ts": 1
+   }
+  }
+ ]
+}

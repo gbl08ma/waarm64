@@ -10151,3 +10151,37 @@ no longer has. A few hundred ms of the channel once per such paste: closed (docs
 Memory: none. Compiled code and `tests/steps.txt` unchanged (nothing built). The runs: one micro-benchmark in Chromium
 (~20 s). CI: `scripts/ci-fast.sh` for the new benchmark (tsc, the linters, the areas map); the loop changes no
 product code.
+
+## PERF loop 106: the stranded worker re-tested (#214) (2026-11-28)
+
+[#214](https://github.com/gbl08ma/waarm64/issues/214): "Workers stranded at a machine's end" above left one thread
+(+270-290 MiB) stranded once, early, in each run of 8 loads, in a cloud container (x86_64, Chrome for Testing 158,
+raw CDP); loop 101 fixed one stranding pattern on the save path (a save pool's ending close terminating its workers).
+Re-tested here on both trees. Data: `results/perf106/` (`loads.ts`, the stranded driver launched through Playwright
+headless rather than by hand, for either guest; `run.sh`; `web.patch`, today's web/ against 5dc048d0, reversed for the
+base; `runs/*.json`; `summary.json`).
+
+The dev VM (aarch64), Chromium 155.0.8059.84, the page's transient machine with 4 vCPUs, 8 loads a run of the warm
+snapshots (`target/snapbench/debian-go.waarm64snap`, 89 MB, and the desktop's `pages.waarm64snap`, 665 MB, 2.5 GiB),
+the renderer read 10 s after each. Base = web/ at 5dc048d0 (the core is the same in both: no core commit since),
+new = a0ea4881:
+
+| guest | arm | stranded / loads | renderer anonymous after each load (MiB) | `DedicatedWorker` threads | a load (ms) |
+| --- | --- | --- | --- | --- | --- |
+| Debian | base | 0 / 8 | 562-578 | 12 throughout | 644-686 |
+| Debian | new | 0 / 8 | 567-591 | 12 throughout | 643-676 |
+| desktop | base | 0 / 8 | 1,924-1,941 | 8 throughout | 1,437-1,660 |
+| desktop | new | 0 / 8 | 1,925-1,940 | 8 throughout | 1,435-1,460 |
+
+The worker targets after every load are the one machine's (the machine, device, GPU and compile workers and 4 vCPU
+workers; Debian's 4 inflate workers too), never an old pair beside a new one. (The desktop's 12 → 8 at its first load
+is the boot's inflate pool, not kept by a load.)
+
+**Neither tree strands a worker here**, the base included, so this host can't tell whether loop 101 fixed it: the
+strandings were seen only in the cloud container on Chrome for Testing 158, and a load (unlike a suspend) doesn't go
+through the save pool loop 101 fixed. Driving Chromium by hand over raw CDP, as the cloud run did, isn't done on the
+dev VM (CLAUDE.md: Chromium only through Playwright); Playwright's harness showed the earlier pile-up the same as raw
+CDP (the first rows of `results/stranded/runs.json`). #214 closed as not reproducing here; a cloud session that sees
+a load's thread count rise with today's tree reopens it with `results/perf106/loads.ts`'s counts.
+
+Memory: none. Nothing built; the runs: four of ~3 min. No CI: results and REPORT only (tsc for the harness).

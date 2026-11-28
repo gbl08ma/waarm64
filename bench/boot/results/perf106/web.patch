@@ -1,0 +1,1207 @@
+diff --git a/web/app/run/dev-knobs.ts b/web/app/run/dev-knobs.ts
+index 153fb658..1572bd56 100644
+--- a/web/app/run/dev-knobs.ts
++++ b/web/app/run/dev-knobs.ts
+@@ -5,14 +5,15 @@
+ /** The machine worker's knobs from the address. */
+ export type DevKnobs = {
+   /**
+-   * The display's tuning (docs/devices.md "virtio-gpu"), from `?gpu=`: flush replies paced to the frame (`nopace`
+-   * turns it off) and a queue of 16 (`q<N>`); `virgl-null` virgl on the null renderer (G2: the guest's 3D commands
++   * The display's tuning (docs/devices.md "virtio-gpu"), from `?gpu=`: flush replies paced (`nopace`
++   * turns it off; `pace<N>` N a second, default web/gpu.ts `PACE_HZ`) and a queue of 16 (`q<N>`); `virgl-null` virgl on the null renderer (G2: the guest's 3D commands
+    * counted, nothing drawn); `capture` a trace of them on the display port (web/virgl-trace.ts, kept in
+    * `window.__virglCapture`); `nowatch` (with Vulkan) no write-watch of the window at each submit; `canvas2d` and
+    * `gl2d` a 2D machine's screen (web/gpu-present.ts; by default WebGL2 on a GPU, a 2D context elsewhere).
+    */
+   gpu: {
+     paceFlushes: boolean;
++    paceHz: number | undefined;
+     queueSize: number;
+     virglNull: boolean;
+     noWatch: boolean;
+@@ -67,10 +68,12 @@ export type DevKnobs = {
+ export function parseDevKnobs(q: URLSearchParams): DevKnobs {
+   const gpu = (q.get('gpu') ?? '').split(',');
+   const queue = gpu.find((k) => /^q\d+$/.test(k));
++  const pace = gpu.find((k) => /^pace\d+$/.test(k));
+   const snd = (q.get('snd') ?? '').split(',');
+   return {
+     gpu: {
+       paceFlushes: !gpu.includes('nopace'),
++      paceHz: pace ? Number(pace.slice(4)) : undefined,
+       queueSize: queue ? Number(queue.slice(1)) : 16,
+       virglNull: gpu.includes('virgl-null'),
+       noWatch: gpu.includes('nowatch'),
+diff --git a/web/app/surface-job.ts b/web/app/surface-job.ts
+index 624c203b..8e92d710 100644
+--- a/web/app/surface-job.ts
++++ b/web/app/surface-job.ts
+@@ -154,7 +154,7 @@ async function remoteOf(job: SurfaceJob): Promise<DetailLayer | 'in-use'> {
+   const r = job.remote;
+   if (!r?.identity) return none;
+   const got = await withKept(
+-    await cacheKey(r.identity),
++    await cacheKey(r.identity, BLOCK_CACHE.block),
+     r.bytes,
+     BLOCK_CACHE.block,
+     async (k): Promise<DetailLayer> => {
+diff --git a/web/app/worker.ts b/web/app/worker.ts
+index 680abe1e..cb609fc8 100644
+--- a/web/app/worker.ts
++++ b/web/app/worker.ts
+@@ -257,6 +257,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
+       throw err;
+     }
+   });
++  restore = undefined; // the boot's: this start awaits the machine's run, and kept it for the machine's life
+   if (!made || stopped()) return; // `stop` closes it
+   if ('instead' in made) return bootInstead(made.instead);
+   const { devices, v } = made;
+@@ -267,7 +268,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
+   if (restored && !stopped()) await postLoaded(loadPhases(t0, prepared, restored));
+   if (stopped()) return; // stopped while the page answered `loaded`: `stop` closes it
+   const marker = m.config.dev.guestReadyOnly ? undefined : machine.ready; // `?ready=guest`: only the guest's signs
+-  return run({ ...machine, ready: marker }, plan, ioOf(plan, m, machine, devices), !!restore);
++  return run({ ...machine, ready: marker }, plan, ioOf(plan, m, machine, devices), !!snapshot);
+ }
+ 
+ /**
+diff --git a/web/blk-device.ts b/web/blk-device.ts
+index f8f69425..d4db547d 100644
+--- a/web/blk-device.ts
++++ b/web/blk-device.ts
+@@ -375,11 +375,13 @@ function liveImage(src: Source, base: Disk): LiveDisk['disk'] {
+       if (!kept.has(k)) return false;
+     return true;
+   };
++  // A remote image's tables from what's held as it is (not through the guest's cache, never fetched).
++  const readKept = kept?.read?.bind(kept);
+   const size = base.size;
+   const examine = (): ReturnType<LiveImage['examine']> => {
+     if (base.format === 'raw' || !base.allocation)
+       return { kind: 'opaque', id: 'disk', size, why: 'raw', ...(kept ? { kept } : {}) };
+-    const allocation = base.allocation((off, n) => (here(off, n) ? src.read(off, n) : undefined));
++    const allocation = base.allocation(readKept ?? ((off, n) => (here(off, n) ? src.read(off, n) : undefined)));
+     return {
+       kind: 'clusters',
+       id: 'disk',
+diff --git a/web/blockcache.ts b/web/blockcache.ts
+index 02ab73fc..58d9c5f6 100644
+--- a/web/blockcache.ts
++++ b/web/blockcache.ts
+@@ -18,12 +18,15 @@ const MAX_FETCHES = 8;
+ const PREFETCH_FETCHES = 4;
+ 
+ /**
+- * How far the prefetch runs ahead of the guest's place in its list, in blocks: it starts at AHEAD_START and widens by
+- * AHEAD_STEP each time the guest waits on a block of the list while the prefetch sat idle on its window (a wider one
+- * would have had it), up to AHEAD_MAX. A guest at a boot menu, or one a fast host keeps up with, costs a window.
++ * How far the prefetch runs ahead of the guest's place in its list, in blocks (bench/remote-disk/REPORT.md "PERF loop
++ * 102"): AHEAD_START until the guest has read EAGER_AFTER blocks of the list, so a guest at its boot menu costs a window
++ * (the firmware and the menu read 4 of the desktop's); then, over a store, AHEAD_MAX, so the boot's fetching runs
++ * ahead of it rather than beside it (the desktop's first boot over 47 ms and 20 MB/s 65.3 → 61.6 s). Without a store
++ * the blocks are kept in memory beside the guest's own, and a wider window pushed out what it had fetched before the
++ * guest got there: it stays at AHEAD_START (906 → 684 MiB fetched, 90.4 → 78.4 s; 8 fetched less and was slower).
+  */
+ export const AHEAD_START = 16,
+-  AHEAD_STEP = 8,
++  EAGER_AFTER = 16,
+   AHEAD_MAX = 128;
+ 
+ /** R1's choice (bench/remote-disk/REPORT.md): 1 MiB blocks, 256 MiB kept. */
+@@ -37,11 +40,11 @@ export type BlockCacheStats = {
+   ms: number;
+   store?: ReturnType<BlockStore['stats']> & { hits: number };
+   /**
+-   * `prefetch`'s: blocks fetched ahead, how many the guest then read before they went, how far it got in the list, the
+-   * window (blocks ahead of the guest) and how many times the guest waited on the list's blocks (`late`; `widened`: of
+-   * those, the times the window grew).
++   * `prefetch`'s: blocks fetched ahead (a chunked image's piece brings all its blocks), how many the guest then read
++   * while still held (in memory or the store), whether it got to the list's end, the window (blocks ahead of the guest)
++   * and how many times the guest's read needed a block of the list from the network (`late`; after the list's end too).
+    */
+-  prefetch?: { fetched: number; used: number; done: boolean; window: number; late: number; widened: number };
++  prefetch?: { fetched: number; used: number; done: boolean; window: number; late: number };
+ };
+ 
+ /**
+@@ -90,8 +93,9 @@ export function cachedSource(
+   ) => {
+     stats.ms += ms;
+     stats.requests++;
+-    if (!bytes) return false;
++    if (!bytes || closed) return false; // after `close`: the store's handles are closed, and nothing reads them
+     stats.fetched += len;
++    if (background) prefetched.fetched += b - a + 1;
+     for (let k = a; k <= b; k++) {
+       // A block of a run is kept as a copy of its own: a view would keep the run's whole buffer alive for as long as
+       // any one of its blocks stays (a chunked image's piece, the prefetch's 8 blocks), past the cache's budget.
+@@ -110,55 +114,85 @@ export function cachedSource(
+     const bytes = src.read(off, len);
+     return fetched(x, y, len, bytes, performance.now() - t);
+   };
++  /**
++   * A fetch's place in the slots: its class (the prefetch's, `background`, until a guest's read waits on it), its turn
++   * (`seq`), and its wake-up while queued.
++   */
++  type Slot = { background: boolean; seq: number; go?: () => void };
+   /** Blocks being fetched without blocking (`readAsync`): a read that needs one waits for that fetch. */
+-  const pending = new Map<number, Promise<boolean>>();
++  const pending = new Map<number, { p: Promise<boolean>; slot: Slot }>();
+   let fetching = 0,
+-    prefetching = 0;
++    prefetching = 0,
++    seq = 0;
+   /**
+    * The fetches' slots: taken when granted (so a fetch woken and not yet running counts), first come first served,
+    * the guest's reads before the prefetch's, which also stays under PREFETCH_FETCHES.
+    */
+-  const queued: (() => void)[] = [];
+-  const queuedAhead: (() => void)[] = [];
++  const queued: Slot[] = [];
++  const queuedAhead: Slot[] = [];
+   const free = (background: boolean) =>
+     fetching < MAX_FETCHES && (!background || (prefetching < PREFETCH_FETCHES && !queued.length));
+-  const take = (background: boolean) => {
++  const take = (s: Slot) => {
+     fetching++;
+-    if (background) prefetching++;
++    if (s.background) prefetching++;
+   };
+-  const acquire = (background: boolean) => {
+-    if (free(background) && !queued.length && !(background && queuedAhead.length)) return take(background);
+-    return new Promise<void>((go) => (background ? queuedAhead : queued).push(go));
++  const acquire = (s: Slot) => {
++    if (free(s.background) && !queued.length && !(s.background && queuedAhead.length)) return take(s);
++    return new Promise<void>((go) => {
++      s.go = go;
++      (s.background ? queuedAhead : queued).push(s);
++    });
+   };
+-  const release = (background: boolean) => {
+-    fetching--;
+-    if (background) prefetching--;
++  const grant = (s: Slot) => {
++    take(s);
++    s.go!();
++    s.go = undefined;
++  };
++  const pump = () => {
+     for (;;) {
+-      if (queued.length && free(false)) {
+-        take(false);
+-        queued.shift()!();
+-      } else if (queuedAhead.length && free(true)) {
+-        take(true);
+-        queuedAhead.shift()!();
+-      } else return;
++      if (queued.length && free(false)) grant(queued.shift()!);
++      else if (queuedAhead.length && free(true)) grant(queuedAhead.shift()!);
++      else return;
+     }
+   };
++  const release = (s: Slot) => {
++    fetching--;
++    if (s.background) prefetching--;
++    pump();
++  };
++  /**
++   * A guest's read waits on the prefetch's fetch `s`: if it's still queued, it goes with the guest's fetches, in its
++   * turn among them (else the read would wait behind every guest fetch queued after it).
++   */
++  const promote = (s: Slot) => {
++    const i = queuedAhead.indexOf(s);
++    if (i < 0) return;
++    queuedAhead.splice(i, 1);
++    s.background = false;
++    const at = queued.findIndex((q) => q.seq > s.seq);
++    queued.splice(at < 0 ? queued.length : at, 0, s);
++    pump();
++  };
++  /** Aborts the fetches in flight at `close`. */
++  const abort = new AbortController();
+   /** `fetch` with `src.readAsync`, at most MAX_FETCHES at once (`background`: the prefetch's, at most PREFETCH_FETCHES). */
+   const fetchAsync = (a: number, b: number, background = false) => {
+     const [x, y, off, len] = widen(a, b);
++    const slot: Slot = { background, seq: seq++ };
+     let p!: Promise<boolean>; // its `finally` runs after the assignment
+     p = (async () => {
+-      await acquire(background);
++      await acquire(slot);
+       const t = performance.now();
+       try {
+-        return fetched(x, y, len, await src.readAsync!(off, len), performance.now() - t, background);
++        if (closed) return false;
++        return fetched(x, y, len, await src.readAsync!(off, len, abort.signal), performance.now() - t, background);
+       } finally {
+-        release(background);
+-        for (let k = x; k <= y; k++) if (pending.get(k) === p) pending.delete(k);
++        release(slot);
++        for (let k = x; k <= y; k++) if (pending.get(k)?.p === p) pending.delete(k);
+         moved();
+       }
+     })();
+-    for (let k = x; k <= y; k++) if (!blocks.has(k)) pending.set(k, p);
++    for (let k = x; k <= y; k++) if (!blocks.has(k)) pending.set(k, { p, slot });
+     return p;
+   };
+   /**
+@@ -177,12 +211,19 @@ export function cachedSource(
+     let run = -1;
+     for (let k = first; k <= end; k++) {
+       const at = order.get(k);
+-      if (at !== undefined && !blocks.has(k) && !store?.has(k)) late(k);
+-      if (at !== undefined && at > reached) {
+-        reached = at;
++      const held = blocks.has(k) || !!store?.has(k);
++      if (at !== undefined && ceiling && !held) prefetched.late++;
++      // The guest's place is how many blocks of the list it has read, not the furthest one: a read far down the list
++      // (a restored guest's, a boot that differs from the traced one) moves the window by one block.
++      if (at !== undefined && !listRead[at]) {
++        listRead[at] = 1;
++        reached++;
++        // Past the boot menu: over a store, as far ahead as it may.
++        if (reached >= EAGER_AFTER && store?.active()) prefetched.window = ceiling;
+         moved();
+       }
+-      if (ahead.delete(k)) prefetched.used++;
++      // Used only if still held: one pushed out before the guest got to it was fetched again.
++      if (ahead.delete(k) && held) prefetched.used++;
+     }
+     for (let k = first; k <= end + 1; k++) {
+       if (k <= end && store && !blocks.has(k) && (sync || !pending.has(k))) {
+@@ -193,7 +234,10 @@ export function cachedSource(
+         }
+       }
+       const wait = k <= end && !blocks.has(k) && !sync ? pending.get(k) : undefined;
+-      if (wait) waits.push(wait);
++      if (wait) {
++        promote(wait.slot);
++        waits.push(wait.p);
++      }
+       const missing = k <= end && !blocks.has(k) && !wait;
+       if (k <= end && (missing || wait)) stats.misses++;
+       else if (k <= end) {
+@@ -210,50 +254,36 @@ export function cachedSource(
+     }
+     return waits;
+   };
+-  /** The prefetch's list (block → its index), how far in it the guest's reads got, and a wake-up for the prefetch. */
++  /**
++   * The prefetch's list (block → its index), which of its entries the guest has read, how many (less one: the guest's
++   * place in the list), and a wake-up for the prefetch.
++   */
+   let order = new Map<number, number>();
++  let listRead = new Uint8Array(0);
+   let reached = -1;
+   let wake: (() => void) | undefined;
+   const moved = () => {
+     wake?.();
+     wake = undefined;
+   };
+-  const prefetched = { fetched: 0, used: 0, done: false, window: 0, late: 0, widened: 0 };
+-  /**
+-   * The window's ceiling (`prefetch`), whether the prefetch sat on its window since it last widened, and the blocks it
+-   * is fetching that the window held back (fetched once the guest moved).
+-   */
+-  let ceiling = 0,
+-    idled = false;
+-  const heldBack = new Set<number>();
+-  /**
+-   * The guest's read needs block `k` of the list from the network: the window widens if it held the prefetch back (the
+-   * block is being fetched only because the guest moved, or isn't, and the prefetch sat idle).
+-   */
+-  const late = (k: number) => {
+-    if (!ceiling || prefetched.done) return;
+-    prefetched.late++;
+-    if (!(pending.has(k) ? heldBack.has(k) : idled) || prefetched.window >= ceiling) return;
+-    prefetched.window = Math.min(ceiling, prefetched.window + AHEAD_STEP);
+-    prefetched.widened++;
+-    idled = false;
+-    moved();
+-  };
++  const prefetched = { fetched: 0, used: 0, done: false, window: 0, late: 0 };
++  /** The window's ceiling once past the boot menu (`prefetch`); 0 until it starts. */
++  let ceiling = 0;
+   let closed = false;
+   /**
+    * Fetches `list` (blocks in the order a boot read them) ahead of the guest, in the background: runs of adjacent
+    * blocks one request each, at most PREFETCH_FETCHES at once, and no further ahead of the guest's place in the list
+-   * than its window (AHEAD_START, widened up to AHEAD_MAX, and never past half of what can keep the blocks: the store's
+-   * slots, or memory's blocks).
++   * than its window: AHEAD_START, then, past the boot menu and over a store, AHEAD_MAX (never past half of the store's
++   * slots).
+    */
+   const prefetch = async (list: number[]) => {
+     if (!src.readAsync || !list.length) return;
+     order = new Map(list.map((b, i) => [b, i]));
++    listRead = new Uint8Array(list.length);
+     Object.defineProperty(stats, 'prefetch', { enumerable: true, get: () => ({ ...prefetched }) });
+     ceiling = Math.min(AHEAD_MAX, Math.max(8, Math.floor((store ? store.stats().slots : max) / 2)));
+     prefetched.window = Math.min(AHEAD_START, ceiling);
+     const held = (b: number) => blocks.has(b) || pending.has(b) || !!store?.has(b);
+-    let parked = false; // the window held the prefetch back: what it fetches next, the guest may already want
+     let outstanding = 0; // the prefetch's fetches not yet done: at most PREFETCH_FETCHES, so none waits long in the queue
+     // It stops if the store gives up (the page's Clear, or the storage full): what it fetched would have nowhere to go.
+     for (let i = 0; i < list.length && !closed && (!store || store.active());) {
+@@ -262,7 +292,6 @@ export function cachedSource(
+         continue;
+       }
+       if (i - reached > prefetched.window) {
+-        idled = parked = true;
+         await new Promise<void>((go) => {
+           wake = go;
+         });
+@@ -270,18 +299,12 @@ export function cachedSource(
+       }
+       let j = i + 1;
+       while (j < list.length && j - i < 8 && list[j] === list[j - 1] + 1 && list[j] <= last && !held(list[j])) j++;
+-      prefetched.fetched += j - i;
+       outstanding++;
+-      const run = list.slice(i, j);
+-      if (parked) for (const b of run) heldBack.add(b);
+       void fetchAsync(list[i], list[j - 1], true).finally(() => {
+-        for (const b of run) heldBack.delete(b);
+         outstanding--;
+         moved();
+       });
+       i = j;
+-      // Its slots all busy: what it fetches next, the network held back, not the window.
+-      if (outstanding >= PREFETCH_FETCHES) parked = false;
+       while (outstanding >= PREFETCH_FETCHES && !closed)
+         await new Promise<void>((go) => {
+           wake = go;
+@@ -306,10 +329,27 @@ export function cachedSource(
+     size: src.size,
+     stats,
+     prefetch,
+-    // What the disk surface asks (never a request's path): a block in memory, or kept in OPFS.
+-    kept: { block, has: (k: number) => blocks.has(k) || !!store?.has(k) },
++    // What the disk surface asks (never a request's path): a block in memory, or kept in OPFS; read from there as it
++    // is, so an inspect neither fills memory with the store's blocks nor counts in the stats, and never fetches.
++    kept: {
++      block,
++      has: (k: number) => blocks.has(k) || !!store?.has(k),
++      read(off: number, len: number) {
++        if (off < 0 || len <= 0 || off + len > src.size) return undefined;
++        const out = new Uint8Array(len);
++        for (let k = Math.floor(off / block); k <= Math.floor((off + len - 1) / block); k++) {
++          const b = blocks.get(k) ?? store?.get(k);
++          if (!b) return undefined;
++          const from = Math.max(off, k * block),
++            to = Math.min(off + len, k * block + b.length);
++          out.set(b.subarray(from - k * block, to - k * block), from - off);
++        }
++        return out;
++      },
++    },
+     close: () => {
+       closed = true;
++      abort.abort();
+       moved();
+       store?.close();
+       src.close?.();
+diff --git a/web/chunked.ts b/web/chunked.ts
+index 5290e972..b9ce6159 100644
+--- a/web/chunked.ts
++++ b/web/chunked.ts
+@@ -42,21 +42,31 @@ export const STALL_MS = 20_000;
+ /** Tries of a read whose connections stall (a failed or refused one isn't tried again: the guest's I/O error retries). */
+ export const STALL_TRIES = 2;
+ 
++/** `fetchBytes`'s options: `headers` (a range), its stall bound, `signal` (aborts it), `accept` (the answer's headers). */
++export type FetchOptions = {
++  headers?: Record<string, string>;
++  stallMs?: number;
++  tries?: number;
++  signal?: AbortSignal;
++  /** Whether the answer is the one asked for, by its headers (a range of the file the read's validator names). */
++  accept?: (h: Headers) => boolean;
++};
++
+ /**
+- * `url`'s body (with `headers`: a range) if the answer's status is `ok`, else undefined (the network failed, another
+- * status, or every try stalled). Bounded by progress, not by a total deadline: a slow server's read takes as long as
+- * its bytes keep coming, and a connection that went quiet (the network lost without an error, which `fetch` would
+- * wait out for good) doesn't hold the read, the block cache's fetch slots and the drain of a pause behind it.
++ * `url`'s body if the answer's status is `ok` (and `accept` takes it), else undefined (the network failed, another
++ * status, every try stalled, or `signal` aborted it). Bounded by progress, not by a total deadline: a slow server's read
++ * takes as long as its bytes keep coming, and a connection that went quiet (the network lost without an error, which
++ * `fetch` would wait out for good) doesn't hold the read, the block cache's fetch slots and the drain of a pause behind it.
+  */
+ export async function fetchBytes(
+   url: string,
+   ok: number,
+-  headers?: Record<string, string>,
+-  stallMs = STALL_MS,
+-  tries = STALL_TRIES,
++  { headers, stallMs = STALL_MS, tries = STALL_TRIES, signal, accept }: FetchOptions = {},
+ ): Promise<Uint8Array | undefined> {
+-  for (let t = 0; t < tries; t++) {
++  for (let t = 0; t < tries && !signal?.aborted; t++) {
+     const quiet = new AbortController();
++    const stop = () => quiet.abort();
++    signal?.addEventListener('abort', stop);
+     let timer = setTimeout(() => quiet.abort(), stallMs);
+     const progress = () => {
+       clearTimeout(timer);
+@@ -64,7 +74,7 @@ export async function fetchBytes(
+     };
+     try {
+       const r = await fetch(url, { headers, signal: quiet.signal });
+-      if (r.status !== ok) return void r.body?.cancel();
++      if (r.status !== ok || (accept && !accept(r.headers))) return void r.body?.cancel();
+       if (!r.body) return new Uint8Array(0);
+       progress();
+       // Into one buffer of the length it says, as `arrayBuffer()` would (an encoded body: the parts, joined).
+@@ -95,9 +105,10 @@ export async function fetchBytes(
+       }
+       return joined;
+     } catch {
+-      if (!quiet.signal.aborted) return undefined; // the network
++      if (!quiet.signal.aborted || signal?.aborted) return undefined; // the network, or aborted
+     } finally {
+       clearTimeout(timer);
++      signal?.removeEventListener('abort', stop);
+     }
+   }
+   return undefined;
+@@ -216,22 +227,27 @@ export function chunkedSource(url: string, get: SyncGet = xhrGet, chunked?: stri
+     return last![1].subarray(off, off + len);
+   };
+   /** `readPiece` without blocking (`fetch`; the platform's digest). */
+-  const readPieceAsync = async (i: number, off: number, len: number): Promise<Uint8Array | undefined> => {
++  const readPieceAsync = async (
++    i: number,
++    off: number,
++    len: number,
++    signal?: AbortSignal,
++  ): Promise<Uint8Array | undefined> => {
+     if (last?.[0] === i) return last[1].subarray(off, off + len);
+-    const b = await fetchBytes(pieceUrl(i), 200);
++    const b = await fetchBytes(pieceUrl(i), 200, { signal });
+     if (b?.length !== pieceLen(i) || (await sha256(b)) !== m.hashes[i]) return undefined;
+     return checked(i, b)?.subarray(off, off + len);
+   };
+   return {
+     size: m.size,
+     manifest: m,
+-    async readAsync(off, len) {
++    async readAsync(off, len, signal) {
+       if (off < 0 || len < 0 || off + len > m.size) return undefined;
+       const parts: Promise<Uint8Array | undefined>[] = [];
+       for (let at = off; at < off + len;) {
+         const i = Math.floor(at / m.piece);
+         const n = Math.min(off + len, (i + 1) * m.piece) - at;
+-        parts.push(readPieceAsync(i, at - i * m.piece, n));
++        parts.push(readPieceAsync(i, at - i * m.piece, n, signal));
+         at += n;
+       }
+       const got = await Promise.all(parts);
+diff --git a/web/devices.ts b/web/devices.ts
+index 2243e1ad..bc76db0c 100644
+--- a/web/devices.ts
++++ b/web/devices.ts
+@@ -854,7 +854,13 @@ export class Devices {
+         if (d.file) return blobSource(d.file);
+         if (!d.url) throw new Error('a disk with no image (url, file or source)');
+         if (d.url.startsWith('file:')) return fileSource(d.url);
+-        return remoteSource(d.url, d.keep ?? true, !init.deterministic, d.chunked, d.head);
++        return remoteSource(
++          d.url,
++          d.keep ?? true,
++          { realtime: !init.deterministic, restored: !!init.state },
++          d.chunked,
++          d.head,
++        );
+       }),
+       closeSource,
+     ).catch((e: unknown) => {
+diff --git a/web/disk-sources.ts b/web/disk-sources.ts
+index 4209940c..cf31cebc 100644
+--- a/web/disk-sources.ts
++++ b/web/disk-sources.ts
+@@ -12,14 +12,21 @@ export type Source = {
+   close?(): void;
+   /** What a read of [off, off + len) fetches anyway, if more (a chunked image's whole piece where the host has no ranges): a cache asks for all of it and keeps it. */
+   span?(off: number, len: number): [number, number];
+-  /** The same as `read`, without blocking (`fetch`: a remote disk's, which several requests then read at once, R4). */
+-  readAsync?(off: number, len: number): Promise<Uint8Array | undefined>;
++  /**
++   * The same as `read`, without blocking (`fetch`: a remote disk's, which several requests then read at once, R4);
++   * `signal` aborts it (a failed read).
++   */
++  readAsync?(off: number, len: number, signal?: AbortSignal): Promise<Uint8Array | undefined>;
+   /** The 4 KiB blocks that may read as other than zeros, ascending (every other block reads as zeros), where the source knows them: a stored disk's held blocks, a blank disk's none. */
+   held?(): Iterable<number>;
+   /** Its block map, where it is one (a stored disk's: web/stored.ts `blockSource`; a blank disk's, empty), read-only (web/surface.ts). */
+   leaves?(): Pick<MapLeaves, 'top' | 'recs' | 'n'>;
+-  /** Which of its file's bytes are here without a fetch, in blocks of `block` bytes (a remote image's: in the block cache's memory or kept in OPFS; web/blockcache.ts), read-only (web/surface.ts). */
+-  kept?: { block: number; has(k: number): boolean };
++  /**
++   * Which of its file's bytes are here without a fetch, in blocks of `block` bytes (a remote image's: in the block
++   * cache's memory or kept in OPFS; web/blockcache.ts), read-only (web/surface.ts); `read`, those bytes as they are
++   * held (undefined where one isn't, or its read fails), never fetched and not through the guest's cache.
++   */
++  kept?: { block: number; has(k: number): boolean; read?(off: number, len: number): Uint8Array | undefined };
+ };
+ 
+ /** What a server's HEAD said of an image: its size and what says it changed (its ETag, or its modification time). */
+@@ -45,17 +52,33 @@ export function httpSource(url: string, head?: DiskHead): Source & { validator?:
+     if (x?.status !== 200) throw new Error(`${url}: ${x?.status ?? 'no answer'}`);
+     head = headOf((n) => x.getResponseHeader(n));
+   }
++  const { validator } = head;
++  // An answer of another file than the HEAD's (replaced on the server since) is a failed read: the store keeps the
++  // blocks under the HEAD's validator, and the guest would read a torn image. By the answer's validator of the same
++  // kind, weak or strong alike; one that says none is taken (`If-Match` would cost a CORS preflight a read).
++  const etag = validator !== undefined && /^(W\/)?"/.test(validator);
++  const bare = (v: string) => v.replace(/^W\//, '');
++  const same = (get: (name: string) => string | null) => {
++    const v = validator === undefined ? null : get(etag ? 'etag' : 'last-modified');
++    return v === null || bare(v) === bare(validator!);
++  };
+   return {
+     size: head.size,
+     // What says the file changed (for the cache kept in OPFS).
+-    validator: head.validator,
++    validator,
+     read(off, len) {
+       const x = syncXhr('GET', url, `bytes=${off}-${off + len - 1}`);
+       const b = x?.response as ArrayBuffer | null | undefined;
+-      return x?.status === 206 && b?.byteLength === len ? new Uint8Array(b) : undefined;
++      return x?.status === 206 && b?.byteLength === len && same((n) => x.getResponseHeader(n))
++        ? new Uint8Array(b)
++        : undefined;
+     },
+-    async readAsync(off, len) {
+-      const b = await fetchBytes(url, 206, { Range: `bytes=${off}-${off + len - 1}` });
++    async readAsync(off, len, signal) {
++      const b = await fetchBytes(url, 206, {
++        headers: { Range: `bytes=${off}-${off + len - 1}` },
++        signal,
++        accept: (h) => same((n) => h.get(n)),
++      });
+       return b?.length === len ? b : undefined;
+     },
+   };
+@@ -64,10 +87,17 @@ export function httpSource(url: string, head?: DiskHead): Source & { validator?:
+ /**
+  * A disk on a web server, as the device worker reads it: a chunked image (by its manifest) or a file, through the block
+  * cache, over the blocks kept in OPFS where the image has an identity that changes with it (a chunked image's id, a
+- * server's validator) and this browser has room (web/diskcache.ts). `chunked`: a chunked image's content id, which its
+- * manifest must name; `head`, a file's HEAD made already (`httpSource`).
++ * server's validator) and this browser has room (web/diskcache.ts). `start`: realtime mode's or not, and whether the
++ * machine is restored (from a snapshot, a Suspend). `chunked`: a chunked image's content id, which its manifest must
++ * name; `head`, a file's HEAD made already (`httpSource`).
+  */
+-export async function remoteSource(url: string, keep: boolean, realtime: boolean, chunked?: string, head?: DiskHead) {
++export async function remoteSource(
++  url: string,
++  keep: boolean,
++  start: { realtime: boolean; restored: boolean },
++  chunked?: string,
++  head?: DiskHead,
++) {
+   const src = isManifestUrl(url) ? chunkedSource(url, undefined, chunked) : httpSource(url, head);
+   const identity =
+     'manifest' in src
+@@ -77,12 +107,16 @@ export async function remoteSource(url: string, keep: boolean, realtime: boolean
+         : undefined;
+   const store =
+     identity && keep
+-      ? await openBlockStore(await cacheKey(identity), src.size, BLOCK_CACHE.block).catch(() => undefined)
++      ? await openBlockStore(await cacheKey(identity, BLOCK_CACHE.block), src.size, BLOCK_CACHE.block).catch(
++          () => undefined,
++        )
+       : undefined;
+   const cached = cachedSource(src, BLOCK_CACHE, store);
+-  // A chunked image's boot trace, fetched ahead of the guest (realtime: the deterministic mode reads one at a time).
++  // A chunked image's boot trace, fetched ahead of the guest from a boot (realtime: the deterministic mode reads one at
++  // a time). Not on a restore: the restored guest is somewhere else (its reads would pull the boot's blocks in).
+   const trace = 'manifest' in src ? src.manifest.prefetch : undefined;
+-  if (trace && realtime) void cached.prefetch(reblock(trace.blocks, trace.block, BLOCK_CACHE.block));
++  if (trace && start.realtime && !start.restored)
++    void cached.prefetch(reblock(trace.blocks, trace.block, BLOCK_CACHE.block));
+   return cached;
+ }
+ 
+diff --git a/web/diskcache.ts b/web/diskcache.ts
+index cdde7d34..1671e4e0 100644
+--- a/web/diskcache.ts
++++ b/web/diskcache.ts
+@@ -127,9 +127,16 @@ export async function makeRoom() {
+ export const cacheIdentity = (i: { chunked: string } | { url: string; size: number; validator: string }) =>
+   'chunked' in i ? `chunked:${i.chunked}` : JSON.stringify({ url: i.url, size: i.size, validator: i.validator });
+ 
+-/** The directory name for an image's identity (any string: a JSON of what identifies it). */
+-export async function cacheKey(identity: string) {
+-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity)));
++/** The store's layout (`blockStore`'s files): a store of another is never read, as one of another block size. */
++const STORE_FORMAT = 1;
++
++/**
++ * The directory name for an image's identity (any string: a JSON of what identifies it) kept in `block`-byte slots: the
++ * map's slots are offsets in those, so a store written in other blocks is another directory.
++ */
++export async function cacheKey(identity: string, block: number) {
++  const named = `waarm64-cache ${STORE_FORMAT} ${block}\n${identity}`;
++  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(named)));
+   return [...h.subarray(0, 16)].map((x) => x.toString(16).padStart(2, '0')).join('');
+ }
+ 
+@@ -390,7 +397,11 @@ export async function openBlockStore(key: string, size: number, block: number):
+   }
+ }
+ 
+-/** The store over its two files (memory files in the tests): `slots` blocks at most. */
++/**
++ * The store over its two files (memory files in the tests): `slots` blocks at most. `map` is a u32 a block (its slot
++ * plus one, 0: not held), then a u32 for the slot to reuse next once all are filled (so they're reused in the order
++ * they were filled across openings too; a hint: any value is safe).
++ */
+ export function blockStore(
+   data: SyncFile,
+   mapFile: SyncFile,
+@@ -399,32 +410,45 @@ export function blockStore(
+   slots: number,
+   close: () => void = () => {},
+ ): BlockStore {
+-  [data, mapFile] = [shortOnFull(data), shortOnFull(mapFile)]; // a refused write gives up, as a short one does, never throws into a read
++  [data, mapFile] = [shortOnFull(data), shortOnFull(mapFile)]; // a refused write gives up, as a short one does
+   const blocks = Math.ceil(size / block);
+   const map = new Uint32Array(blocks);
+   mapFile.read(new Uint8Array(map.buffer, 0, Math.min(mapFile.getSize(), blocks * 4)), { at: 0 });
++  const lengthOf = (b: number) => Math.min(block, size - b * block);
++  const dataBytes = data.getSize();
+   const owner = new Int32Array(slots).fill(-1);
+   let used = 0;
+   const dropped: number[] = [];
+   for (let b = 0; b < blocks; b++) {
+     const s = map[b] - 1;
+     if (s < 0) continue;
+-    if (s >= slots || owner[s] >= 0) {
+-      map[b] = 0; // past a smaller budget, or a slot claimed twice: not held
++    if (s >= slots || owner[s] >= 0 || s * block + lengthOf(b) > dataBytes) {
++      map[b] = 0; // past a smaller budget, a slot claimed twice, or past the data (as `keptSlots`): not held
+       dropped.push(b);
+     } else {
+       owner[s] = b;
+       used = Math.max(used, s + 1);
+     }
+   }
+-  let next = used % slots; // once full, slots are reused from here on
+-  const lengthOf = (b: number) => Math.min(block, size - b * block);
++  const NEXT_AT = blocks * 4;
++  const nextBytes = new Uint32Array(1);
++  if (mapFile.getSize() >= NEXT_AT + 4) mapFile.read(new Uint8Array(nextBytes.buffer), { at: NEXT_AT });
++  let next = nextBytes[0] % slots; // once full, slots are reused from here on
+   /** Writes block `b`'s map entry; false if the write fell short. */
+   const entry = (b: number) => mapFile.write(new Uint8Array(map.buffer, b * 4, 4), { at: b * 4 }) === 4;
+   // In the file too: a stale entry would claim its slot again in a later session, once another block holds it.
+   for (const b of dropped) entry(b);
++  // A smaller budget's slots past it: space the cache would hold and not use.
++  if (dataBytes > slots * block) data.truncate(slots * block);
+   const n = { reads: 0, writes: 0, ms: 0 };
+   let gaveUp = false;
++  /** Block `b` not held any more (its slot read short): its entry cleared, so what is fetched for it is kept again. */
++  const forget = (b: number, s: number) => {
++    map[b] = 0;
++    owner[s] = -1;
++    if (!entry(b)) store.giveUp();
++  };
++  // Any other error of the files (a closed handle, the file gone) gives up too: never thrown into a read.
+   const store: BlockStore = {
+     active: () => !gaveUp,
+     has: (b) => !gaveUp && map[b] > 0,
+@@ -432,38 +456,49 @@ export function blockStore(
+       if (gaveUp) return undefined;
+       const s = map[b] - 1;
+       if (s < 0) return undefined;
+-      const t = performance.now();
+-      const bytes = new Uint8Array(lengthOf(b));
+-      const k = data.read(bytes, { at: s * block });
+-      n.reads++;
+-      n.ms += performance.now() - t;
+-      return k === bytes.length ? bytes : undefined;
++      try {
++        const t = performance.now();
++        const bytes = new Uint8Array(lengthOf(b));
++        const k = data.read(bytes, { at: s * block });
++        n.reads++;
++        n.ms += performance.now() - t;
++        if (k === bytes.length) return bytes;
++        forget(b, s);
++      } catch {
++        store.giveUp();
++      }
++      return undefined;
+     },
+     put(b, bytes) {
+       if (gaveUp || map[b] || bytes.length !== lengthOf(b)) return;
+-      const t = performance.now();
+-      let s: number;
+-      if (used < slots) s = used++;
+-      else {
+-        s = next;
+-        next = (next + 1) % slots;
+-        const old = owner[s];
+-        if (old >= 0) {
+-          map[old] = 0;
+-          owner[s] = -1;
+-          if (!entry(old)) return store.giveUp();
++      try {
++        const t = performance.now();
++        let s: number;
++        if (used < slots) s = used++;
++        else {
++          s = next;
++          next = (next + 1) % slots;
++          const old = owner[s];
++          if (old >= 0) {
++            map[old] = 0;
++            owner[s] = -1;
++            if (!entry(old)) return store.giveUp();
++          }
++          if (mapFile.write(new Uint8Array(Uint32Array.of(next).buffer), { at: NEXT_AT }) !== 4) return store.giveUp();
+           mapFile.flush();
+         }
++        // A short write (the storage is full: Chromium's sync handles return a short count or throw
++        // `QuotaExceededError`, which `shortOnFull` makes a short count) gives up.
++        if (data.write(bytes, { at: s * block }) !== bytes.length) return store.giveUp();
++        data.flush();
++        owner[s] = b;
++        map[b] = s + 1;
++        if (!entry(b)) return store.giveUp();
++        n.writes++;
++        n.ms += performance.now() - t;
++      } catch {
++        store.giveUp();
+       }
+-      // A short write (the storage is full: Chromium's sync handles return a short count or throw `QuotaExceededError`,
+-      // which `shortOnFull` makes a short count) gives up.
+-      if (data.write(bytes, { at: s * block }) !== bytes.length) return store.giveUp();
+-      data.flush();
+-      owner[s] = b;
+-      map[b] = s + 1;
+-      if (!entry(b)) return store.giveUp();
+-      n.writes++;
+-      n.ms += performance.now() - t;
+     },
+     stats: () => ({ held: gaveUp ? 0 : owner.filter((b) => b >= 0).length, slots, ...n, gaveUp }),
+     giveUp() {
+@@ -476,11 +511,17 @@ export function blockStore(
+         mapFile.flush();
+         data.truncate(0);
+         data.flush();
+-      } catch {}
++      } catch {
++        // given up already: what's left of the files is unmapped
++      }
+     },
+     close() {
+       stores.delete(store);
+-      if (!gaveUp) mapFile.flush();
++      try {
++        if (!gaveUp) mapFile.flush();
++      } catch {
++        // the handle gone: its entries were written as they changed
++      }
+       close();
+     },
+   };
+diff --git a/web/gpu-backend.ts b/web/gpu-backend.ts
+index 48b56d83..46b28070 100644
+--- a/web/gpu-backend.ts
++++ b/web/gpu-backend.ts
+@@ -7,6 +7,7 @@ import {
+   EVENT_DISPLAY,
+   FLAG_FENCE,
+   Gpu,
++  PACE_HZ,
+   RESOURCE_FLUSH,
+   SUBMIT_3D,
+   type GpuHooks,
+@@ -24,7 +25,7 @@ export function gpuBackend(ctx: Ctx, o: GpuOptions, hooks: GpuHooks = {}) {
+       v.setUint32(0, v.getUint32(0, true) | EVENT_DISPLAY, true);
+     });
+   // Replies not sent yet, in order: a fenced command's waits for the host (`ready` once it has run), and with
+-  // `paceFlushes` a flush that follows the last within a frame waits for the frame's end, with all behind it.
++  // `paceFlushes` a flush that follows the last within a pace (`PACE_MS`) waits for its end, with all behind it.
+   type Held = {
+     w0: number;
+     len: number;
+@@ -126,31 +127,36 @@ export function gpuBackend(ctx: Ctx, o: GpuOptions, hooks: GpuHooks = {}) {
+   };
+   let lastFlush = -Infinity;
+   let timer: ReturnType<typeof setTimeout> | undefined;
+-  const FRAME_MS = 1000 / 60;
++  // Faster than the display's 60 Hz: a guest that flushes once a refresh by its own clock arrives a little more
++  // or less than 1/60 s after the last, and a pace of exactly that held every flush by the clocks' phase (the
++  // queue's wait a random walk, the replies behind backing up to a full queue); at 1/75 s it is answered at once,
++  // and a held flush's phase drains in a frame or two. A guest that floods is still held to `PACE_HZ`.
++  const PACE_MS = 1000 / (o.paceHz ?? PACE_HZ);
+   const pump = (fromTimer = false) => {
+     while (held.length) {
+       const h = held[0];
+       if (!h.ready) return;
+       if (h.flush && o.paceFlushes) {
+         const now = performance.now();
+-        if (!fromTimer && now - lastFlush < FRAME_MS) {
++        if (!fromTimer && now - lastFlush < PACE_MS) {
+           timer ??= setTimeout(
+             () => {
+               timer = undefined;
+               pump(true);
+             },
+-            Math.max(0, lastFlush + FRAME_MS - now),
++            Math.max(0, lastFlush + PACE_MS - now),
+           );
+           return;
+         }
+-        // A frame's end is a frame after the last, not when the timer got to run (timers are late: the rate would sag below 60).
+-        lastFlush = fromTimer && now - lastFlush < 2 * FRAME_MS ? lastFlush + FRAME_MS : now;
++        // A pace's end is a pace after the last, not when the timer got to run (timers are late: the rate would sag).
++        lastFlush = fromTimer && now - lastFlush < 2 * PACE_MS ? lastFlush + PACE_MS : now;
+         fromTimer = false;
+       }
+       held.shift();
+       carry(h.write, h.reply);
+       busy.heldMs += performance.now() - h.at;
+       if (h.behind) busy.behindMs += performance.now() - h.at;
++      if (h.flush) busy.flushHeldMs += performance.now() - h.at;
+       occupancy();
+       busy.events?.push(performance.timeOrigin + performance.now(), 0x10000 + h.type);
+       ctx.complete(h.w0, h.len);
+@@ -213,7 +219,7 @@ export function gpuBackend(ctx: Ctx, o: GpuOptions, hooks: GpuHooks = {}) {
+         armRings();
+         return undefined;
+       }
+-      if (held.length || wait || (flush && now - lastFlush < FRAME_MS)) {
++      if (held.length || wait || (flush && now - lastFlush < PACE_MS)) {
+         // `behind`: neither fenced nor a paced flush, held only for the replies before it.
+         const h: Held = {
+           w0: r.w0,
+@@ -227,6 +233,7 @@ export function gpuBackend(ctx: Ctx, o: GpuOptions, hooks: GpuHooks = {}) {
+           reply,
+         };
+         held.push(h);
++        if (flush) busy.flushesHeld++;
+         occupancy();
+         armRings();
+         if (wait) {
+diff --git a/web/gpu-present.ts b/web/gpu-present.ts
+index 34241bef..d2473d5e 100644
+--- a/web/gpu-present.ts
++++ b/web/gpu-present.ts
+@@ -203,6 +203,7 @@ export function canvasPresenter(
+   const lat: number[] = [];
+   let drawMs = 0;
+   if (stats && port) {
++    busy.events = [];
+     // The device worker's own event loop (what a key's release, a doorbell or a flush waits behind).
+     const lag = lagMeter();
+     setInterval(() => {
+@@ -213,7 +214,13 @@ export function canvasPresenter(
+         median: s[s.length >> 1] ?? 0,
+         max: s[s.length - 1] ?? 0,
+         lag: lag.take(),
+-        busy: { ...busy, commands: { ...busy.commands }, fenceBack: { ...fenceLag }, draw: drawMs },
++        busy: {
++          ...busy,
++          events: busy.events!.splice(0),
++          commands: { ...busy.commands },
++          fenceBack: { ...fenceLag },
++          draw: drawMs,
++        },
+       } satisfies DisplayToPage);
+       resetBusy();
+       Object.assign(fenceLag, { n: 0, ms: 0, maxMs: 0 });
+diff --git a/web/gpu.ts b/web/gpu.ts
+index b285e17b..61ba645d 100644
+--- a/web/gpu.ts
++++ b/web/gpu.ts
+@@ -163,9 +163,9 @@ export type GpuOptions = {
+    */
+   keepConsole?: boolean;
+   /**
+-   * Complete at most one RESOURCE_FLUSH per display frame (60 a second), as a display completes a flush at its
++   * Complete at most one RESOURCE_FLUSH per pace (`paceHz`, 75 a second), as a display completes a flush at its
+    * refresh: the first after an idle moment is answered at once (a key's glyph isn't delayed), one that
+-   * follows within the frame waits for the frame's end, and so does everything queued behind it (replies
++   * follows within the pace waits for its end, and so does everything queued behind it (replies
+    * stay in order). Why: Linux's driver waits for no reply on a primary plane
+    * (no fence, and before 6.19 no vblank either), so a guest with damage to show commits as fast as it can
+    * and only a full queue stops it. Answered at once, a scrolling console committed ~5,000 times a second,
+@@ -173,6 +173,13 @@ export type GpuOptions = {
+    * delayed: a transfer copies when it arrives. The page's machine sets it; the test guests don't.
+    */
+   paceFlushes?: boolean;
++  /**
++   * With `paceFlushes`, the most flushes answered a second (default `PACE_HZ`, 75): above the display's 60, so a
++   * guest that commits once a refresh by its own vblank (Linux since 6.19) is never held; at 60 every flush of such
++   * a guest was held, by whatever phase the two clocks settled at, and the replies behind backed up to a full queue
++   * (bench/gpu/REPORT.md "PERF loop 104"). `?gpu=pace<N>`, for measurements.
++   */
++  paceHz?: number;
+   /** Pixels per inch for the EDID's physical size (default 96). */
+   dpi?: number;
+   /**
+@@ -278,6 +285,8 @@ export const busy = {
+   behindMs: 0,
+   fullMs: 0,
+   heldMax: 0,
++  flushesHeld: 0,
++  flushHeldMs: 0,
+ };
+ 
+ /** A control command's type as `busy.commands` keys it (hex), made once for the types a driver sends. */
+@@ -291,6 +300,9 @@ function hexKey(type: number) {
+   return k;
+ }
+ 
++/** Flush replies answered a second at most, with `paceFlushes` (`GpuOptions.paceHz`). */
++export const PACE_HZ = 75;
++
+ /** `busy`'s counts back to zero (the stats' second is over); `events` stay. */
+ export function resetBusy() {
+   Object.assign(busy, {
+@@ -310,6 +322,8 @@ export function resetBusy() {
+     behindMs: 0,
+     fullMs: 0,
+     heldMax: 0,
++    flushesHeld: 0,
++    flushHeldMs: 0,
+   });
+ }
+ 
+diff --git a/web/snapshot-file.ts b/web/snapshot-file.ts
+index a285eb60..ce88ecfc 100644
+--- a/web/snapshot-file.ts
++++ b/web/snapshot-file.ts
+@@ -1091,10 +1091,19 @@ export async function openSnapshot(
+   };
+   /** The refusal `settleOne` threw: the oldest work's, earlier in the file than any still queued. */
+   let jobRefusal: unknown;
++  /**
++   * The read is over (refused, or its frames given up): the work still out is dropped, not redone here when its pool
++   * fails it (a refused restore's pool is closed: its pieces read again, checked and placed into the refused machine's
++   * RAM on this thread, the memories kept until they were).
++   */
++  let abandoned = false;
+   /** The oldest work settled; its refusal thrown. */
+   const settleOne = async () => {
+     const e = await jobs.shift()!.p;
+-    if (e) throw (jobRefusal = e);
++    if (e) {
++      abandoned = true;
++      throw (jobRefusal = e);
++    }
+   };
+   /**
+    * Until less than `limit` work is out, any of it (waiting on the oldest only kept the workers that were done idle
+@@ -1231,6 +1240,7 @@ export async function openSnapshot(
+       /** Frames `mine` failed by their worker (`failed`, positions in it) read again and done here, in order. */
+       const redo = async (mine: Job[], failed: number[]) => {
+         for (const k of failed) {
++          if (abandoned) return;
+           const j = mine[k];
+           const frame = new Uint8Array(await b.slice(j.at, j.at + FRAME_HEADER + j.job.len).arrayBuffer());
+           if (frame.length !== FRAME_HEADER + j.job.len) throw truncated();
+@@ -1397,6 +1407,7 @@ export async function openSnapshot(
+         }
+         throw e;
+       } finally {
++        abandoned = true; // what is still out (after a refusal) is a later frame's
+         input.close();
+       }
+     }
+diff --git a/web/snapshot-pool.ts b/web/snapshot-pool.ts
+index 027b6cca..3aba452e 100644
+--- a/web/snapshot-pool.ts
++++ b/web/snapshot-pool.ts
+@@ -80,7 +80,11 @@ export async function startPool(
+   const made: number[] = Array.from({ length: n }, () => 0);
+   let broken: Error | undefined;
+   let handles: Handle[] = [];
++  /** Its workers ended once (a second close, say a suspend's `finally`, doesn't terminate those left to the thread's end). */
++  let ended = false;
+   const end = (ending = false) => {
++    if (ended) return;
++    ended = true;
+     for (const h of handles) endWithOwner(h, ending);
+   };
+   /** No reply for `stallMs` while jobs are out: the pool has failed. */
+@@ -91,9 +95,10 @@ export async function startPool(
+       ? setTimeout(() => fail(new Error('a snapshot pool worker stopped answering')), stallMs)
+       : undefined;
+   };
+-  const fail = (e: Error) => {
++  /** Every job failed with `e`, now and later; the workers ended (`ending`: left to the thread's end, `endWithOwner`). */
++  const fail = (e: Error, ending = false) => {
+     broken ??= e;
+-    end();
++    end(ending);
+     for (const w of waiting.values()) w.reject(e);
+     waiting.clear();
+     watch();
+@@ -200,8 +205,7 @@ export async function startPool(
+     },
+     /** `ending`: the thread ends next (a save during a stop, a suspend): its workers are left to that end (`endWithOwner`). */
+     close(c: CloseOptions = {}) {
+-      end(!!c.ending);
+-      fail(new Error('the snapshot pool was closed'));
++      fail(new Error('the snapshot pool was closed'), !!c.ending);
+     },
+   };
+ }
+diff --git a/web/snapshot.ts b/web/snapshot.ts
+index a1ff01bc..eb8891d7 100644
+--- a/web/snapshot.ts
++++ b/web/snapshot.ts
+@@ -483,12 +483,24 @@ export async function readSnapshot(
+     }
+   };
+   let frames: AsyncGenerator<ReadFrame> = counting(s.frames());
++  /**
++   * `e`, a refusal of the pass's own (the frames' order, the state's structure), thrown after the frames before it: an
++   * earlier frame's refusal (a CRC a pool's worker still has) comes first; the frames given up after.
++   */
++  const refuse = async (e: unknown): Promise<never> => {
++    try {
++      await s.placed();
++    } finally {
++      void frames.return(undefined);
++    }
++    throw e;
++  };
+   // CORE and DEVS come first, each in index order.
+   const parts: Record<string, Uint8Array[]> = { CORE: [], DEVS: [] };
+   let next = await frames.next();
+   for (; !next.done && next.value.tag in parts; next = await frames.next()) {
+     const { tag, index, data } = next.value;
+-    if (index !== parts[tag].length) throw corrupt(msg('snapshots:snapshot.damage.stateOrder'));
++    if (index !== parts[tag].length) return refuse(corrupt(msg('snapshots:snapshot.damage.stateOrder')));
+     parts[tag].push(data);
+   }
+   const join = (p: Uint8Array[]) => {
+@@ -497,7 +509,7 @@ export async function readSnapshot(
+     return out;
+   };
+   if (!parts.CORE.length || !parts.DEVS.length)
+-    throw next.done ? truncated() : corrupt(msg('snapshots:snapshot.damage.stateMissing'));
++    return refuse(next.done ? truncated() : corrupt(msg('snapshots:snapshot.damage.stateMissing')));
+   let host: VmState['host'];
+   // The blobs DEVS names (`writeSnapshot`), made at their lengths and filled from the BLOB frames that follow.
+   const blobs: Uint8Array[] = [];
+@@ -517,9 +529,11 @@ export async function readSnapshot(
+       return (blobs[n as number] = new Uint8Array(length as number));
+     });
+   } catch {
+-    throw corrupt(msg('snapshots:snapshot.damage.devices'));
++    return refuse(corrupt(msg('snapshots:snapshot.damage.devices')));
+   }
+   const filled = blobs.map(() => 0);
++  /** The BLOB frames' indices so far: a chunk twice is refused (a blob's every byte is a frame's once). */
++  const seen = new Set<number>();
+   /** A one pass's BLOB frames its pool's workers unpack: each copied into its blob once it comes, by the pass's end. */
+   const blobsLater: Promise<void>[] = [];
+   for (; !next.done && next.value.tag === 'BLOB'; next = await frames.next()) {
+@@ -527,18 +541,21 @@ export async function readSnapshot(
+     const n = Math.floor(index / BLOB_CHUNKS),
+       at = (index % BLOB_CHUNKS) * 2 ** 20;
+     const length = later ? size! : data.length;
+-    if (!blobs[n] || at + length > blobs[n].length) throw corrupt(msg('snapshots:snapshot.damage.blobFit'));
++    if (!blobs[n] || at + length > blobs[n].length || seen.has(index))
++      return refuse(corrupt(msg('snapshots:snapshot.damage.blobFit')));
++    seen.add(index);
+     if (later) blobsLater.push(later.then((d) => blobs[n].set(d, at)));
+     else blobs[n].set(data, at);
+     filled[n] += length;
+   }
+-  if (filled.some((n, k) => n !== blobs[k]?.length)) throw corrupt(msg('snapshots:snapshot.damage.blobMissing'));
++  if (filled.some((n, k) => n !== blobs[k]?.length))
++    return refuse(corrupt(msg('snapshots:snapshot.damage.blobMissing')));
+   if (
+     !Array.isArray(host?.devices) ||
+     !Array.isArray(host.input) ||
+     host.input.some((b) => !Number.isInteger(b) || b < 0 || b > 255)
+   )
+-    throw corrupt(msg('snapshots:snapshot.damage.devices'));
++    return refuse(corrupt(msg('snapshots:snapshot.damage.devices')));
+   phases.state = since();
+   read();
+   /** RAM's frames from `next` on placed into `ram` and `spill` (memory 0's, then each spill memory's). */
+diff --git a/web/vm.ts b/web/vm.ts
+index a4fb668f..152a702f 100644
+--- a/web/vm.ts
++++ b/web/vm.ts
+@@ -465,11 +465,15 @@ export async function bootVm(wasm: BufferSource | WebAssembly.Module, o: BootOpt
+ }
+ 
+ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
++  // The restore is the start's alone: the machine's closures keep `o`, and with it the restore's state and its pass's
++  // last pieces (a few MiB) for the machine's life.
++  const { restore } = o;
++  o = { ...o, restore: undefined };
+   // The same placement as core/tests/boot.rs: Image at +2 MiB, initrd at +128 MiB (the firmware at +512 KiB). Past
+   // RAM's end in memory 0 lie fw_cfg's buffer and the core's heap: images that don't fit are refused.
+   const kernelOff = o.kernelOffset ?? (o.firmware ? FIRMWARE_OFFSET : 2 << 20);
+   const initrdOff = 128 << 20;
+-  if (!o.restore) {
++  if (!restore) {
+     const need = Math.max(kernelOff + o.kernel.length, o.initrd ? initrdOff + o.initrd.length : 0);
+     if (need > o.ramSize)
+       throw new MsgError(
+@@ -599,7 +603,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   );
+   const cmd = new TextEncoder().encode(o.cmdline);
+   bytes().set(cmd, scratch + S_CMDLINE);
+-  if (!o.restore) {
++  if (!restore) {
+     bytes().set(o.kernel, ram + kernelOff);
+     if (o.initrd) bytes().set(o.initrd, ram + initrdOff);
+   }
+@@ -609,11 +613,11 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   const flashAt = fw ? ex.vm_flash(vm) : 0;
+   const flashSize = fw?.flashSize ?? FLASH_SIZE;
+   const shared = specs.map((_, i) => ex.vm_device(vm, i));
+-  if (o.restore) {
++  if (restore) {
+     // RAM first (the transports read the chains their backends held from it), then the core's
+     // state: the registers, the devices, their config spaces, the flash bank.
+-    await o.restore.fill(new Uint8Array(memory.buffer, ram, o.ramSize), spillRam());
+-    const { core } = o.restore;
++    await restore.fill(new Uint8Array(memory.buffer, ram, o.ramSize), spillRam());
++    const { core } = restore;
+     const at = ex.thread_alloc(core.length, 16);
+     if (!at) throw new Error("no memory for the snapshot's state");
+     bytes().set(core, at);
+@@ -680,7 +684,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+       deterministic,
+       wakes,
+       stops,
+-      state: o.restore?.host.devices,
++      state: restore?.host.devices,
+       xhci,
+       io,
+     },
+@@ -692,7 +696,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   const usb = usbChannel && usbHost(usbChannel.port2);
+   // The restore posted the chains the old backends held to the request rings: the new ones take them. A backend that
+   // throws on one fails the start: its files are released (a start after it opens them again: web/app/worker.ts).
+-  if (o.restore)
++  if (restore)
+     await devices.quiesce().catch(async (e: unknown) => {
+       await devices.close();
+       throw e;
+@@ -764,7 +768,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   };
+   if (o.serialIn) o.serialIn.onmessage = (e: MessageEvent) => send(e.data);
+   // Input the saved machine's host hadn't given the guest yet: at the first run's pump, as there.
+-  if (o.restore?.host.input.length) queued.push(Uint8Array.from(o.restore.host.input));
++  if (restore?.host.input.length) queued.push(Uint8Array.from(restore.host.input));
+   /** The buffer `snapshot` has the core write its state to (never freed: kept for the next one). */
+   let stateBuf = { at: 0, len: 0 };
+   const blocks = Array.from({ length: ncpus }, (_, i) => ex.vm_counters(vm, i));

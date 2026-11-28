@@ -1,0 +1,158 @@
+{
+ "about": "PERF loop 106 (#214): loads.ts (this directory), 8 loads of a guest's warm snapshot on the page's transient machine, the renderer's RSS/anonymous MiB, DedicatedWorker threads and worker targets 10 s after each; base = web/ at 5dc048d0 (web.patch reversed onto a0ea4881's tree, the core the same), new = a0ea4881. Dev VM (aarch64, 8 vCPUs), Playwright headless. A load stranded a worker when its threads or anonymous memory rose past the level of the load before (+~270 MiB, a thread or two).",
+ "runs": [
+  {
+   "guest": "debian",
+   "arm": "base",
+   "file": "runs/debian-base-1.json",
+   "stranded": 0,
+   "loads": 8,
+   "threads": [
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12
+   ],
+   "anonMiB": [
+    575,
+    578,
+    567,
+    562,
+    568,
+    569,
+    565,
+    567
+   ],
+   "anonBeforeMiB": 1499,
+   "loadMs": [
+    686,
+    651,
+    648,
+    668,
+    654,
+    649,
+    664,
+    644
+   ]
+  },
+  {
+   "guest": "debian",
+   "arm": "new",
+   "file": "runs/debian-new-1.json",
+   "stranded": 0,
+   "loads": 8,
+   "threads": [
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12
+   ],
+   "anonMiB": [
+    591,
+    585,
+    571,
+    569,
+    567,
+    569,
+    572,
+    573
+   ],
+   "anonBeforeMiB": 1482,
+   "loadMs": [
+    676,
+    668,
+    645,
+    654,
+    643,
+    648,
+    645,
+    659
+   ]
+  },
+  {
+   "guest": "desktop",
+   "arm": "base",
+   "file": "runs/desktop-base-1.json",
+   "stranded": 0,
+   "loads": 8,
+   "threads": [
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8
+   ],
+   "anonMiB": [
+    1940,
+    1941,
+    1925,
+    1927,
+    1930,
+    1927,
+    1925,
+    1924
+   ],
+   "anonBeforeMiB": 2015,
+   "loadMs": [
+    1660,
+    1441,
+    1437,
+    1439,
+    1443,
+    1446,
+    1445,
+    1438
+   ]
+  },
+  {
+   "guest": "desktop",
+   "arm": "new",
+   "file": "runs/desktop-new-1.json",
+   "stranded": 0,
+   "loads": 8,
+   "threads": [
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8
+   ],
+   "anonMiB": [
+    1934,
+    1940,
+    1928,
+    1925,
+    1926,
+    1930,
+    1935,
+    1931
+   ],
+   "anonBeforeMiB": 1988,
+   "loadMs": [
+    1460,
+    1444,
+    1436,
+    1440,
+    1441,
+    1435,
+    1438,
+    1435
+   ]
+  }
+ ],
+ "chromium": "Chromium 155.0.8059.84 stable"
+}
