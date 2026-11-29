@@ -36,7 +36,7 @@ const PAUSE_MS = 5;
 const LINES = 12 * 3 - 4;
 const MAX_MS = Number(process.env.WAARM64_SPIN_MAX_MS ?? 60_000);
 
-type Line = { env: string; form: string; rtt: number; tlbi: number; timer: number; inside: number };
+type Line = { env: string; form: string; rtt: number; ping: number; tlbi: number; timer: number; inside: number };
 
 const opts = (jit: 1 | 2 | 3 | 4): BootOptions => ({ ramSize: 16 << 20, kernel: KERNEL, kernelOffset: 0, cmdline: '', ncpus: 2, parallel: true, idleLimitMs: 30_000, jit });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -71,7 +71,7 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
   }, undefined, MAX_MS);
   assert.equal(r.x[1], 0n, r.console);
   const pauses = await host;
-  const lines: Line[] = [...r.console.matchAll(/^spin (\S+) (\S+) rtt (\d+) tlbi (\d+) timer (\d+) inside (\d+)$/gm)].map((m) => ({ env: m[1], form: m[2], rtt: +m[3], tlbi: +m[4], timer: +m[5], inside: +m[6] }));
+  const lines: Line[] = [...r.console.matchAll(/^spin (\S+) (\S+) rtt (\d+) ping (\d+) tlbi (\d+) timer (\d+) inside (\d+)/gm)].map((m) => ({ env: m[1], form: m[2], rtt: +m[3], ping: +m[4], tlbi: +m[5], timer: +m[6], inside: +m[7] }));
   assert.equal(lines.length, LINES, r.console);
   return { lines, pauses };
 }
@@ -82,7 +82,7 @@ function bounded(what: string, xs: number[], all: string) {
 
 /** The bounds on one run's numbers. */
 function check({ lines, pauses }: { lines: Line[]; pauses: number[] }, jit: 1 | 2 | 3 | 4, long: boolean) {
-  const all = lines.map((l) => `${l.env} ${l.form}: rtt ${l.rtt} tlbi ${l.tlbi} timer ${l.timer} inside ${l.inside}`).join('\n') + `\npauses (ms): ${pauses.map((p) => p.toFixed(2)).join(' ')}`;
+  const all = lines.map((l) => `${l.env} ${l.form}: rtt ${l.rtt} (ping ${l.ping}) tlbi ${l.tlbi} timer ${l.timer} inside ${l.inside}`).join('\n') + `\npauses (ms): ${pauses.map((p) => p.toFixed(2)).join(' ')}`;
   if (process.env.WAARM64_SPIN_PRINT) console.log(all);
   bounded('IPI round trip', lines.map((l) => l.rtt), all);
   bounded('TLBI IS + DSB', lines.map((l) => l.tlbi), all);
@@ -103,16 +103,8 @@ const crowdSkip = process.env.WAARM64_SPIN_TESTS !== '1' && 'SKIPPED: runs alone
 // code reads no stop word, so the dispatcher interprets at most a default chunk's steps between its looks at it.
 for (const [mode, jit] of [['JIT', 1], ['JIT-stress', 2], ['JIT-check', 3], ['the block interpreter', 4]] as const) {
   for (const long of [false, true]) {
-    test(`spin: a looping vCPU takes its IRQs, answers TLBI IS and pauses (${mode}${long ? ', 2^30-step chunks' : ''})`, { skip: crowdSkip || (jit !== 1 && jitVariantSkip) }, async (t) => {
-      // The variants run once more when they miss a bound: JIT-check's `alias` shape takes 54-85 ms round trips in ~1
-      // run in 7, alone, cause unknown (#327); a missing poll misses in every run. The plain JIT runs once.
-      try {
-        check(await run(jit, long), jit, long);
-      } catch (e) {
-        if (jit === 1 || !(e instanceof assert.AssertionError)) throw e;
-        t.diagnostic(`missed a bound, run again (#327): ${e.message.split('\n')[0]}`);
-        check(await run(jit, long), jit, long);
-      }
+    test(`spin: a looping vCPU takes its IRQs, answers TLBI IS and pauses (${mode}${long ? ', 2^30-step chunks' : ''})`, { skip: crowdSkip || (jit !== 1 && jitVariantSkip) }, async () => {
+      check(await run(jit, long), jit, long);
     });
   }
 }

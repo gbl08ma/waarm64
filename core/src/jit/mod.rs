@@ -1074,16 +1074,21 @@ impl Cache {
     /// block in any other panics. A block another vCPU's IC dropped since this
     /// one's table caught up passes: running it is legal until this vCPU's
     /// own context synchronization (a tolerant cache's window).
+    /// The stale-code checker's hash of the words now at `spans`.
+    fn hash(spans: &[(u64, u32)], mem: &Mem) -> u64 {
+        let words: Vec<u32> = spans
+            .iter()
+            .flat_map(|&(pa, n)| block::read(mem, pa, n as usize))
+            .collect();
+        block::hash(&words)
+    }
+
     fn check(&mut self, key: u64, mem: &Mem, s: &mut Stats) -> bool {
         if self.tolerant && !self.spans.contains_key(&key) {
             return true;
         }
         let (hash, spans) = &self.spans[&key];
-        let words: Vec<u32> = spans
-            .iter()
-            .flat_map(|&(pa, n)| block::read(mem, pa, n as usize))
-            .collect();
-        if block::hash(&words) == *hash {
+        if Cache::hash(spans, mem) == *hash {
             return true;
         }
         assert!(
@@ -2031,6 +2036,15 @@ pub struct Jit {
     /// that the code on the vCPU's stack hasn't seen: behind until the
     /// dispatcher's [`Jit::sync`] ([`Jit::behind`]).
     hot_synced: bool,
+    /// The stale-code checker's words for the keys this table checked
+    /// (`Cache::spans`'s entries, copied), good while the cache's `drops` and
+    /// `ivals` are still `checked_at`: every check of a block that matches
+    /// runs without the cache's lock. Under the lock, a vCPU checking at
+    /// every entry (a wait loop's back-edge) took it again before a waiter
+    /// woke, and another vCPU checking long blocks waited tens of ms, its
+    /// polls with it (#327).
+    checked: Map<(u64, Vec<(u64, u32)>)>,
+    checked_at: (u64, u64),
 }
 
 impl Jit {
@@ -2051,6 +2065,8 @@ impl Jit {
             ready,
             gauge,
             hot_synced: false,
+            checked: Map::default(),
+            checked_at: (0, 0),
         }
     }
 
@@ -2092,6 +2108,8 @@ impl Jit {
             ready: self.ready.clone(),
             gauge: self.gauge.clone(),
             hot_synced: false,
+            checked: Map::default(),
+            checked_at: (0, 0),
         }
     }
 
@@ -2252,7 +2270,28 @@ impl Jit {
     }
 
     fn check(&mut self, key: u64, mem: &Mem) -> bool {
-        lock(&self.cache, &mut self.table.stats).check(key, mem, &mut self.table.stats)
+        let at = (
+            self.drops.load(Ordering::Acquire),
+            self.ivals.load(Ordering::Acquire),
+        );
+        if at != self.checked_at {
+            self.checked.clear();
+            self.checked_at = at;
+        }
+        if let Some((hash, spans)) = self.checked.get(&key)
+            && Cache::hash(spans, mem) == *hash
+        {
+            return true;
+        }
+        // Not copied yet, or changed: the cache's own check (it counts or
+        // panics), and its words copied when they match. A drop after `at`
+        // was read clears them at the next check.
+        let mut c = lock(&self.cache, &mut self.table.stats);
+        let ok = c.check(key, mem, &mut self.table.stats);
+        if ok && let Some(e) = c.spans.get(&key) {
+            self.checked.insert(key, e.clone());
+        }
+        ok
     }
 
     /// [`Cache::tier_up`], unless this table's slots are an epoch behind
@@ -4133,6 +4172,65 @@ mod tests {
         mem.write(0x124, 4, 0xd503_203f).unwrap();
         assert!(!c.check(0x110, &mem, s) && !c.check(0x120, &mem, s));
         assert_eq!(s.stale, 3);
+    }
+
+    /// The checker's check of a block that still matches takes no lock: a
+    /// vCPU checking at every entry otherwise kept the cache's lock from
+    /// another one checking long blocks, its polls with it, for tens of ms
+    /// (#327). A changed word, and a drop, still reach the cache's check.
+    #[test]
+    fn a_check_that_matches_takes_no_lock() {
+        let mut ram = vec![0u128; 0x1000 / 16];
+        // SAFETY: `ram` outlives `mem` and is 16-byte aligned.
+        let mem = unsafe { Mem::new(ram.as_mut_ptr().cast(), 0x1000) };
+        let nop = 0xd503_201fu32;
+        for k in 0..8u64 {
+            mem.write(0x100 + 4 * k, 4, nop as u64).unwrap();
+        }
+        let mut c = Cache::new(Config {
+            check: true,
+            ..Config::DEFAULT
+        });
+        c.tolerant = true;
+        let s = &mut Stats::default();
+        let block = |key: u64| block::Block {
+            key,
+            va: key,
+            words: vec![nop; 4],
+        };
+        for key in [0x100, 0x110] {
+            c.info(key, || 4).queued = true;
+        }
+        let rs = [
+            block::Region::from(block(0x100)),
+            block::Region::from(block(0x110)),
+        ];
+        c.file(
+            &rs,
+            &[4, 4],
+            vec![vec![], vec![]],
+            vec![vec![], vec![]],
+            100,
+            0,
+            s,
+        );
+        let mut j = Jit::new(c);
+        let locks = |j: &Jit| j.table.stats.locks;
+        assert!(j.check(0x100, &mem) && j.check(0x110, &mem));
+        let n = locks(&j);
+        for _ in 0..4 {
+            assert!(j.check(0x100, &mem) && j.check(0x110, &mem));
+        }
+        assert_eq!(locks(&j), n, "checks that match took the lock");
+        // Rewritten without an IC: the cache's check counts it.
+        mem.write(0x104, 4, 0xd503_203f).unwrap(); // yield
+        assert!(!j.check(0x100, &mem) && locks(&j) == n + 1);
+        assert_eq!(j.table.stats.stale, 1);
+        // Back as it was, then an IC on another page: the copies are dropped.
+        mem.write(0x104, 4, nop as u64).unwrap();
+        j.cache.lock().invalidate(0x2000, &mut Stats::default());
+        assert!(j.check(0x110, &mem) && locks(&j) == n + 2);
+        assert!(j.check(0x110, &mem) && locks(&j) == n + 2);
     }
 
     /// A table below [`MAP_BUCKETS`] full at the same count grows to them,

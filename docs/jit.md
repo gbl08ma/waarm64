@@ -1095,7 +1095,11 @@ bytes emitted aren't browser memory:** every factor here is the renderer's, meas
   another vCPU may legally rewrite code before its IC reaches this one: the cache is **tolerant**
   (`Cache::tolerant`), counting a stale block (`Stats::stale`) and dropping it at the run loop's
   entry instead ([platform.md](platform.md) "Broadcast maintenance"), and a block another vCPU's
-  IC has dropped from the shared cache passes until this vCPU's table catches up.
+  IC has dropped from the shared cache passes until this vCPU's table catches up. A check that matches takes **no
+  lock** (FIX loop 5, #327): each vCPU's `Jit` keeps copies of the words it checked (`Jit::checked`, a key's spans
+  and hash), dropped when the cache's `drops` or `ivals` move; only a first check, or one that doesn't match, takes
+  the cache's lock and its own check. Under the lock every check, a wait loop's back-edges among them, kept another
+  vCPU's checks of long blocks waiting, and their polls with them, for tens of ms (`spin.c`'s `alias` shape).
 - **Parallel SMP** also compiles DSB as a helper call (the interpreter's DSB ends the chunk under
   `cpu::FEATURE_PARALLEL`, where the run loop completes this vCPU's TLBI IS broadcasts); ISB and
   ERET were helper calls already and end the chunk the same way.

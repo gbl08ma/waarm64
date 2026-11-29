@@ -13,7 +13,8 @@
 // successive VAs whose region's edge to the next VA page goes down in PA (shapes 9-11, `xpage`, three variants). Each at EL1 with the MMU off, at EL1 with it on, and at EL0. CPU 1 records where
 // it took each ping (ELR): in the copies and the calls it must mostly be inside the shape, at a poll along the way,
 // not at its lap's check. Meanwhile CPU 0 times IPI round trips
-// (SGI 1 to CPU 1, whose handler sends SGI 2 back) and TLBI VMALLE1IS + DSB ISH; then, in a second pass with nothing
+// (SGI 1 to CPU 1, whose handler sends SGI 2 back; and the ping's leg, CPU 1 stamping its arrival) and TLBI VMALLE1IS +
+// DSB ISH; then, in a second pass with nothing
 // else going on, CPU 1 its timer's lateness (1 ms after it starts to spin, when the shape is compiled already); it
 // prints the medians in µs (tests/spin.test.ts holds them to bounds in parallel SMP, with long chunks too, where only
 // the stop word ends one early). Last, CPU 1 spins while the host pauses the machine: CPU 0 waits for the host's
@@ -76,8 +77,9 @@ static struct {
   // The spinner's words: `done` ends a shape, `in` says it's in one (its prologue sets it).
   volatile u64 done, in, laps;
   volatile u64 cmd, ack, finished;
-  volatile u64 back, t1, timer, late;
-  u64 rtt[ENVS][FORMS], tlbi[ENVS][FORMS], timer_late[ENVS][FORMS], within[ENVS][FORMS];
+  volatile u64 back, t1, tping, timer, late;
+  // The round trip's first leg (CPU 1 stamps the ping's arrival): `ping`, the pong's the rest.
+  u64 rtt[ENVS][FORMS], ping[ENVS][FORMS], tlbi[ENVS][FORMS], timer_late[ENVS][FORMS], within[ENVS][FORMS];
   // Where CPU 1 took the last ping (ELR), and per shape the code it should mostly be taken in: the aliases past the
   // first one's entry (shape 5), the callees (shape 6). Polled code takes it at a poll; where the shape's laps polled
   // only at their check, the pings would all land there.
@@ -133,6 +135,7 @@ void on_exception(struct frame *f, u64 vec) {
   // Shape 8 (no memory access): out of its loop once `done` is set.
   if (g.done && f->elr >= g.inside[8][0] && f->elr < g.inside[8][1]) f->elr = g.inside[8][1];
   if (iar == 1) { // CPU 1: the ping
+    g.tping = now();
     g.elr = f->elr;
     sgi(2, 0);
   } else if (iar == 2) { // CPU 0: the pong
@@ -498,7 +501,7 @@ static void run(u64 env, u64 form) {
   // loop calling f1 may stay interpreted: the dispatcher's looks at the stop word land there too, at the lap's end).
   // Interpreted, they'd be stopped at the dispatcher's next look, at the lap's end too: more laps than that, cheap ones.
   if (form == 5 || form == 6 || form >= 9) WAIT(__atomic_load_n(&g.laps, __ATOMIC_SEQ_CST) >= (form == 6 ? 400 : 200), 60 + form);
-  u64 r[ROUNDS], in = 0;
+  u64 r[ROUNDS], p[ROUNDS], in = 0;
   for (int i = 0; i < ROUNDS; i++) {
     delay(gap);
     g.back = 0;
@@ -506,12 +509,14 @@ static void run(u64 env, u64 form) {
     sgi(1, 1);
     WAIT(__atomic_load_n(&g.back, __ATOMIC_SEQ_CST), 20 + form);
     r[i] = g.t1 - t0;
+    p[i] = g.tping - t0;
     in += g.elr >= g.inside[form][0] && g.elr < g.inside[form][1];
 #ifdef SPIN_ELRS
     g.elrs[env][i] = g.elr;
 #endif
   }
   g.rtt[env][form] = us(median(r));
+  g.ping[env][form] = us(median(p));
   g.within[env][form] = in;
   for (int i = 0; i < ROUNDS; i++) {
     delay(gap);
@@ -582,6 +587,8 @@ int main(void) {
       uart_puts(FORM[form]);
       uart_puts(" rtt ");
       uart_dec(g.rtt[env][form]);
+      uart_puts(" ping ");
+      uart_dec(g.ping[env][form]);
       uart_puts(" tlbi ");
       uart_dec(g.tlbi[env][form]);
       uart_puts(" timer ");

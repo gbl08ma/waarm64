@@ -553,8 +553,16 @@ timers; this file's own host poll among them), the 4 ms tick otherwise. A C pair
 same with no emulator: 8 pairs on 8 cores, each process with a thread sleeping 1 ms at a time, took 3,677 of 320,000
 round trips at 1.0-1.1 ms, 1 without the sleepers. A TLBI IS stays fast there: its DSB sleeps off the core. 8 copies
 of the file at once: 32 of 40 runs missed a bound twice, a third of the round trips at 1.9-2.4 ms; alone, 0 of 40 and
-none past 1.9 ms (FIX loop 4). The JIT variants run once more when they miss a bound: JIT-check's `alias` shape takes
-54-85 ms round trips in ~1 run in 7, alone, cause unknown (#327); the plain JIT runs once.
+none past 1.9 ms (FIX loop 4). Each shape's line has its round trip's first leg too (`ping`: CPU 1 stamps the ping's
+arrival), so a slow round trip says which vCPU was late. Under JIT-check, alone, the `alias` shape's round trips took
+tens to hundreds of ms in about half the runs and `xpage`'s 2-11 ms (#327, FIX loop 5), the ping leg ~50 µs throughout:
+it was CPU 0 that was late taking the pong. The stale-code checker took the code cache's lock (shared by the vCPUs)
+at every check, CPU 0's wait loop at every back-edge and CPU 1 at every entry of the copies' long blocks, hashing their
+words under it; a check that waits can't poll, and CPU 0 waited until it won the lock. A TLBI IS stayed fast, CPU 0
+sleeping in its DSB, out of the lock. Now each vCPU's table keeps copies of the checked blocks' words and checks a
+block that still matches without the lock (docs/jit.md "Preemption", the checker): 22 runs, 10 missed a bound before
+and 0 after, the `alias` shape's median round trip 6.1 ms before, 61 µs after (worst 271 ms, 72 µs). Every variant runs
+once, no rerun.
 The copies' blocks and f1's run 16 times a lap, so CPU 0 waits 200 and 400 laps (compiled by then; the loop calling
 f1 may stay interpreted, which also stops at the lap's end), and CPU 1 records where it took each ping (ELR): with a
 poll only at the lap's check (a forward by-VA link or a host call's return that didn't poll), all 8 land there; the
