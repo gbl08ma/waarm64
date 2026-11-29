@@ -7,7 +7,7 @@ import { fromWire, type Msg } from './msg.ts';
 import type { DeviceAnswer, FromDeviceWorker, ToDeviceWorker } from './device-worker.ts';
 import type { InspectAnswer, InspectQuery } from './surface.ts';
 import { newWorker, type WarmWorkers } from './warm-workers.ts';
-import { endWithOwner, type CloseOptions } from './worker-end.ts';
+import { endWithOwner, type CloseOptions, type Ending } from './worker-end.ts';
 
 /** `attach` and `detach` over the xHCI's port, each resolving with its `usb-state` (one per request, in order; a keyboard's `usb-leds` isn't an answer). */
 export function usbHost(port: MessagePort) {
@@ -65,7 +65,8 @@ async function backendsFailure(bell: Int32Array, failure: Promise<Error>, e: unk
 /**
  * The backends: in a device worker when this thread can block on it (a
  * worker), inline otherwise. `kick` hands them what a DEVICE exit posted and
- * returns once they've taken all of it (deterministic mode). Exported for its tests (tests/device-host.test.ts).
+ * returns once they've taken all of it (deterministic mode). `ending`: how a device worker that failed to start is
+ * ended (`BootOptions.ending`; terminated without). Exported for its tests (tests/device-host.test.ts).
  */
 export async function deviceHost(
   init: DevicesInit,
@@ -73,6 +74,7 @@ export async function deviceHost(
   parallel: boolean,
   notice?: (m: Msg) => void,
   warm?: WarmWorkers,
+  ending?: boolean | Ending,
 ) {
   let text = '';
   const out = (_device: number, t: string) => {
@@ -205,7 +207,7 @@ export async function deviceHost(
   };
   let closing: Promise<unknown> | undefined;
   /** The close's `ending` (web/worker-end.ts `endWithOwner`). */
-  let endingClose = false;
+  let endingClose: boolean | Ending = false;
   let closedWith = (_stats?: unknown) => {};
   const ready = new Promise<void>((resolve, reject) => {
     let started = false;
@@ -244,9 +246,11 @@ export async function deviceHost(
     ...(init.xhci?.port ? [init.xhci.port] : []),
     ...stateBuffers(init.state ?? []),
   ]);
-  // before anything blocks on it; a worker that failed to start is ended (its overlays' locks and the memory with it)
+  // before anything blocks on it; a worker that failed to start is ended (its overlays were closed by `Devices.open`;
+  // the memory goes with it), as its start's `ending` says: a failed start is often its thread's end, which a
+  // terminate just before strands in Chromium (https://github.com/gbl08ma/waarm64/issues/330)
   await ready.catch((e: unknown) => {
-    worker.terminate();
+    endWithOwner(worker, ending ?? false);
     throw e;
   });
   const bell = new Int32Array(init.memory.buffer, bellAddr, 2);
@@ -343,7 +347,7 @@ export async function deviceHost(
      */
     close: (c: CloseOptions = {}) =>
       (closing ??= new Promise<unknown>((resolve) => {
-        endingClose = !!c.ending;
+        endingClose = c.ending ?? false;
         closedWith = resolve;
         setTimeout(() => {
           if (!ended) endWithOwner(worker, endingClose);

@@ -6,7 +6,7 @@
 // closed after it: no worker stays between them.
 import type { FrameTimes, LoadPool, RamFrame, RamPool } from './snapshot-file.ts';
 import type { PoolInit, PoolJob, PoolReply } from './snapshot-pool-worker.ts';
-import { endWithOwner, type CloseOptions } from './worker-end.ts';
+import { endWithOwner, type CloseOptions, type Ending } from './worker-end.ts';
 import { MAX } from './lz.ts';
 
 /** What a load's piece came to: the jobs its worker failed, the bytes it posted back, and the times. */
@@ -82,7 +82,7 @@ export async function startPool(
   let handles: Handle[] = [];
   /** Its workers ended once (a second close, say a suspend's `finally`, doesn't terminate those left to the thread's end). */
   let ended = false;
-  const end = (ending = false) => {
+  const end = (ending: boolean | Ending = false) => {
     if (ended) return;
     ended = true;
     for (const h of handles) endWithOwner(h, ending);
@@ -96,7 +96,7 @@ export async function startPool(
       : undefined;
   };
   /** Every job failed with `e`, now and later; the workers ended (`ending`: left to the thread's end, `endWithOwner`). */
-  const fail = (e: Error, ending = false) => {
+  const fail = (e: Error, ending: boolean | Ending = false) => {
     broken ??= e;
     end(ending);
     for (const w of waiting.values()) w.reject(e);
@@ -205,7 +205,7 @@ export async function startPool(
     },
     /** `ending`: the thread ends next (a save during a stop, a suspend): its workers are left to that end (`endWithOwner`). */
     close(c: CloseOptions = {}) {
-      fail(new Error('the snapshot pool was closed'), !!c.ending);
+      fail(new Error('the snapshot pool was closed'), c.ending);
     },
   };
 }

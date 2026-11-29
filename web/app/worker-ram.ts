@@ -19,6 +19,11 @@ type Scanner = {
 };
 let scanner: Scanner | undefined;
 let lastId = 0;
+/**
+ * The machine is being stopped (`stopRam`): this worker ends next, so no scanner starts and one that ends is left to
+ * that end (a terminate just before strands both threads in Chromium: https://github.com/gbl08ma/waarm64/issues/330).
+ */
+let stopping = false;
 
 /** The machine's RAM as the scanner reads it, where it lies (none when it isn't on shared buffers: nothing to share). */
 export function ramParts(vm: Pick<Vm, 'memory' | 'ram' | 'layout' | 'spill'>): RamPart[] | undefined {
@@ -31,9 +36,9 @@ export function ramParts(vm: Pick<Vm, 'memory' | 'ram' | 'layout' | 'spill'>): R
   return parts.every((p) => p.buffer instanceof SharedArrayBuffer) ? parts : undefined;
 }
 
-function end(s: Scanner, ending = false) {
+function end(s: Scanner) {
   clearTimeout(s.idle);
-  endWithOwner(s.worker, ending);
+  endWithOwner(s.worker, stopping);
   for (const reply of s.asks.values()) reply({ kind: 'none' });
   s.asks.clear();
   if (scanner === s) scanner = undefined;
@@ -54,10 +59,10 @@ function start(vm: Vm): Scanner | undefined {
   return s;
 }
 
-/** Answers a `ram-*` query about `vm`'s RAM through the scanner (started if it isn't). */
+/** Answers a `ram-*` query about `vm`'s RAM through the scanner (started if it isn't; none once the machine stops). */
 export function inspectRam(vm: Vm | undefined, query: InspectQuery): Promise<InspectAnswer> {
   if (scanner && scanner.vm !== vm) end(scanner);
-  if (!vm) return Promise.resolve({ kind: 'none' });
+  if (!vm || stopping) return Promise.resolve({ kind: 'none' });
   scanner ??= start(vm);
   const s = scanner;
   if (!s) return Promise.resolve({ kind: 'none' });
@@ -70,7 +75,11 @@ export function inspectRam(vm: Vm | undefined, query: InspectQuery): Promise<Ins
   });
 }
 
-/** Ends the scanner (the machine stops: this worker ends next, the scanner with it: web/worker-end.ts `endWithOwner`). */
+/**
+ * The machine stops: this worker ends next, the scanner with it (web/worker-end.ts `endWithOwner`); its idle end
+ * cancelled, no query answered from here.
+ */
 export function stopRam() {
-  if (scanner) end(scanner, true);
+  stopping = true;
+  if (scanner) end(scanner);
 }

@@ -12,7 +12,7 @@ import {
   type Vm,
 } from '../vm.ts';
 import { warmWorkers, type WarmWorkers } from '../warm-workers.ts';
-import type { CloseOptions } from '../worker-end.ts';
+import { Ending, type CloseOptions } from '../worker-end.ts';
 import { msg, MsgError } from '../msg.ts';
 import { VENUS_RESERVE } from '../ram.ts';
 import { dropSuspend, loadFlash, overlayMeta, suspended } from '../overlay.ts';
@@ -113,7 +113,9 @@ async function sameOverlays(header: SnapshotHeader, specs: DeviceSpec[]) {
  * machine left it); its phases posted. Its load's pool (docs/platform.md "A load's pool"; none: it can't start, the
  * machine worker does it all) starts beside the header's checks and is awaited before the check pass; it is this
  * restore's, closed once: when `fill` is done (or failed), at a refusal, or at `release` (the caller's, once `bootVm`
- * has settled: a start that fails before `fill` closes it there). `pooled` is called once the pool is up (or
+ * has settled: a start that fails before `fill` closes it there); its workers then end as the start's `ending` says
+ * (web/worker-end.ts `Ending`: a start that fails next is the machine worker's end, which a terminate just before
+ * strands in Chromium, https://github.com/gbl08ma/waarm64/issues/330). `pooled` is called once the pool is up (or
  * isn't) and the restore not refused: what else starts beside the check pass waits for it (its workers' start slowed
  * the pool's by ~60 ms).
  * `specs`: the devices the restore hands ramdisks their chunks through; `serial`, the terminal's tail. `memories`: the
@@ -128,12 +130,13 @@ export async function openRestore(
   lz: Lz,
   pooled?: () => void,
   planned?: (plan: Plan) => void,
+  ending: Ending = starting,
 ) {
   const pool = startPool(lz.module).catch(() => undefined);
   let open = true;
   void pool.then(() => open && pooled?.()); // not for a restore refused meanwhile
   const release = () => {
-    if (open) void pool.then((p) => p?.close());
+    if (open) void pool.then((p) => p?.close({ ending }));
     open = false;
   };
   try {
@@ -264,6 +267,13 @@ export const ioOf = (plan: Plan, m: StartMessage, machine: Machine, devices: Dev
  */
 const spiderMonkey = 'InternalError' in globalThis;
 
+/**
+ * The workers the machine worker's start ended (a failed resume's warm, device and pool workers, a failed start's own:
+ * `BootOptions.ending`, `openRestore`'s pool), held until it is known whether the worker ends next (the start failed or
+ * was stopped: the page terminates it) or goes on (its machine runs): web/worker-end.ts `Ending`.
+ */
+export const starting = new Ending();
+
 /** The start's workers started ahead (`warming`). */
 let warm: WarmWorkers | undefined;
 /**
@@ -271,15 +281,19 @@ let warm: WarmWorkers | undefined;
  * only, at once for a boot (`begin`), beside a snapshot's check pass (`pooled`: once the load's pool is up). The vCPU
  * workers and the compile worker too took ~80-100 ms more of a desktop snapshot's check pass than they saved after it
  * (bench/boot/REPORT.md "SNAPZ loop 7"): they start at the machine's first run, as they did. A start ends the last
- * one's (a suspended machine that couldn't resume boots instead), a failed start its own (`end({ ending: true })`:
- * the page ends the machine worker next, which ends them with it).
+ * one's (a suspended machine that couldn't resume boots instead) as its `ending` says (web/worker-end.ts `Ending`:
+ * held until the boot is known to go on or fail), a failed start its own (`end({ ending: true })`: the page ends the
+ * machine worker next, which ends them with it; a terminate just before strands both in Chromium,
+ * https://github.com/gbl08ma/waarm64/issues/330).
  */
+let ending = starting;
 export const warming = {
-  begin(boot: boolean) {
-    warm?.end();
-    warm = boot ? warmWorkers(0, false) : undefined;
+  begin(boot: boolean, e = starting) {
+    ending = e;
+    warm?.end({ ending });
+    warm = boot ? warmWorkers(0, false, ending) : undefined;
   },
-  pooled: () => void (warm ??= warmWorkers(0, false)),
+  pooled: () => void (warm ??= warmWorkers(0, false, ending)),
   take: () => warm,
   end: (c?: CloseOptions) => warm?.end(c),
 };
@@ -325,6 +339,7 @@ export function bootOptions(
     realtime: true,
     compileWorker: dev.compileWorker && !spiderMonkey,
     warm,
+    ending: starting,
     fma: dev.fma,
     exactCore: dev.exactCore,
     vcpuYieldMs: dev.vcpuYieldMs,

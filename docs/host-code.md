@@ -33,10 +33,17 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
    (`endWithOwner`, web/worker-end.ts); a nested worker never calls `self.close()` (its owner ends it). Chromium
    strands a worker that ends a worker of its own just before it is ended itself: neither thread exits, and a
    machine's guest RAM stayed with them for the page's life (bench/boot/REPORT.md "Workers stranded at a machine's
-   end"). A close after which the thread goes on (a failed resume that boots again, the tests' snapshot round trips)
-   terminates its workers, as does one in the middle of the thread's life (a load's pool, the warm workers not taken while
-   the machine runs). A failed start is the machine worker's end too: its warm workers not taken end with it
-   (`warming.end({ ending: true })`; terminated just before, they stranded it on ~0.5-1.4% of failed starts under load, #286).
+   end"; [#330](https://github.com/gbl08ma/waarm64/issues/330)). A close after which the thread goes on (the tests'
+   snapshot round trips) terminates its workers, as does one in the middle of the thread's life (the warm workers not
+   taken while the machine runs, the RAM scanner's idle end). A failed start is the machine worker's end too, and the
+   intro's: its warm workers not taken end with it (`warming.end({ ending: true })`; terminated just before, they
+   stranded it on ~0.5-1.4% of failed starts under load, #286). What a start ends before it knows whether its thread
+   goes on is held by its **`Ending`** (web/worker-end.ts) until it says: a device worker that failed to start or a
+   restore's whose backends refused their chains (`BootOptions.ending`), a warm worker that failed to load, a restore's
+   load pool (`openRestore`), a failed resume's warm workers (it boots instead, and that boot can fail too). The machine
+   worker's `starting` settles once: the thread ends (the start failed, or a stop came) or goes on (the machine is about
+   to run), and only then are they left or terminated. At the stop the RAM scanner ends at once, and no query starts
+   another.
 2. **A worker's failure reaches its owner after start too**: `onerror` and `messageerror` lead to the same path as a
    posted error, not only to the start's promise (a promise settled once ignores a later reject).
 3. **Network fetches have a deadline** (`AbortSignal.timeout`) where a hang would hold a start, a drain or a lock.

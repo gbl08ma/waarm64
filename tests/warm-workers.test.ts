@@ -1,17 +1,34 @@
 // A machine's workers started ahead of its `bootVm` (web/warm-workers.ts `warmWorkers`, `BootOptions.warm`; bench/boot/REPORT.md
 // "SNAPZ loop 7"): what `take` hands out, a worker that failed to load replaced, the rest ended (by `end`, once the vCPU
-// workers are started, by its caller when a start fails); and web/worker-end.ts `endWithOwner`: a worker's own workers at its end. The browser's workers are
-// faked here (`Worker`, `WorkerGlobalScope`).
+// workers are started, by its caller when a start fails); and web/worker-end.ts `endWithOwner`: a worker's own workers at its end
+// (and `Ending`: held until the start's outcome is known), on the paths that end them: a failed start's or a failed resume's
+// (web/app/worker-start.ts), the introduction's (web/app/intro/guest-worker.ts), the RAM scanner's (web/app/worker-ram.ts).
+// The browser's workers are faked here (`Worker`, `WorkerGlobalScope`).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { test } from 'node:test';
-import { bootVm } from '../web/vm.ts';
+import { bootVm, type Vm } from '../web/vm.ts';
 import { warmWorkers, type WarmWorkers } from '../web/warm-workers.ts';
-import { endWithOwner } from '../web/worker-end.ts';
+import { endWithOwner, Ending } from '../web/worker-end.ts';
+import type { InspectQuery } from '../web/surface.ts';
+
+// The page's modules import Vite's virtual modules (the core's size): a stub, for the dynamic imports below.
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      `export async function resolve(s, c, next) {
+        if (s.startsWith('virtual:')) return { url: 'data:text/javascript,export default 0', shortCircuit: true };
+        return next(s, c);
+      }`,
+    ),
+);
 
 class FakeWorker {
   static made: FakeWorker[] = [];
   terminated = false;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
   onerror: ((e: { preventDefault(): void }) => void) | null = null;
   readonly url: URL;
   readonly options: WorkerOptions;
@@ -20,11 +37,30 @@ class FakeWorker {
     this.options = options;
     FakeWorker.made.push(this);
   }
+  postMessage(m: { type?: string }) {
+    // A snapshot pool's worker has its instance at once (web/snapshot-pool.ts `startPool` waits for it).
+    if (m.type === 'init' && this.file === 'snapshot-pool-worker.ts')
+      setTimeout(() => this.onmessage?.({ data: { type: 'ready', frame: 1 << 20 } }));
+  }
   terminate() {
     this.terminated = true;
   }
   get file() {
     return this.url.pathname.split('/').pop();
+  }
+}
+
+/** `f` with the fake browser workers in place, awaited. */
+async function inFakeWorker<T>(f: () => Promise<T>) {
+  const g = globalThis as Record<string, unknown>;
+  FakeWorker.made = [];
+  g.Worker = FakeWorker;
+  g.WorkerGlobalScope = class {};
+  try {
+    return await f();
+  } finally {
+    delete g.Worker;
+    delete g.WorkerGlobalScope;
   }
 }
 
@@ -157,3 +193,109 @@ test("a worker's own workers: left to its end only when the caller says it ends 
   assert.ok(goesOn.terminated, 'the thread goes on (a failed resume that boots again): terminated');
   assert.ok(onPage.terminated, 'on the page or in Node nothing ends it for us: terminated');
 });
+
+test("a start's `Ending` holds the workers it ends until it says whether the thread ends next", () => {
+  const make = () => new FakeWorker(new URL('file:///x.ts'), {});
+  const [left, goesOn] = [new Ending(), new Ending()];
+  const [a, b, late] = [make(), make(), make()];
+  withFakeWorkers(() => {
+    endWithOwner(a, left);
+    endWithOwner(b, goesOn);
+    assert.ok(!a.terminated && !b.terminated, 'held');
+    left.settle(true);
+    goesOn.settle(false);
+    left.settle(false); // once: the first says
+    endWithOwner(late, left); // after it: at once, as it said
+  });
+  assert.ok(!a.terminated && !late.terminated, 'the thread ends next: left to that end');
+  assert.ok(b.terminated, 'the thread goes on: terminated');
+});
+
+test("a warm worker that failed to load is replaced, the failed one ended as the start's `Ending` says", () =>
+  withFakeWorkers(() => {
+    const e = new Ending();
+    const warm = warmWorkers(0, false, e)!;
+    const [device] = FakeWorker.made;
+    device.onerror!({ preventDefault: () => {} });
+    assert.notEqual(warm.take('device'), device);
+    assert.ok(!device.terminated, 'held: the start that took its place may fail next');
+    e.settle(true);
+    assert.ok(!device.terminated);
+  }));
+
+test("a failed resume's warm device worker is held until the boot after it goes on or fails (review finding 5)", () =>
+  inFakeWorker(async () => {
+    const { warming } = await import('../web/app/worker-start.ts');
+    const e = new Ending();
+    warming.begin(false, e); // a resume: the device worker comes with the load's pool
+    warming.pooled();
+    const [first] = FakeWorker.made;
+    warming.begin(true, e); // it couldn't resume: the machine boots instead
+    assert.ok(!first.terminated, 'held: the boot may fail next (the machine worker\'s end)');
+    e.settle(true); // it failed
+    warming.end({ ending: true });
+    assert.ok(FakeWorker.made.every((w) => !w.terminated), 'all left to the machine worker\'s end');
+  }));
+
+test("a refused restore's load pool is left to the machine worker's end, or terminated once the start goes on (review finding 2)", () =>
+  inFakeWorker(async () => {
+    const { openRestore } = await import('../web/app/worker-start.ts');
+    const g = globalThis as Record<string, unknown>;
+    g.self = { postMessage() {}, location: { href: 'http://localhost/' } };
+    try {
+      const lz = { module: {}, snapshotVersion: 1 } as unknown as Parameters<typeof openRestore>[4];
+      const pools = () => FakeWorker.made.filter((w) => w.file === 'snapshot-pool-worker.ts');
+      const notSnapshot = new Blob([new Uint8Array(64)]);
+      // Its header is refused: the start fails, the machine worker's end.
+      const e = new Ending();
+      await assert.rejects(openRestore(notSnapshot, {} as never, {} as never, false, lz, undefined, undefined, e));
+      await new Promise((r) => setTimeout(r, 50)); // the pool's close waits for its start
+      assert.ok(pools().length > 0 && pools().every((w) => !w.terminated), 'held');
+      e.settle(true);
+      assert.ok(pools().every((w) => !w.terminated), 'left to the machine worker\'s end');
+      // A suspended copy refused the same way: the machine boots instead, and goes on.
+      FakeWorker.made = [];
+      const resumed = new Ending();
+      await assert.rejects(openRestore(notSnapshot, {} as never, {} as never, true, lz, undefined, undefined, resumed));
+      await new Promise((r) => setTimeout(r, 50));
+      resumed.settle(false);
+      assert.ok(pools().length > 0 && pools().every((w) => w.terminated), 'terminated once the boot runs');
+    } finally {
+      delete g.self;
+    }
+  }));
+
+test("the introduction's failed start leaves its warm workers to its end (review finding 3)", () =>
+  inFakeWorker(async () => {
+    const g = globalThis as Record<string, unknown>;
+    const posts: { type: string }[] = [];
+    const self = { postMessage: (m: { type: string }) => posts.push(m), onmessage: null as ((e: { data: unknown }) => void) | null };
+    const fetch0 = g.fetch;
+    g.self = self;
+    g.fetch = async () => new Response(null, { status: 404 }); // no image deployed, an offline reload
+    try {
+      await import('../web/app/intro/guest-worker.ts');
+      self.onmessage!({ data: { type: 'start', cols: 80, rows: 25, width: 64, height: 64 } });
+      for (let i = 0; i < 100 && !posts.some((m) => m.type === 'end'); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(posts.map((m) => m.type), ['end'], 'the start failed');
+      assert.equal(FakeWorker.made.length, 3, 'the device, vCPU and compile workers');
+      assert.ok(FakeWorker.made.every((w) => !w.terminated), 'left to its end: the page terminates it next');
+    } finally {
+      g.fetch = fetch0;
+      delete g.self;
+    }
+  }));
+
+test('no RAM scanner starts once the machine stops (review finding 7)', () =>
+  inFakeWorker(async () => {
+    const { inspectRam, stopRam } = await import('../web/app/worker-ram.ts');
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+    const vm = { memory, ram: 0, layout: [{ off: 0, size: 4096, pa: 0 }], spill: [] } as unknown as Vm;
+    const q: InspectQuery = { kind: 'ram-surface', cells: 16 };
+    void inspectRam(vm, q);
+    assert.equal(FakeWorker.made.length, 1, 'the scanner');
+    stopRam();
+    assert.deepEqual(await inspectRam(vm, q), { kind: 'none' });
+    assert.equal(FakeWorker.made.length, 1, 'none started in the stop window');
+    assert.ok(!FakeWorker.made[0].terminated, 'left to the machine worker\'s end');
+  }));

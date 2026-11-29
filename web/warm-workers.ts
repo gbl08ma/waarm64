@@ -1,6 +1,6 @@
 // The browser workers a machine runs on (the device worker, the vCPU workers, the JIT's compile worker), and those
 // started ahead of its `bootVm`.
-import { endWithOwner, type CloseOptions } from './worker-end.ts';
+import { endWithOwner, type CloseOptions, type Ending } from './worker-end.ts';
 
 /**
  * A machine's workers started ahead of its `bootVm` (`BootOptions.warm`): a worker's module loads in ~60-120 ms on
@@ -27,9 +27,10 @@ export function newWorker(which: WorkerKind) {
 /**
  * The machine's workers made now, for its `bootVm` (`BootOptions.warm`): the device worker, `ncpus` vCPU workers (a
  * snapshot's machine may have another count: what's missing is made then, what's left ended), and with `compile` the
- * JIT's compile worker. Nothing without browser workers (Node: undefined).
+ * JIT's compile worker. Nothing without browser workers (Node: undefined). `ending`: how `take` ends one that failed to
+ * load (its start's `Ending`, web/worker-end.ts: a start that then fails is the thread's end); terminated without.
  */
-export function warmWorkers(ncpus: number, compile: boolean): WarmWorkers | undefined {
+export function warmWorkers(ncpus: number, compile: boolean, ending?: Ending): WarmWorkers | undefined {
   if (typeof Worker === 'undefined' || typeof WorkerGlobalScope === 'undefined') return undefined;
   const failed = new WeakSet<Worker>();
   const spawn = (which: WorkerKind) => {
@@ -51,11 +52,11 @@ export function warmWorkers(ncpus: number, compile: boolean): WarmWorkers | unde
       if (!w) return newWorker(which);
       w.onerror = null;
       if (!failed.has(w)) return w;
-      w.terminate();
+      endWithOwner(w, ending ?? false);
       return newWorker(which);
     },
     end(c = {}) {
-      for (const list of Object.values(ready)) for (const w of list.splice(0)) endWithOwner(w, !!c.ending);
+      for (const list of Object.values(ready)) for (const w of list.splice(0)) endWithOwner(w, c.ending ?? false);
     },
   };
 }

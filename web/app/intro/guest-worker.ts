@@ -8,6 +8,7 @@ import { CORE } from '../../deflate.ts';
 import { showFramebuffer } from '../../display.ts';
 import { bootVm, type Vm } from '../../vm.ts';
 import { warmWorkers } from '../../warm-workers.ts';
+import { Ending } from '../../worker-end.ts';
 import type { FromGuest, GuestStart, ToGuest } from './guest-protocol.ts';
 
 /** The guest's file (images/build.sh intro). */
@@ -42,8 +43,12 @@ let unpause: (() => void) | undefined;
 let screen: { start(): void; stop(): void } | undefined;
 
 async function run(m: GuestStart) {
+  // A start that fails or is stopped is this worker's end (the page terminates it next): the workers it made are left
+  // to that end, as it ends them (a terminate just before strands both threads in Chromium:
+  // https://github.com/gbl08ma/waarm64/issues/330). Held until it is known (`Ending`): a warm worker that failed to load.
+  const starting = new Ending();
   // The machine's own workers load while the files come.
-  const warm = warmWorkers(1, true);
+  const warm = warmWorkers(1, true, starting);
   let v: Vm;
   try {
     const [core, kernel] = await Promise.all([
@@ -52,7 +57,10 @@ async function run(m: GuestStart) {
         .then(compileCore),
       image(),
     ]);
-    if (stopped()) return warm?.end();
+    if (stopped()) {
+      starting.settle(true);
+      return warm?.end({ ending: true });
+    }
     v = vm = await bootVm(core, {
       ramSize: RAM,
       kernel,
@@ -63,11 +71,15 @@ async function run(m: GuestStart) {
       realtime: true,
       serialIn: m.serial,
       warm,
+      ending: starting,
     });
   } catch (err) {
-    warm?.end();
+    starting.settle(true);
+    warm?.end({ ending: true });
     throw err;
   }
+  // The machine runs, unless a stop came meanwhile (its vCPU and compile workers are taken at its first run).
+  starting.settle(stopped());
   const fb = v.framebuffer;
   if (!fb) throw new Error('the machine has no framebuffer');
   let shown: ReturnType<typeof showFramebuffer> | undefined;

@@ -13,6 +13,7 @@ import { CLOSE_MS, Devices, type DevicesInit } from '../web/devices.ts';
 import type { FromDeviceWorker, ToDeviceWorker } from '../web/device-worker.ts';
 import { openOverlay } from '../web/overlay.ts';
 import { toWire } from '../web/msg.ts';
+import { Ending } from '../web/worker-end.ts';
 
 class FakeDeviceWorker {
   sent: ToDeviceWorker[] = [];
@@ -45,7 +46,7 @@ class FakeDeviceWorker {
 const BELL = 64;
 
 /** A host over a fake device worker in a fake worker scope; `ready` posts `ready` (or the start's error). */
-async function host(start: FromDeviceWorker = { type: 'ready' }, fake = new FakeDeviceWorker()) {
+async function host(start: FromDeviceWorker = { type: 'ready' }, fake = new FakeDeviceWorker(), ending?: boolean | Ending) {
   const g = globalThis as Record<string, unknown>;
   const scope = class {};
   g.WorkerGlobalScope = scope;
@@ -54,7 +55,7 @@ async function host(start: FromDeviceWorker = { type: 'ready' }, fake = new Fake
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
   const init: DevicesInit = { memory, shared: [0], ram: 4096, ramSize: 0, signal: 0, specs: [{ type: 'rng' }], deterministic: false };
   try {
-    const h = deviceHost(init, BELL, false, undefined, warm);
+    const h = deviceHost(init, BELL, false, undefined, warm, ending);
     await fake.answer(start);
     return { h: await h, fake, bell: new Int32Array(memory.buffer, BELL, 2) };
   } finally {
@@ -67,6 +68,47 @@ test("a device worker that fails to start is ended, the start failing with its e
   const fake = new FakeDeviceWorker();
   await assert.rejects(host({ type: 'error', message: 'Error: no image', error: toWire(new Error('no image')) }, fake), /no image/);
   assert.ok(fake.terminated, 'ended: its overlays\' locks and the guest memory go with it');
+});
+
+/** `f` in a fake browser worker's scope (`endWithOwner` leaves a worker to its thread's end only there). */
+async function inScope<T>(f: () => Promise<T>) {
+  const g = globalThis as Record<string, unknown>;
+  g.WorkerGlobalScope = class {};
+  try {
+    return await f();
+  } finally {
+    delete g.WorkerGlobalScope;
+  }
+}
+
+test("a device worker that fails to start ends as its start's `ending` says: held, then left to the thread's end or terminated", async () => {
+  // A failed start is often the machine worker's end: a terminate just before the page's strands both threads in
+  // Chromium (#330, review/worker-end-checker finding 1). Held until the start's outcome is known (a failed resume boots again).
+  const error: FromDeviceWorker = { type: 'error', message: 'Error: no image', error: toWire(new Error('no image')) };
+  const [ends, goesOn] = [new FakeDeviceWorker(), new FakeDeviceWorker()];
+  const [e1, e2] = [new Ending(), new Ending()];
+  await assert.rejects(host(error, ends, e1), /no image/);
+  await assert.rejects(host(error, goesOn, e2), /no image/);
+  assert.ok(!ends.terminated && !goesOn.terminated, 'held until the start says');
+  await inScope(async () => e1.settle(true));
+  assert.ok(!ends.terminated, "the thread ends next: left to that end");
+  e2.settle(false);
+  assert.ok(goesOn.terminated, 'the thread goes on: terminated');
+  const fake = new FakeDeviceWorker();
+  await inScope(() => assert.rejects(host(error, fake, true), /no image/));
+  assert.ok(!fake.terminated, 'ending: left to the thread\'s end');
+});
+
+test("a device worker closed with its start's `Ending` (a restore's backends that refused their chains) waits for it", async () => {
+  // web/vm.ts: a restore whose quiesce fails closes the device worker and fails the start (finding 1's second path).
+  const { h, fake } = await host();
+  const e = new Ending();
+  const closed = h.close({ ending: e });
+  await fake.answer({ type: 'closed' });
+  await closed;
+  assert.ok(!fake.terminated, 'its files released, the worker held');
+  e.settle(false);
+  assert.ok(fake.terminated, 'the start went on: terminated');
 });
 
 test('overlapping saves and flushes each get their own answer (by id), in any order', async () => {

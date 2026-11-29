@@ -239,7 +239,7 @@ export function coordinator(c: {
       release();
       bump();
       // Stopped by STOP; with `ending`, left to this thread's end in a browser worker (`endWithOwner`).
-      const ending = !!o.ending;
+      const ending = o.ending ?? false;
       for (const w of workers ?? []) void w.then((h) => endWithOwner(h, ending));
       void compiler?.then((h) => endWithOwner(h, ending));
     },

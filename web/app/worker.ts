@@ -43,6 +43,7 @@ import {
   releasing,
   planOf,
   showScreen,
+  starting,
   suspendedCopy,
   warming,
   type Plan,
@@ -70,7 +71,9 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     case 'start':
       start(m).catch((err: unknown) => {
         // A failed start is this worker's end: the page terminates it next (web/app/run/run.ts `close`), and the
-        // warm workers end with it (a terminate here, just before, stranded both threads in Chromium: #286, #330).
+        // warm workers end with it, with those the start ended (a terminate here, just before, stranded both threads
+        // in Chromium: #286, https://github.com/gbl08ma/waarm64/issues/330).
+        starting.settle(true);
         warming.end({ ending: true });
         if (stopping) return;
         const [problem, error] = explain(err, MACHINES[m.config.machine], { restoring, ramMiB });
@@ -99,10 +102,11 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     case 'stop':
       stopping = true;
       answerLoaded(); // a start waiting for the page's answer to `loaded` ends (`stopped`)
+      starting.settle(true); // what the start ended goes with this worker
+      stopRam(); // at once: its idle end, due meanwhile, would terminate it just before this worker's end
       void (async () => {
         // A save in progress ends first (a staged file's copy goes on after the resume), within the page's wait for it.
         await saveSettled();
-        stopRam();
         // A machine still booting is closed once it's there (its device worker may have the overlay open).
         const v = vm ?? (await booting?.catch(() => undefined));
         if (v && current) await shutdown(v);
@@ -207,7 +211,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   state('loading');
   const resume = await suspendedCopy(m, home);
   const snapshot: Blob | undefined = m.snapshot ?? resume;
-  warming.begin(!snapshot);
+  warming.begin(!snapshot, starting);
   /** A suspended machine that can't be resumed is dropped, and the machine boots (saying why, as a note: no problem). */
   const bootInstead = async (err: unknown) => {
     if (home) await dropSuspend(home).catch(() => undefined); // the boot goes on, as when it was dropped
@@ -269,6 +273,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   // before that record, and a record refused (the storage full) leaves the restore whole to undo (docs/machines.md §5.2).
   if (restored && !stopped()) await postLoaded(loadPhases(t0, prepared, restored));
   if (stopped()) return; // stopped while the page answered `loaded`: `stop` closes it
+  starting.settle(false); // the machine runs: what the start ended goes now
   const marker = m.config.dev.guestReadyOnly ? undefined : machine.ready; // `?ready=guest`: only the guest's signs
   return run({ ...machine, ready: marker }, plan, ioOf(plan, m, machine, devices), !!snapshot);
 }

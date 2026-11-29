@@ -52,7 +52,7 @@ import { Counter, helperReport, stats } from './counters.ts';
 import { coordinator } from './coordinator.ts';
 import { deviceHost, usbHost } from './device-host.ts';
 import type { WarmWorkers } from './warm-workers.ts';
-import type { CloseOptions } from './worker-end.ts';
+import type { CloseOptions, Ending } from './worker-end.ts';
 export { HEAP_FLOOR, MAX_MEMORY0_RAM, MAX_SPILL, MAX_SPILL_BYTES, splitError, splitRam } from './ram.ts';
 
 export const ABI = 74;
@@ -224,6 +224,13 @@ export type BootOptions = {
    * rest ended once the machine's are all started; when `bootVm` fails, by its caller.
    */
   warm?: WarmWorkers;
+  /**
+   * How the workers a failed `bootVm` started are ended (web/worker-end.ts `endWithOwner`): a device worker that failed
+   * to start, or a restore's whose backends refused their chains. The caller's say: its start's `Ending` (the machine
+   * worker's start, whose failure is its thread's end unless a failed resume boots again), true (the introduction's,
+   * whose failure is its end), terminated without.
+   */
+  ending?: boolean | Ending;
   /**
    * Parallel mode: each vCPU worker returns to its event loop this often, in ms (web/vcpu-worker.ts `yieldMs`;
    * default {@link VCPU_YIELD_MS}, 0: never).
@@ -689,13 +696,14 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
     parallel,
     o.onNotice,
     o.warm,
+    o.ending,
   );
   const usb = usbChannel && usbHost(usbChannel.port2);
   // The restore posted the chains the old backends held to the request rings: the new ones take them. A backend that
   // throws on one fails the start: its files are released (a start after it opens them again: web/app/worker.ts).
   if (restore)
     await devices.quiesce().catch(async (e: unknown) => {
-      await devices.close();
+      await devices.close({ ending: o.ending });
       throw e;
     });
   /** Sets signal-word bits, then bumps and notifies every vCPU's wake word (docs/abi.md). */
