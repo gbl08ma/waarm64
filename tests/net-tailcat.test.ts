@@ -59,6 +59,7 @@ let closeServer: () => void;
 let http: Server;
 let port: number;
 let resolver: ProbeResolver | undefined;
+const uploads: string[] = []; // what the server received, an upload a line
 before(async () => {
   if (skip) return;
   const v6 = lan('IPv6');
@@ -68,11 +69,13 @@ before(async () => {
   const big = Buffer.alloc(BIG, 'x');
   http = createServer((req, res) => {
     if (req.url !== '/up') return res.end(req.url === '/big' ? big : 'hello-from-the-exit-nodes-lan\n');
-    // An upload: its size and SHA-256.
+    // An upload: its size and SHA-256; what each one received is kept for an assertion's message.
     const h = createHash('sha256');
     let n = 0;
+    let ended = false;
     req.on('data', (d: Buffer) => { h.update(d); n += d.length; });
-    req.on('end', () => res.end(`${n} ${h.digest('hex')}\n`));
+    req.on('end', () => { ended = true; uploads.push(`${n} bytes`); res.end(`${n} ${h.digest('hex')}\n`); });
+    req.on('close', () => { if (!ended) uploads.push(`${n} bytes, then closed before its end`); });
   });
   await new Promise<void>((resolve) => http.listen(0, '::', resolve)); // both families
   port = (http.address() as { port: number }).port;
@@ -150,10 +153,12 @@ test('the guest gets both leases from the tailcat client and reaches the exit no
       // the ~1,700 segments.
       const rxPackets = async () => Number((await run('cat /sys/class/net/eth0/statistics/rx_packets')).split('\n')[0]);
       const rx0 = await rxPackets();
-      const size = (await run(`curl -s -m 60 -o /dev/null -w '%{size_download} %{speed_download}\\n' http://${v4}:${port}/big`, 120_000)).split('\n')[0].trim();
+      // curl's exit status follows its answer, on a line of its own: an answer that isn't there says why.
+      const down = await run(`curl -s -m 60 -o /dev/null -w 'size=%{size_download} speed=%{speed_download} http=%{http_code}\\n' http://${v4}:${port}/big; echo "exit=$?"`, 120_000);
       const received = (await rxPackets()) - rx0;
-      console.log(`# 2 MB over IPv4 through tailcat: ${size} (bytes, bytes/s), ${received} packets into the guest's interface`);
-      assert.equal(size.split(' ')[0], String(BIG), `the whole download arrived: ${size}`);
+      const size = /^size=(\d+) speed=(\S+) http=\d+$/m.exec(down);
+      console.log(`# 2 MB over IPv4 through tailcat: ${size?.[1]} bytes at ${size?.[2]} bytes/s, ${received} packets into the guest's interface`);
+      assert.equal(size?.[1], String(BIG), `the whole download arrived: ${down}`);
       assert.ok(received < 1600, `segments were merged on the way in: ${received} packets for 2 MB${await context()}`);
       // 2 MB up: the guest's stack hands the device packets of up to 64 KB, cut here into 1,228-byte segments (TSO), so
       // the interface counts far fewer packets than the ~1,700 segments that reach the server.
@@ -162,10 +167,13 @@ test('the guest gets both leases from the tailcat client and reaches the exit no
         const tx = async () => Number((await run('cat /sys/class/net/eth0/statistics/tx_packets')).split('\n')[0]);
         const before = await tx();
         const t0 = performance.now();
-        const got = (await run(`curl -s -m 60 --data-binary @/tmp/up -H 'Content-Type: application/octet-stream' ${url}`, 120_000)).split('\n')[0].trim();
+        const had = uploads.length;
+        // The server's answer (its size and hash), then curl's status and exit code: an empty answer says why.
+        const out = await run(`curl -s -m 60 -w 'http=%{http_code} sent=%{size_upload}\\n' --data-binary @/tmp/up -H 'Content-Type: application/octet-stream' ${url}; echo "exit=$?"`, 120_000);
         const packets = (await tx()) - before;
-        console.log(`# 2 MB up over ${family} through tailcat: ${got.split(' ')[0]} bytes in ${((performance.now() - t0) / 1000).toFixed(1)} s, ${packets} packets from the guest's interface`);
-        assert.equal(got, `${BIG} ${sum}`, `the whole upload arrived over ${family}`);
+        const got = /^(\d+) [0-9a-f]{64}$/m.exec(out)?.[0];
+        console.log(`# 2 MB up over ${family} through tailcat: ${got?.split(' ')[0]} bytes in ${((performance.now() - t0) / 1000).toFixed(1)} s, ${packets} packets from the guest's interface`);
+        assert.equal(got, `${BIG} ${sum}`, `the whole upload arrived over ${family}: curl gave ${JSON.stringify(out)}; the server received ${uploads.slice(had).join('; ') || 'no upload'}`);
         assert.ok(packets < 1000, `the guest's stack sent large packets (TSO): ${packets} for 2 MB${await context()}`);
       };
       await upload(`http://${v4}:${port}/up`, 'IPv4');
@@ -176,8 +184,8 @@ test('the guest gets both leases from the tailcat client and reaches the exit no
       else {
         const page6 = await run(`curl -s -m 20 "http://[${v6}]:${port}/"`, 60_000);
         assert.match(page6, /hello-from-the-exit-nodes-lan/, `the guest reaches [${v6}]:${port} over IPv6${await context()}`);
-        const size6 = (await run(`curl -s -m 60 -o /dev/null -w '%{size_download}\\n' "http://[${v6}]:${port}/big"`, 120_000)).split('\n')[0].trim();
-        assert.equal(size6, String(BIG), `the whole IPv6 download arrived: ${size6}`);
+        const down6 = await run(`curl -s -m 60 -o /dev/null -w 'size=%{size_download} http=%{http_code}\\n' "http://[${v6}]:${port}/big"; echo "exit=$?"`, 120_000);
+        assert.equal(/^size=(\d+) /m.exec(down6)?.[1], String(BIG), `the whole IPv6 download arrived: ${down6}`);
         await upload(`"http://[${v6}]:${port}/up"`, 'IPv6');
       }
 

@@ -40,20 +40,24 @@ export async function run(page: Page, cmd: string, ms = 60_000, context?: () => 
 
 const END_ECHO = 'echo __END$((40+2))__';
 /**
- * What `run`'s command printed, from what the console showed between its markers: without the shell's echo of the end
- * line that follows it (the prompt, then `echo __END$((40+2))__`), on a line of its own or after output that didn't end
- * its line.
+ * What `run`'s command printed, from what the console showed between its markers: without the shell's prompt for the
+ * end line that follows it, on a line of its own or after output that didn't end its line. With `stty -echo` readline
+ * doesn't echo that line, so the prompt ends the last line (`root@localhost:~# ` and the newline readline writes when
+ * it reads it); a shell that echoes puts `echo __END$((40+2))__` after the prompt. Left in, the prompt was a command's
+ * answer when it printed nothing.
  */
 export function commandOutput(between: string): string {
-  const at = between.lastIndexOf(END_ECHO);
-  if (at < 0) return between;
-  const line = between.lastIndexOf('\n', at) + 1;
+  const echoed = between.lastIndexOf(END_ECHO);
+  const at = echoed >= 0 ? echoed : between.endsWith('\n') ? between.length - 1 : between.length;
+  const line = between.lastIndexOf('\n', at - 1) + 1;
   const prompt = /root@[^\s:]+:\S*# $/.exec(between.slice(line, at)); // loginRoot's shell
-  return between.slice(0, prompt ? line + prompt.index : line);
+  if (prompt) return between.slice(0, line + prompt.index);
+  return echoed >= 0 ? between.slice(0, line) : between;
 }
 
 /**
- * Logs root in on the serial console (Debian's `login.noauth`): waits for the prompt, then for a shell. A guest
+ * Logs root in on the serial console (Debian's `login.noauth`): waits for the prompt, then for a shell, and keeps the
+ * kernel's messages off the console (`dmesg -n 1`) so they don't land among `run`'s answers. A guest
  * restored from a booted-Debian fixture (tests/debian-fixture.ts) then takes the host's time: its clock stood still
  * since the fixture was made.
  */
@@ -61,6 +65,9 @@ export async function loginRoot(page: Page, loginMs = 240_000, context?: () => P
   await shows(page, /\S+ login: /, loginMs, 0, context);
   await page.evaluate(() => (window as never as { harness: { send(s: string): void } }).harness.send('root\n'));
   await shows(page, /root@\S+:~# /, 60_000, 0, context);
+  // The kernel's messages off the console (they stay in dmesg): one among a command's output was its answer's first
+  // line ("hrtimer: interrupt took 37770016 ns" before an upload's answer, under load: #287).
+  await run(page, 'dmesg -n 1', 30_000, context);
   if (await page.evaluate(() => (window as never as { harness: { restored?(): boolean } }).harness.restored?.() ?? false)) {
     await run(page, `date -u -s @${(Date.now() / 1000).toFixed(3)} > /dev/null`, 30_000, context);
   }

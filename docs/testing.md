@@ -1142,6 +1142,16 @@ harness pages start from it with `restore=` (~1 s; the guest gets a newline to s
 `tests/serial-console.ts` `loginRoot` then sets the guest's clock from the host's (it stood still since the save).
 Parallel test files wait for one maker (a lock directory beside the file). `WAARM64_DEBIAN_FIXTURES=0` boots instead.
 
+**A command on the serial console** (`tests/serial-console.ts` `run`) is sent with its end line typed ahead
+(`stty -echo; echo __BEGIN$((40+2))__; cmd`, then `echo __END$((40+2))__`) and answers what came between the markers,
+less the shell's prompt for the end line (`commandOutput`, `tests/serial-console.test.ts`). `stty -echo` keeps the
+terminal from echoing the end line while the command runs, which put it among the output under load; it also stops
+readline echoing it, so the prompt alone ends the console there, and a command that printed nothing must give '' rather
+than the prompt (#287: the tailcat upload's answer read as the line after it). `loginRoot` sets `dmesg -n 1`: a
+kernel message among a command's output ("hrtimer: interrupt took …" under load) was its first line. A test that reads a command's answer
+looks for its shape, not the first line: net-tailcat's curl calls print `http=%{http_code}` and `exit=$?` after it, and
+its upload's server says what it received, so a missing answer says why.
+
 - **The shapes** (`SHAPES`) are what the worker builds the machine from: `ip` (one card on an IP port, no card
   credential: tailnet.html), `ip-tools` (the same on debian-tools' disk), `port` (the card's credential, one IP port:
   netguest.html `port=1`), `ports2` (two IP ports: netguest.html `ports=2`, adapters.html), `echo3` (three echo
