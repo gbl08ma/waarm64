@@ -1,0 +1,136 @@
+{
+ "states": [
+  {
+   "state": "never reported (lock skipped)",
+   "el0": 9286416,
+   "el1": 1944043,
+   "runs": 2193261,
+   "runsAfterExit": 7190,
+   "boundPct": 0.11961465208955224
+  },
+  {
+   "state": "below, <=16 dispatches seen",
+   "el0": 334339985,
+   "el1": 31229920,
+   "runs": 20471352,
+   "runsAfterExit": 8648,
+   "boundPct": 2.3228974828358213
+  },
+  {
+   "state": "below, 17-271",
+   "el0": 1605278327,
+   "el1": 229138091,
+   "runs": 70456843,
+   "runsAfterExit": 107448,
+   "boundPct": 10.660894006666668
+  },
+  {
+   "state": "below, 272-threshold",
+   "el0": 820843061,
+   "el1": 87122271,
+   "runs": 35985307,
+   "runsAfterExit": 77070,
+   "boundPct": 5.311028169950248
+  },
+  {
+   "state": "queued (pending batch)",
+   "el0": 81837662,
+   "el1": 5689991,
+   "runs": 4790952,
+   "runsAfterExit": 23552,
+   "boundPct": 0.5527593019402984
+  },
+  {
+   "state": "compiled, not installed here",
+   "el0": 11553065,
+   "el1": 870373,
+   "runs": 505384,
+   "runsAfterExit": 874,
+   "boundPct": 0.07307053800995024
+  },
+  {
+   "state": "compiled and installed",
+   "el0": 62223,
+   "el1": 2434,
+   "runs": 11199,
+   "runsAfterExit": 0,
+   "boundPct": 0.0006446010447761195
+  },
+  {
+   "state": "member without a function",
+   "el0": 71854163,
+   "el1": 6623029,
+   "runs": 5689031,
+   "runsAfterExit": 212,
+   "boundPct": 0.5385859739303482
+  },
+  {
+   "state": "inside a compiled block",
+   "el0": 12103348,
+   "el1": 1097907,
+   "runs": 869221,
+   "runsAfterExit": 7861,
+   "boundPct": 0.08789222562189054
+  },
+  {
+   "state": "compiled once, dropped",
+   "el0": 466427,
+   "el1": 451670,
+   "runs": 26762,
+   "runsAfterExit": 0,
+   "boundPct": 0.005073406019900497
+  },
+  {
+   "state": "inside an uncompiled block",
+   "el0": 66024507,
+   "el1": 6161803,
+   "runs": 1245287,
+   "runsAfterExit": 156407,
+   "boundPct": 0.37240819751243776
+  }
+ ],
+ "one": [
+  {
+   "why": "fetch faults",
+   "steps": 0,
+   "runs": 84694
+  },
+  {
+   "why": "no instructions",
+   "steps": 0,
+   "runs": 1781868
+  }
+ ],
+ "queue": {
+  "keys queued": 123350,
+  "steps below the threshold of the keys queued (hits x len)": 671751884,
+  "waits timed": 123282,
+  "wait ns summed": 5696373207808,
+  "mean wait ms": 46.20604149679597,
+  "waits by bucket": {
+   "<0.5 ms": 12104,
+   "<1": 9766,
+   "<2": 12715,
+   "<4": 15592,
+   "<8": 19535,
+   "<16": 16253,
+   "<32": 14429,
+   "<64": 9985,
+   "<128": 6161,
+   ">=128": 6742
+  },
+  "lock skipped": 4194632,
+  "batches": 2635,
+  "pending keys at batches": 123282,
+  "tier-ups at batches": 0,
+  "interior checks": 6252617
+ },
+ "totals": {
+  "steps": 96916413036,
+  "jitSteps": 93527103548,
+  "decSteps": 3382192719,
+  "dispatches": 151315156,
+  "attributed": 3383980716,
+  "runs": 142244599
+ }
+}

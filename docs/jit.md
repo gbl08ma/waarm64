@@ -291,6 +291,14 @@ the interpreter's own code.
   interpreter, so 1000/2000 was raced against 500/1000 and 250/500 on the Mac host. 250/500 lost everywhere (pages
   +3.6%, Alpine's userspace +1.4%, its boot +2.9%); 500/1000 tied (within the rounds) at 21% more wasm. Halving the
   threshold takes only a fifth of the interpreted steps away (3.9 → 3.1% in the pages session).
+- **What the interpreted steps are** (bench/boot/REPORT.md "PERF loop 113", Firefox's pages session, each step by
+  its block's state when it ran): 92% at blocks below the threshold, ~72% at blocks that never reach it (mostly EL0
+  code run 17-271 times) and ~20% the wait of blocks compiled later. A compiled block costs ~14 µs (emission 6.9,
+  planning, the install, the compile worker; V8's tier-up besides) and saves ~46 ns a dispatch, so it pays back
+  after ~300 dispatches: lukewarm code can't be compiled at today's cost, whatever the threshold. The rest is under
+  the floor each: waiting in the pending batch 2.6% of the steps (a mean 46 ms by wall time, ≤0.55% of busy time),
+  members with no function 2.3% (≤0.54%), resumes inside a block not at its start 2.5% (≤0.46%), the compile worker's
+  delay 0.4% (≤0.07%), the lock skipped at a first miss 0.3%.
 - **A block reports every 16 dispatches (`interp::block::REPORT`) until it has run `warm`, then once at the threshold** (at most 255 at a
   time, a slot's quota; queued blocks every 16 for `BATCH_STEPS`): what a forward region's members need is the
   count up to `warm`, and the batch the crossing. At the floor of 500 it halves the cache's lock acquisitions,

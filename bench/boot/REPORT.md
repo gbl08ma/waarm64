@@ -10481,3 +10481,64 @@ reach ~1%. Closed (docs/cpu.md "MMU and TLB").
 
 Memory: none (nothing built; the patches are in the results only). The tree is unchanged: no CI (docs and results
 only).
+
+## PERF loop 113: why the pages session's interpreted steps aren't compiled (2026-11-29)
+
+Queue row 45: loop 111's block interpreter is 18.0% of busy time for 3.51% of the steps, and loop 72 split only the
+steps at members (8.3%) from those at a key with no function. One diagnostic core (`diag.patch`: each decoded block
+carries the state the JIT cache found for its key at its last report, and every prefix the interpreter enters adds
+its steps to that state) and one pages session: b412798f (ABI 74), M4, Chrome for Testing 158, `pages.waarm64snap`
+(`bench/gpu/ab-mac.sh`, one session: 96.9 G steps, 3.38 G interpreted, 151.3 M dispatches, 2,635 modules, 127 MB of
+wasm, no flush). The attributed steps are the session's `decSteps` to 0.1%. **92% of the interpreted steps run at
+blocks below the threshold, ~72% at blocks that never reach it; every other state is under ~0.6% of busy time.
+Nothing built.** Data: `bench/boot/results/perf113/` (README).
+
+**Already counted** (the REPORTs): the members without an entry (loop 72, 185 M steps; loop 74's entries left 77 M,
+loops and other pages); the threshold (loop 69: 500/1000 takes a third of the interpreted steps for a fifth more wasm,
+`node` −2.6%; on 2026-11-09 halving took only a fifth of them in this session); `BATCH_STEPS` (loop 65: 25K and 100K
+the same here); the compile worker's delay to `ready` (loop 67: p99 2 ms on `smp`).
+
+**The steps by state** (bound: the steps at 10.6 − 1.3 ns each and two 31 ns dispatches a run, against loop 111's
+~201 busy vCPU-seconds; loop 111's unit costs):
+
+| state of the block when it ran | steps (EL0 / EL1) | of the interpreted | runs it began | bound |
+|---|---|---|---|---|
+| below the threshold, ≤16 dispatches seen | 334.3 M / 31.2 M | 10.8% | 20.5 M | 2.3% |
+| below, 17-271 | 1,605.3 M / 229.1 M | 54.2% | 70.5 M | 10.7% |
+| below, 272 to the threshold | 820.8 M / 87.1 M | 26.8% | 36.0 M | 5.3% |
+| queued in the pending batch | 81.8 M / 5.7 M | 2.6% | 4.8 M | **0.55%** |
+| a member with no function, counting again | 71.9 M / 6.6 M | 2.3% | 5.7 M | **0.54%** |
+| inside an uncompiled block (not its start) | 66.0 M / 6.2 M | 2.1% | 1.2 M (0.16 M after an exit) | **0.37%** |
+| never reported (the lock skipped at its first miss) | 9.3 M / 1.9 M | 0.3% | 2.2 M | 0.12% |
+| inside a compiled block or member (resumed mid-block) | 12.1 M / 1.1 M | 0.4% | 0.87 M | **0.09%** |
+| compiled, not installed in this table yet | 11.6 M / 0.9 M | 0.4% | 0.51 M | **0.07%** |
+| compiled once, dropped (IC, prune) | 0.9 M | 0.03% | 27 K | 0.01% |
+| compiled and installed (didn't fit); another regime compiled | 65 K; 0 | 0 | 11 K | 0 |
+
+The one-instruction path ran 1.87 M times (1.78 M at a key with no instructions, an SVC at a block's start; 85 K at a
+fetch fault): ≤0.03%.
+
+**Below the threshold, by outcome.** The keys queued in the session had run 672 M steps before the threshold (their
+hits × length when queued), so ~2.44 G of the 3.11 G below it (72% of all interpreted steps) were at blocks that never
+reached it, and ~0.67 G the wait every compiled block serves; by the reports' places ~0.36 G, ~1.66 G and ~0.42 G of
+the three buckets were for good (approximate: a prune's lost counts and a block's unreported dispatches go there).
+Most of it is user code (EL0 2.76 G of the 3.11 G) run 17-271 times. What compiling a block costs today, outside
+V8's own tier-up: emission 1.57 s, planning 0.61 s, the install 0.41 s and the compile worker's 0.60 s over 229,464
+blocks, **~14 µs a block**, and ~550 bytes of wasm; a block of the session's 4.9 instructions saves ~46 ns a dispatch
+compiled, so it pays back after ~300 dispatches. The blocks run 17-271 times and never more can't pay back even at
+emission's cost alone (6.9 µs, 150 dispatches), which is loop 69's measured verdict with its reason: a lower threshold
+or any compile tier of today's cost loses on this code. A tier cheap enough (≤~1 µs a block with V8's compile
+included, a tenth of emission alone) is a new design, not a constant, and no row.
+
+**The compile queue.** 123,282 keys waited a mean 46 ms from the threshold to their batch (by wall time: <1 ms 18%,
+<4 ms 23%, <16 ms 29%, <64 ms 20%, ≥64 ms 10%; the batches came when 50K pending steps ran, loop 65), and ran 87.5 M
+steps meanwhile: ≤0.55% if every queued block were compiled at once, which the batches' size (47 keys a batch)
+argues against; loop 65's 25K ran the same. The compile worker's delay after emission: 2,620 of 2,635 modules under 1
+ms, 8.9 ms the longest, 12.4 M steps (0.07%).
+
+**Verdict:** no state but the threshold's own past ~1%; the members (0.54%, loop 74's residue), the queue (0.55%),
+mid-block resumes after a fault or an exit (inside an uncompiled block 0.37%, inside a compiled one 0.09%), the
+compile worker (0.07%) and the lock's skips (0.12%) each under the floor. Row 45 closes as a finding (docs/jit.md
+"Compile policy"); the queue has no row left.
+
+Memory: none (nothing built; the patch is in the results only). The tree is unchanged: no CI (docs and results only).

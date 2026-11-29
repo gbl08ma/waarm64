@@ -1,0 +1,589 @@
+diff --git a/core/src/interp/block.rs b/core/src/interp/block.rs
+index e9b1488c..74da7820 100644
+--- a/core/src/interp/block.rs
++++ b/core/src/interp/block.rs
+@@ -2519,8 +2519,14 @@ pub fn hot<B: Fast, const RICH: bool>(
+         s.hits += 1;
+         let n = (s.len as u64).min(rest);
+         let other = s.rich != RICH;
++        #[cfg(feature = "diag")]
++        let st = s.st as usize;
+         // SAFETY: a slotted block's micro-ops are in the arena.
+         u = unsafe { arena.add(s.start as usize) };
++        #[cfg(feature = "diag")]
++        {
++            dec.dsteps[(2 * st + (k & 1) as usize) & 31] += n;
++        }
+         // SAFETY: n <= its length.
+         end = unsafe { u.add(n as usize) };
+         rest -= n;
+@@ -3218,6 +3224,9 @@ struct Slot {
+     hits: u8,
+     /// Whether [`hot`]'s rich copy runs it ([`Known::rich`]).
+     rich: bool,
++    /// DIAG (PERF loop 113): its state at its last report (`crate::jit::DST_*`).
++    #[cfg(feature = "diag")]
++    st: u8,
+ }
+ 
+ /// A decoded block in [`Cache`]'s map: where its micro-ops are (start << 6 |
+@@ -3231,6 +3240,8 @@ struct Known {
+     next: u16,
+     hits: u8,
+     quota: u8,
++    #[cfg(feature = "diag")]
++    st: u8,
+ }
+ 
+ impl Known {
+@@ -3241,6 +3252,8 @@ impl Known {
+             next,
+             hits: 0,
+             quota: 0,
++            #[cfg(feature = "diag")]
++            st: 0,
+         }
+     }
+ 
+@@ -3267,6 +3280,8 @@ const EMPTY: Slot = Slot {
+     quota: 0,
+     hits: 0,
+     rich: false,
++    #[cfg(feature = "diag")]
++    st: 0,
+ };
+ 
+ /// A table's decoded blocks, by JIT block key (`jit::Table`): a direct-mapped
+@@ -3304,6 +3319,12 @@ pub struct Cache {
+     /// ones, reused from block to block (no allocation a decode).
+     wide: Vec<Wide>,
+     packed: Vec<Uop>,
++    /// DIAG (PERF loop 113): steps entered by state and EL (`2 * state + el`), and the state of the last run's first
++    /// block.
++    #[cfg(feature = "diag")]
++    pub dsteps: [u64; 32],
++    #[cfg(feature = "diag")]
++    pub dfirst: u8,
+ }
+ 
+ #[inline(always)]
+@@ -3334,6 +3355,10 @@ impl Cache {
+             rescues: 0,
+             wide: Vec::with_capacity(crate::jit::block::CAP),
+             packed: Vec::with_capacity(2 * crate::jit::block::CAP),
++            #[cfg(feature = "diag")]
++            dsteps: [0; 32],
++            #[cfg(feature = "diag")]
++            dfirst: 0,
+         }
+     }
+ 
+@@ -3434,8 +3459,14 @@ impl Cache {
+         let e = self.map.get_mut(&key).expect("decoded");
+         let hits = core::mem::take(&mut e.hits);
+         let quota = core::mem::take(&mut e.quota);
++        #[cfg(feature = "diag")]
++        let st = e.st;
+         let (start, len, rich) = (e.start(), e.len(), e.rich());
+         let old = self.slots[slot(key)];
++        #[cfg(feature = "diag")]
++        if let Some(e) = self.map.get_mut(&old.key) {
++            e.st = old.st;
++        }
+         if (old.hits != 0 || old.quota != 0)
+             && let Some(e) = self.map.get_mut(&old.key)
+         {
+@@ -3449,6 +3480,8 @@ impl Cache {
+             quota,
+             hits,
+             rich,
++            #[cfg(feature = "diag")]
++            st,
+         };
+         if self.used.len() < SLOTS / 16 {
+             self.used.push(slot(key) as u32);
+@@ -3521,6 +3554,35 @@ impl Cache {
+             .map_or(0, |e| core::mem::take(&mut e.hits) as u32)
+     }
+ 
++    /// DIAG (PERF loop 113): the state of block `key` (its slot's, or its map entry's).
++    #[cfg(feature = "diag")]
++    pub fn state(&self, key: u64) -> u8 {
++        let s = &self.slots[slot(key)];
++        if s.key == key {
++            return s.st;
++        }
++        self.map.get(&key).map_or(0, |e| e.st)
++    }
++
++    /// DIAG (PERF loop 113): sets block `key`'s state, in its slot and its map entry.
++    #[cfg(feature = "diag")]
++    pub fn set_state(&mut self, key: u64, st: u8) {
++        let s = &mut self.slots[slot(key)];
++        if s.key == key {
++            s.st = st;
++        }
++        if let Some(e) = self.map.get_mut(&key) {
++            e.st = st;
++        }
++    }
++
++    /// DIAG (PERF loop 113): `n` steps entered at block `key`.
++    #[cfg(feature = "diag")]
++    pub fn tally(&mut self, key: u64, n: u64) {
++        let st = self.state(key) as usize;
++        self.dsteps[(2 * st + (key & 1) as usize) & 31] += n;
++    }
++
+     /// Whether `key` was decoded and has no instructions.
+     pub fn empty(&self, key: u64) -> bool {
+         self.map.get(&key).is_some_and(|e| e.len() == 0)
+diff --git a/core/src/jit/mod.rs b/core/src/jit/mod.rs
+index 76ee43b0..838c165d 100644
+--- a/core/src/jit/mod.rs
++++ b/core/src/jit/mod.rs
+@@ -405,6 +405,39 @@ impl Hasher for KeyHasher {
+     }
+ }
+ 
++/// DIAG (PERF loop 113): a decoded block's state at its last report (`interp::block::Cache::set_state`).
++#[cfg(feature = "diag")]
++pub mod dst {
++    /// Never reported (decoded, the lock skipped).
++    pub const UNKNOWN: u8 = 0;
++    /// Below the threshold, by the dispatches the cache had seen at its report: up to 16, up to 271, past.
++    pub const BELOW_A: u8 = 1;
++    pub const BELOW_B: u8 = 2;
++    pub const BELOW_C: u8 = 3;
++    /// Past it, in the pending batch.
++    pub const QUEUED: u8 = 4;
++    /// Compiled, not installed in this table yet (the compile worker's).
++    pub const NOT_INSTALLED: u8 = 5;
++    /// Compiled and installed (interpreted only when it didn't fit).
++    pub const COMPILED: u8 = 6;
++    /// A member of a compiled region with no function of its own, counting again.
++    pub const MEMBER: u8 = 7;
++    /// A PC inside a compiled block (or a member), not its start.
++    pub const INTERIOR_COMPILED: u8 = 8;
++    /// Compiled once, dropped since (an IC, a flush, a prune).
++    pub const DROPPED: u8 = 9;
++    /// Its PA compiled in another regime (EL, MMU).
++    pub const OTHER_REGIME: u8 = 10;
++    /// A PC inside a block not compiled (not its start).
++    pub const INTERIOR_OTHER: u8 = 11;
++    /// The cache had no key for it after the miss (flushed by the emit).
++    pub const NO_INFO: u8 = 12;
++    /// No instructions (never compiled).
++    pub const EMPTY: u8 = 13;
++    /// The cache is off, or another state.
++    pub const OTHER: u8 = 14;
++}
++
+ /// A block key's state: 16 bytes, so 25 a bucket of the map with its key
+ /// and control byte (docs/jit.md "Memory": the map holds every key
+ /// dispatched since the last prune).
+@@ -430,6 +463,9 @@ struct Info {
+     /// The cache's tick ([`Cache::tick`]) at its last report, or at most
+     /// [`WARM_TICKS`] before the last prune's (which kept it).
+     age: u16,
++    /// DIAG (PERF loop 113): 1 its interior checked, 2 inside a compiled block, 4 inside another.
++    #[cfg(feature = "diag")]
++    dflag: u8,
+ }
+ 
+ impl Info {
+@@ -646,6 +682,13 @@ pub struct Cache {
+     /// tier-up's check and its install, which tests can't time otherwise).
+     #[cfg(test)]
+     limit_at_plan: Option<u64>,
++    /// DIAG (PERF loop 113): keys ever compiled (heads, entries), members filed, queue times (ns).
++    #[cfg(feature = "diag")]
++    dg_ever: Map<()>,
++    #[cfg(feature = "diag")]
++    dg_members: Map<()>,
++    #[cfg(feature = "diag")]
++    dg_qtime: Map<u64>,
+ }
+ 
+ /// The cache's state for the host, read without the lock (`vm_jit_gauge`,
+@@ -750,6 +793,12 @@ impl Cache {
+             gauge: Arc::new(Gauge::default()),
+             #[cfg(test)]
+             limit_at_plan: None,
++            #[cfg(feature = "diag")]
++            dg_ever: HashMap::default(),
++            #[cfg(feature = "diag")]
++            dg_members: HashMap::default(),
++            #[cfg(feature = "diag")]
++            dg_qtime: HashMap::default(),
+         }
+         .gauged()
+     }
+@@ -1125,6 +1174,12 @@ impl Cache {
+             info.hits = info.hits.saturating_add(n.min(u16::MAX as u32) as u16);
+             if info.hits as u32 > self.threshold && !info.queued {
+                 info.queued = true;
++                #[cfg(feature = "diag")]
++                {
++                    t.dg[0] += 1;
++                    t.dg[1] += info.hits as u64 * info.len as u64;
++                    self.dg_qtime.insert(key, now_ns());
++                }
+                 self.pending.push((key, va));
+             } else if info.queued {
+                 self.pending_steps += info.len as u64 * n as u64;
+@@ -1135,6 +1190,10 @@ impl Cache {
+             self.added += 1;
+             self.publish_keys();
+         }
++        #[cfg(feature = "diag")]
++        {
++            t.dst = self.diag_state(key, &mut t.dg);
++        }
+         // A cache that never compiles (no JIT, or `jit` 4's threshold) needs
+         // no counts: its blocks report as rarely as a slot counts.
+         let report = if self.off || self.threshold == u32::MAX {
+@@ -1162,6 +1221,65 @@ impl Cache {
+         }
+     }
+ 
++    /// DIAG (PERF loop 113): the state of `key` after a report (`dst`).
++    #[cfg(feature = "diag")]
++    fn diag_state(&mut self, key: u64, dg: &mut [u64; 31]) -> u8 {
++        let Some(&i) = self.map.get(&key) else {
++            return dst::NO_INFO;
++        };
++        if i.idx != 0 {
++            return dst::COMPILED;
++        }
++        if i.len == 0 {
++            return dst::EMPTY;
++        }
++        if self.off {
++            return dst::OTHER;
++        }
++        if i.queued {
++            return dst::QUEUED;
++        }
++        if self.dg_members.contains_key(&key) {
++            return dst::MEMBER;
++        }
++        let mut f = i.dflag;
++        if f & 1 == 0 {
++            dg[19] += 1;
++            f = 1;
++            for j in 1..=((key & 0xfff) >> 2).min(block::CAP as u64) {
++                let k2 = key - 4 * j;
++                if let Some(o) = self.map.get(&k2)
++                    && o.len as u64 > j
++                {
++                    f |= if o.idx != 0 || self.dg_members.contains_key(&k2) { 2 } else { 4 };
++                    break;
++                }
++            }
++            if let Some(m) = self.map.get_mut(&key) {
++                m.dflag = f;
++            }
++        }
++        if f & 2 != 0 {
++            return dst::INTERIOR_COMPILED;
++        }
++        if self.dg_ever.contains_key(&key) {
++            return dst::DROPPED;
++        }
++        for x in [1, block::KEY_MMU, 1 | block::KEY_MMU] {
++            if self.map.get(&(key ^ x)).is_some_and(|o| o.idx != 0) {
++                return dst::OTHER_REGIME;
++            }
++        }
++        if f & 4 != 0 {
++            return dst::INTERIOR_OTHER;
++        }
++        match i.hits {
++            0..=16 => dst::BELOW_A,
++            17..=271 => dst::BELOW_B,
++            _ => dst::BELOW_C,
++        }
++    }
++
+     /// Emits the pending batch when it's full, its blocks have run
+     /// [`BATCH_STEPS`] interpreted, or it has waited [`BATCH_TIMEOUT`] (by
+     /// table `t`'s clock), into `t`.
+@@ -1221,6 +1339,28 @@ impl Cache {
+             tiers.push((key, word, quiet));
+             regions.push(r);
+         }
++        #[cfg(feature = "diag")]
++        {
++            let now = now_ns();
++            t.dg[15] += 1;
++            t.dg[16] += self.pending.len() as u64;
++            t.dg[17] += self.tierq.len() as u64;
++            for (key, _) in &self.pending {
++                if let Some(t0) = self.dg_qtime.remove(key) {
++                    let w = now.saturating_sub(t0);
++                    t.dg[2] += 1;
++                    t.dg[3] += w;
++                    // Buckets: < 0.5 ms, then doubling to 128 ms, and past.
++                    let mut b = 0;
++                    let mut lim = 500_000;
++                    while b < 9 && w >= lim {
++                        b += 1;
++                        lim *= 2;
++                    }
++                    t.dg[4 + b] += 1;
++                }
++            }
++        }
+         regions.extend(self.plan(mem));
+         t.stats.plan_ns += now_ns().saturating_sub(ns);
+         self.batch += 1;
+@@ -1567,6 +1707,17 @@ impl Cache {
+             };
+             let i = self.info(key, || 0);
+             (i.idx, i.len, i.word) = (idx + k as u32, len as u8, word);
++            #[cfg(feature = "diag")]
++            {
++                self.dg_ever.insert(key, ());
++                for b in r.blocks.iter().skip(1) {
++                    if ents.iter().any(|e| e.0 == b.key) {
++                        self.dg_ever.insert(b.key, ());
++                    } else {
++                        self.dg_members.insert(b.key, ());
++                    }
++                }
++            }
+             // The stale-code checker's words for a way in at member `j`: its
+             // own and every later member's, the ones it can reach (members
+             // before it can't: an entry is in a region without a `loop`).
+@@ -1693,6 +1844,11 @@ pub struct Table {
+     /// the entries of `Cache::ival_log` they have caught up with.
+     dec: interp::block::Cache,
+     ivals: u64,
++    /// DIAG (PERF loop 113): the queue's tallies (`tally::QW` on), and the state `Cache::miss` found.
++    #[cfg(feature = "diag")]
++    pub dg: [u64; 31],
++    #[cfg(feature = "diag")]
++    dst: u8,
+ }
+ 
+ impl Table {
+@@ -1733,6 +1889,10 @@ impl Table {
+             stats: Stats::default(),
+             dec: interp::block::Cache::new(c.cfg.decoded as usize),
+             ivals: c.ival_base + c.ival_log.len() as u64,
++            #[cfg(feature = "diag")]
++            dg: [0; 31],
++            #[cfg(feature = "diag")]
++            dst: 0,
+         }
+     }
+ 
+@@ -2136,6 +2296,8 @@ impl Jit {
+         if len.is_none()
+             && let Some(&(idx, n)) = self.table.known.get(&key)
+         {
++            #[cfg(feature = "diag")]
++            self.table.dec.set_state(key, dst::COMPILED);
+             self.table.dec.counted(key);
+             self.table.dec.quota(key, 0);
+             self.table.fill(key, idx, n);
+@@ -2144,6 +2306,10 @@ impl Jit {
+         let mut c = if Arc::strong_count(&self.cache) > 1 {
+             let Some(c) = self.cache.try_lock() else {
+                 self.table.stats.lock_skipped += 1;
++                #[cfg(feature = "diag")]
++                {
++                    self.table.dg[14] += 1;
++                }
+                 return Err(len.unwrap_or(1));
+             };
+             self.table.stats.locks += 1;
+@@ -2159,6 +2325,14 @@ impl Jit {
+         let n = self.table.dec.counted(key) + 1;
+         let (r, quota) = c.miss(&mut self.table, key, va, mem, n, len);
+         self.table.dec.quota(key, quota);
++        #[cfg(feature = "diag")]
++        {
++            let st = match r {
++                Ok(_) => dst::NOT_INSTALLED,
++                Err(_) => self.table.dst,
++            };
++            self.table.dec.set_state(key, st);
++        }
+         self.table.catch_up(&mut c, mem);
+         drop(c);
+         self.install();
+@@ -2173,6 +2347,8 @@ impl Jit {
+                 t.known.insert(key, (idx, len));
+                 t.known_full = t.known_full.max(t.known.capacity());
+                 self.table.dec.quota(key, 0);
++                #[cfg(feature = "diag")]
++                self.table.dec.set_state(key, dst::COMPILED);
+                 self.table.fill(key, idx, len);
+                 Ok((idx, len))
+             }
+@@ -2495,6 +2671,13 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+     let vr = unsafe { &mut *v };
+     let jit = vr.jit.cache.as_deref_mut().expect("a JIT vCPU");
+     (vr.jit.jc, vr.jit.hot) = jit.table.ptrs();
++    // DIAG (PERF loop 113): the table's tallies, as of the last call.
++    #[cfg(feature = "diag")]
++    {
++        use crate::tally::{IST, QW};
++        vr.diag[IST..IST + 32].copy_from_slice(&jit.table.dec.dsteps);
++        vr.diag[QW..QW + 31].copy_from_slice(&jit.table.dg);
++    }
+     // Polled code (parallel SMP) runs on past `n` to a poll, and stops early
+     // when the stop word drops under the steps done (docs/jit.md "Preemption").
+     let polled = jit.table.cfg.polled;
+@@ -2573,6 +2756,10 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+             let vr = unsafe { &mut *v };
+             let jit = vr.jit.cache.as_deref_mut().expect("a JIT vCPU");
+             let e = vr.jit.exit.take();
++            #[cfg(feature = "diag")]
++            {
++                vr.diag[crate::tally::PREV_EXIT] = e.is_some() as u64;
++            }
+             let s = &mut jit.table.stats;
+             let ran = k + e.is_some_and(Exit::retired) as u64;
+             s.dispatches += 1;
+@@ -2615,9 +2802,38 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+                 }
+                 None => None,
+             };
++            // DIAG (PERF loop 113): why the one-instruction path ran: 0 a misaligned PC, 1 the interpreter only, 2 the
++            // fetch faults, 3 a key with no instructions, 4 a tagged PC or other.
++            #[cfg(feature = "diag")]
++            let one = r.is_none().then(|| match key {
++                None if cpu.pc & 3 != 0 => 0,
++                None if cpu.dispatch & DISPATCH_INTERP != 0 => 1,
++                None => 2,
++                Some(k) if t.dec.empty(k) => 3,
++                Some(_) => 4,
++            });
++            #[cfg(feature = "diag")]
++            let first = (t.dec.dfirst as usize, key.map_or(0, |k| k & 1) as usize);
+             let (k, e) = r.unwrap_or_else(|| interp::steps(cpu, mem, Some(tlb), m.min(left)));
+             t.clock += k;
+             done += k;
++            #[cfg(feature = "diag")]
++            {
++                use crate::tally::{IRUN, IRUN_X, ONE, PREV_EXIT};
++                let d = &mut vr.diag;
++                match one {
++                    Some(why) => {
++                        d[ONE + why] += k;
++                        d[ONE + 8 + why] += 1;
++                    }
++                    None => {
++                        let i = (2 * first.0 + first.1) & 31;
++                        d[IRUN + i] += 1;
++                        d[IRUN_X + i] += d[PREV_EXIT];
++                    }
++                }
++                d[PREV_EXIT] = e.is_some() as u64;
++            }
+             if let Some(e) = e {
+                 if !polled && at_dispatcher(vr, e) {
+                     done += 1;
+@@ -2688,8 +2904,15 @@ fn interpret<B: Regime>(
+     use interp::block::{NEXT, SLOW, STOP, SWITCH};
+     let pc = cpu.pc;
+     let b = t.dec.get(key, mem)?;
++    #[cfg(feature = "diag")]
++    let n0 = b.len().min(left as usize) as u64;
+     let mut r = interp::block::Run::new(left);
+     r.enter(b, key, pc);
++    #[cfg(feature = "diag")]
++    {
++        t.dec.tally(key, n0);
++        t.dec.dfirst = t.dec.state(key);
++    }
+     // `hot`'s rich copy for the blocks that have a micro-op only it runs (FP
+     // and AdvSIMD), the lean one for the rest: chosen at each block's start.
+     let mut rich = t.dec.rich(key);
+@@ -2749,7 +2972,11 @@ fn interpret<B: Regime>(
+         let Some(b) = t.dec.get(k, mem) else {
+             break (r.done, None);
+         };
++        #[cfg(feature = "diag")]
++        let n0 = b.len().min((left - r.done) as usize) as u64;
+         r.enter(b, k, next);
++        #[cfg(feature = "diag")]
++        t.dec.tally(k, n0);
+         rich = t.dec.rich(k);
+     };
+     t.stats.dec_steps += res.0 + res.1.is_some_and(Exit::retired) as u64;
+diff --git a/core/src/tally.rs b/core/src/tally.rs
+index 16a02593..5ee0c71c 100644
+--- a/core/src/tally.rs
++++ b/core/src/tally.rs
+@@ -9,7 +9,18 @@
+ //! IRQ), and round-robin's timer reprogramming ([`TIMER_SET`]).
+ 
+ /// Words in each table.
+-pub const N: usize = 80;
++pub const N: usize = 224;
++/// PERF loop 113 (temporary): the interpreted steps by the state of their block when it ran, from here. `IST + 2 *
++/// state + el` steps (the decoded blocks' prefixes entered), `IRUN + 2 * state + el` interpreted runs by their first
++/// block's state, `IRUN_X + …` those of them right after an exit; `ONE + reason` steps and `ONE + 8 + reason` runs
++/// of the one-instruction path; `QW` the compile queue's waits.
++pub const IST: usize = 80;
++pub const IRUN: usize = 112;
++pub const IRUN_X: usize = 144;
++pub const ONE: usize = 176;
++pub const QW: usize = 192;
++/// The dispatcher's flag: the last thing it saw was an exit (not a count).
++pub const PREV_EXIT: usize = 223;
+ 
+ /// A region's loop back-edge taken (a `br` to the head's `loop`).
+ pub const BACK_EDGE: u32 = 0;
+diff --git a/core/src/vm/parallel.rs b/core/src/vm/parallel.rs
+index b2ca9b63..463af922 100644
+--- a/core/src/vm/parallel.rs
++++ b/core/src/vm/parallel.rs
+@@ -1229,5 +1229,9 @@ impl Vm {
+         for (a, &x) in k.diag.iter().zip(&v.diag[..crate::tally::JIT_SLOTS]) {
+             a.store(x, Ordering::Relaxed);
+         }
++        #[cfg(feature = "diag")]
++        for i in crate::tally::IST..crate::tally::N {
++            k.diag[i].store(v.diag[i], Ordering::Relaxed);
++        }
+     }
+ }
+diff --git a/web/counters.ts b/web/counters.ts
+index b5a8fd0e..953471ca 100644
+--- a/web/counters.ts
++++ b/web/counters.ts
+@@ -185,6 +185,7 @@ export function stats(n: (i: number) => number) {
+       lockSkipped: n(Counter.JIT_LOCK_SKIPPED),
+       pruneNs: n(Counter.JIT_PRUNE_NS),
+       mapRescues: n(Counter.JIT_MAP_RESCUES),
++      diag: Array.from({ length: 224 }, (_, k) => n(Counter.LEN + k)),
+     },
+     par: {
+       dsbWaits: n(Counter.PAR_DSB_WAITS),
+diff --git a/web/vm.ts b/web/vm.ts
+index 152a702f..7d440634 100644
+--- a/web/vm.ts
++++ b/web/vm.ts
+@@ -777,7 +777,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   const counters = blocks[0];
+   /** Counter `i` summed over the vCPUs' blocks (round-robin counts everything in block 0). */
+   const counter = (i: number) =>
+-    blocks.reduce((sum, b) => sum + Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN), i)), 0);
++    blocks.reduce((sum, b) => sum + Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN + 224), i)), 0);
+   const fbPa = Number(ex.vm_framebuffer(vm));
+   /** The round-robin exit's record (`run`), a view made again once the memory grew (its buffer is a new one). */
+   let exitAt: number | undefined;
+@@ -1082,7 +1082,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+     deviceIo: () => io,
+     /** The same for each vCPU's own block (parallel mode; round-robin counts everything in vCPU 0's). */
+     cpuStats: () =>
+-      blocks.map((b) => stats((i) => Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN), i)))),
++      blocks.map((b) => stats((i) => Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN + 224), i)))),
+     /** The JIT's helper calls by instruction class, most frequent first (ABI 18; empty without a JIT). */
+     helperReport: () => helperReport(ex, memory, ex.vm_cpu(vm, 0)),
+     /**
