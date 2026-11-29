@@ -1098,11 +1098,21 @@ bytes emitted aren't browser memory:** every factor here is the renderer's, meas
   another vCPU may legally rewrite code before its IC reaches this one: the cache is **tolerant**
   (`Cache::tolerant`), counting a stale block (`Stats::stale`) and dropping it at the run loop's
   entry instead ([platform.md](platform.md) "Broadcast maintenance"), and a block another vCPU's
-  IC has dropped from the shared cache passes until this vCPU's table catches up. A check that matches takes **no
-  lock** (FIX loop 5, #327): each vCPU's `Jit` keeps copies of the words it checked (`Jit::checked`, a key's spans
-  and hash), dropped when the cache's `drops` or `ivals` move; only a first check, or one that doesn't match, takes
-  the cache's lock and its own check. Under the lock every check, a wait loop's back-edges among them, kept another
-  vCPU's checks of long blocks waiting, and their polls with them, for tens of ms (`spin.c`'s `alias` shape).
+  IC has dropped from the shared cache passes until this vCPU's table catches up. The words are kept by key
+  (`Cache::spans`), and a key holds those of **every function filed under it** since it was last dropped: a tier-up's
+  region over its head compiled alone, and a block that is an entry of several regions (JIT-check's forward regions
+  take compiled blocks too), are each still entered as that key (other tables' jump caches, direct calls compiled
+  earlier), so the check passes only when all of them match. That is conservative, as the suffix of a region is: a
+  rewrite of words only one of them runs fails the check of the other too. An entry the map had no room for keeps
+  its words until its region goes (`Cache::orphans`). A check that matches takes **no lock** (FIX loop 5, #327): each
+  vCPU's `Jit` keeps what its checks found (`Jit::checked`: the key's words, or that it was dropped since, or
+  stale), dropped when the cache's `drops`, `ivals` or `refiled` move (`refiled`: words added to a key a vCPU
+  had copied, its absence included); only a first check takes the cache's lock and its own check, so a polled loop
+  whose page another vCPU dropped, or a stale block chained to itself, doesn't lock (or count) at every lap. Under
+  the lock every check, a wait loop's back-edges among them, kept another vCPU's checks of long blocks waiting, and
+  their polls with them, for tens of ms (`spin.c`'s `alias` shape). The copy once missed a key filed again with no
+  drop (a tier-up) and the cache checked only the last function filed under a key (`review/jit-check` findings 1-3,
+  8; FIX loop 8).
 - **Parallel SMP** also compiles DSB as a helper call (the interpreter's DSB ends the chunk under
   `cpu::FEATURE_PARALLEL`, where the run loop completes this vCPU's TLBI IS broadcasts); ISB and
   ERET were helper calls already and end the chunk the same way.
