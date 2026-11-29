@@ -1387,6 +1387,7 @@ From the machine worker, as `problem`:
 | `panic` | the guest's `Kernel panic - not syncing` line | Show serial log, Copy serial log, Save serial log |
 | `snapshot` | a snapshot was refused (`SnapshotError`: another machine, another disk, damaged or truncated, devices this page can't make; below, "Snapshots") | Start, Load snapshot… |
 | `not-resumed` | a resume failed for what may pass (its RAM not had now, the file not read, its devices didn't open or restore: below, "Suspend"); the suspended copy is kept, and what failed is the detail | Resume, Boot instead (as after a suspend) |
+| `not-resumable` | a resume failed for what never passes once its devices had the start's ports (the file refused, a disk's changes made over another image); the copy is kept until a boot replaces it | Boot instead |
 | `emulator` | anything else (an exception, an unimplemented exit) | the same three |
 
 Retry and Restart start a new machine worker. Retry after a snapshot's restore failed (its commit, its start before
@@ -1586,16 +1587,26 @@ are Start and Boot instead). A failure before that leaves the machine running.
   read) or after it (an overlay another tab holds, a backend's `restore` that throws, the restore's re-posted chains
   refused), the start fails with the problem `not-resumed`: "[Couldn't resume the suspended machine](ui:machine:worker.notResumed)",
   "[Its suspended memory is kept. You can try to resume it again, or boot the machine from its disk instead.](ui:machine:worker-errors.resumeFailed.cause)",
-  what failed under it (in words that name Resume, not Retry: "[The browser refused 256 MiB for the machine's RAM. Close other tabs, then Resume.](ui:machine:worker-errors.memory.resume.cause)"),
-  and Resume and Boot instead. The first attempt's device worker (and its sound sink on the page's ring) ends with the
+  what failed under it (in words that name Resume, not Retry: "[The browser refused 256 MiB for the machine's RAM. Close other tabs, then Resume.](ui:machine:worker-errors.memory.resume.cause)";
+  a merge into one of its stored disks under way says that Resume after it boots instead, the merge having moved the
+  disk on), and Resume and Boot instead. A failure that can never pass after the hand-over (the file refused there, a
+  disk's changes made over another image) is `not-resumable`: "[It can't be resumed in this browser. Its suspended memory is kept until you boot the machine from its disk instead.](ui:machine:worker-errors.resumeNever.cause)",
+  the file's own reason under it, and Boot instead only. A `suspend` file there that can't be read (an I/O error,
+  another context holding it: anything but NotFoundError) is `not-resumed` too, never taken for no copy (the boot
+  would move the disk on and leave the copy stale). Retry after a failed Boot instead boots again (`Runner.again`), not
+  resuming the copy it discards. The first attempt's device worker (and its sound sink on the page's ring) ends with the
   machine worker, which the page terminates.
 - **It resumes only onto its disks as it left them:** the file pins each overlay's (and each disk written in place's) path and
   generation, and the worker compares them (`overlayMeta`) before resuming: a switched overlay, a reset, a merge or a boot since moved
   them on, and the machine boots instead with a note ("[Its disk has changed since it was suspended.](ui:machine:worker-start.diskChanged)").
 - **The copy is dropped (`dropSuspend`) only as the machine that replaces it is about to run:** a resumed one, a boot
   instead, a boot the page asked for (`start.resume` false: Boot instead), each after the page's answer to `loaded`
-  and the last check for a stop, just before the first run. A stop, a switch or a closed tab until then keeps it (the
-  disk was never written), and a stop is that start's end: nothing is posted after `stopped`. A ramdisk's blocks are in the file (they are nowhere else). A stored machine's copy is
+  and the last check for a stop, which starts the drop and the first run with no `await` between (`replaced`): the
+  drop goes on beside the run, and a stop waits for it before `stopped`. A stop, a switch or a closed tab until that
+  check keeps it (the disk was never written); one after it stops a machine that ran. (Awaiting the drop before the
+  run let a stop during it end a start that never ran with its copy gone.) A copy whose drop didn't land is stale once
+  the machine writes, its generation moved on before its first change. A stop is that start's end: nothing is posted
+  after `stopped`. A ramdisk's blocks are in the file (they are nowhere else). A stored machine's copy is
   `machines/<id>/suspend`; a transient one's is beside its overlay.
 - A suspended machine's file is not a snapshot to take elsewhere (it has no disk): `readSnapshot`
   refuses it without `resume`, and Save snapshot is what leaves the browser.

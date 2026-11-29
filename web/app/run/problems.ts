@@ -66,6 +66,8 @@ export class Problems {
       snapshot: [startNormally, loadAgain],
       // A resume that failed (the suspended machine kept): as after a suspend.
       'not-resumed': this.suspended,
+      // One that can never pass (the copy kept until then): only Boot instead.
+      'not-resumable': [bootInstead],
       emulator: [show, copy, save],
     };
   }

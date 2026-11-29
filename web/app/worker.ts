@@ -44,6 +44,7 @@ import {
   showScreen,
   starting,
   failedResume,
+  dropping,
   replaced,
   replaces,
   suspendedCopy,
@@ -112,6 +113,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
         // A machine still booting is closed once it's there (its device worker may have the overlay open).
         const v = vm ?? (await booting?.catch(() => undefined));
         if (v && current) await shutdown(v);
+        await dropping.settled; // a suspended copy's drop, begun as its machine ran, lands before the page ends this worker
         post({ type: 'stopped' });
       })();
       break;
@@ -210,7 +212,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   home = m.home;
   stageRoom = m.config.dev.stageRoom;
   state('loading');
-  const resume = await suspendedCopy(m, home);
+  const resume = await suspendedCopy(m, home, machine);
   const snapshot: Blob | undefined = m.snapshot ?? resume;
   const discards = replaces(m, home, resume); // the suspended copy, dropped once the machine is about to run
   warming.begin(!snapshot, starting);
@@ -271,7 +273,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   // wait for the page's answer: the page records a restore's disks as the machine's first, so the guest writes nothing
   // before that record, and a record refused (the storage full) leaves the restore whole to undo (docs/machines.md §5.2).
   if (restored && !stopped()) await postLoaded(loadPhases(t0, prepared, restored));
-  if (!(await replaced(discards ? home : undefined, stopped))) return; // stopped meanwhile: `stop` closes it
+  if (!replaced(discards ? home : undefined, stopped)) return; // stopped meanwhile: `stop` closes it
   starting.settle(false); // the machine runs: what the start ended goes now
   const marker = m.config.dev.guestReadyOnly ? undefined : machine.ready; // `?ready=guest`: only the guest's signs
   return run({ ...machine, ready: marker }, plan, ioOf(plan, m, machine, devices), !!snapshot);

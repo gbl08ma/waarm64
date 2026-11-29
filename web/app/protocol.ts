@@ -27,7 +27,8 @@ export type PowerState = 'loading' | 'booting' | 'running' | 'off' | 'suspended'
  * `missing-image` (an image file isn't there), `disk-in-use` (another tab has the disk overlay
  * open), `disk-mismatch` (the overlay was written over another image), `memory` (the guest's RAM
  * couldn't be reserved), `panic` (the guest kernel's panic line), `snapshot` (a snapshot was refused:
- * its error says why and what to do), `emulator` (anything else).
+ * its error says why and what to do), `not-resumed` (a resume failed for what may pass, its suspended copy kept),
+ * `not-resumable` (one failed for what never passes, its copy kept until a boot instead), `emulator` (anything else).
  */
 export type Problem =
   | 'missing-core'
@@ -38,6 +39,7 @@ export type Problem =
   | 'panic'
   | 'snapshot'
   | 'not-resumed'
+  | 'not-resumable'
   | 'emulator';
 
 /**

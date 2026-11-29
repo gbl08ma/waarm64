@@ -451,6 +451,10 @@
     "message": "Its suspended memory is kept. You can try to resume it again, or boot the machine from its disk instead.",
     "note": "Error details: the cause under the headline machine:worker.notResumed when a resume failed after the machine's devices had started (the buttons Resume and Boot instead follow); what failed is the detail under it."
   },
+  "worker-errors.resumeNever.cause": {
+    "message": "It can't be resumed in this browser. Its suspended memory is kept until you boot the machine from its disk instead.",
+    "note": "Error details: the cause under the headline machine:worker.notResumed when a resume failed for what can never pass (the suspended file refused once the machine's devices had started, or its disk's changes made over another image): the only button that follows is Boot instead (machine:problems.bootInstead); why is the detail under it."
+  },
   "worker-start.phase.resuming": {
     "message": "Resuming the suspended machine",
     "note": "Line on the boot card and the machine's state in the status bar while a start checks the machine kept suspended in this browser."
@@ -554,6 +558,10 @@
   "worker-errors.diskMerging.cause": {
     "message": "An overlay is being merged into one of the machine's disks. Wait for the merge to finish, then <ui>Retry</ui>.",
     "note": "Error details: the cause under the headline machine:worker-errors.diskInUse, on the line under it in the same place, when the start found a merge (Merge into the disk, in this tab or another) under way into one of the machine's stored disks: the start is refused rather than open an overlay the merge is deleting. <ui>Retry</ui> is the message bar's button (machine:problems.retry)."
+  },
+  "worker-errors.diskMerging.resume.cause": {
+    "message": "An overlay is being merged into one of the machine's disks. Wait for the merge to finish, then <ui>Resume</ui>. The merge changes the disk, so the machine will then boot from it instead, and its suspended memory will be discarded.",
+    "note": "Error details: as machine:worker-errors.diskMerging.cause, under machine:worker-errors.resumeFailed.cause when a resume of the suspended machine found a merge under way into one of its stored disks (the suspended machine is kept for now; the buttons Resume and Boot instead follow, no Retry). The merge moves the disk on, so the resume after it boots the machine instead. <ui>Resume</ui> is the message bar's button (machine:problems.resume)."
   },
   "machine-hold.diskChanging.cause": {
     "message": "One of the machine's disks is being changed in this tab or another: an overlay deleted, a disk resized or changes imported. Wait for that to finish, then <ui>Retry</ui>.",

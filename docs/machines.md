@@ -779,8 +779,9 @@ A snapshot in the machine's `suspend` slot, without the overlays' blocks (they'r
 It resumes only while every pin matches (the worker compares each overlay's generation, `overlayMeta`, and the stored
 disks' under them, the header's `bases`: §5.1 "Unrestorable"); a start boots instead with a note otherwise. A copy is
 dropped only once it can never be resumed (those pins, another core, a damaged file) or a boot was asked for, and then
-only as the machine that replaces it is about to run; a resume that fails for what may pass (memory, I/O) keeps it
-(frontend.md "Suspend"). Switching an overlay, New empty, a merge, editing the machine or a boot all make it stale
+only as the machine that replaces it is about to run; a resume that fails for what may pass (memory, I/O, the file
+not read) keeps it, and so does one that can never pass once its devices had the start's ports (until Boot instead:
+frontend.md "Suspend"). Switching an overlay, New empty, a merge, editing the machine or a boot all make it stale
 with no code of their own.
 
 **Shared folders and snapshots** (shares.md §6): the 9p device is in the shape, the attached folders aren't, and a

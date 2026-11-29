@@ -106,6 +106,8 @@ export class PowerActions {
       if (first) return this.restoreFirst(first);
       terminal.term.reset();
       runner.start(undefined, resume);
+      // Retry after a failed Boot instead boots again: a restart would resume the copy the user chose to discard.
+      if (!resume) runner.again = () => this.restart(false);
     });
   }
 

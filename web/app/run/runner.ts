@@ -87,7 +87,8 @@ export class Runner {
   firstFailed: (restart: boolean) => Promise<void> = () => Promise.resolve();
   /**
    * What Retry does after the last start failed, where it isn't a restart (web/app/run/problems.ts `again`): set by a
-   * snapshot's restore right after its start (the restore again: a restart would boot), cleared by every start and stop.
+   * snapshot's restore right after its start (the restore again: a restart would boot), and by a Boot instead's (a boot
+   * again: a restart would resume the copy it discards: web/app/run/power-actions.ts `restart`); cleared by every start and stop.
    */
   again: (() => Promise<void>) | undefined;
   constructor(d: RunnerDeps) {

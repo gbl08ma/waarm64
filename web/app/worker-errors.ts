@@ -28,7 +28,9 @@ const emptiedBy = (err: unknown) => !!(err as { emptied?: unknown } | null | und
  * A snapshot refused (a SnapshotError has a `problem` of its own: why the file was refused), or a restore refused by
  * anything else once its fill had emptied an overlay (`emptied`: the storage full, a disk that didn't open after it).
  */
-function refused(err: Error, machine: Machine, restoring: boolean): Error {
+function refused(err: Error, machine: Machine, restoring: boolean, resuming = false): Error {
+  // A suspended copy's is said in its own words: Start and Load snapshot…, which these name, aren't a failed resume's buttons.
+  if (resuming) return err;
   // From `readSnapshot` nothing was touched; once `bootVm` has the file, a disk may hold part of it (a new fork's,
   // which the page puts back, or one whose own changes the fill deleted: `emptied`, web/snapshot.ts).
   const cause = emptiedBy(err)
@@ -45,14 +47,21 @@ function refused(err: Error, machine: Machine, restoring: boolean): Error {
 
 /** An overlay another tab holds (web/overlay.ts `problem`, or the browser's lock on its files), a stored disk a merge holds, or an overlay written over another image. */
 function overlayProblem(err: unknown, machine: Machine, resuming = false): [Problem, Error] | undefined {
-  // A merge into one of its stored disks under way (web/stored.ts `holdAgainstMerges`): Retry once it's done.
+  // A merge into one of its stored disks under way (web/stored.ts `holdAgainstMerges`): Retry once it's done (a resume:
+  // Resume, which then boots instead, the merge having moved the disk on: docs/machines.md §5.3).
   if (among(err, (e) => e.problem === 'disk-merging'))
     return [
       'disk-in-use',
       new MsgError(
         'machine:worker-errors.diskInUse',
         { machine: machine.title },
-        { cause: new MsgError('machine:worker-errors.diskMerging.cause', undefined, { cause: err }) },
+        {
+          cause: new MsgError(
+            resuming ? 'machine:worker-errors.diskMerging.resume.cause' : 'machine:worker-errors.diskMerging.cause',
+            undefined,
+            { cause: err },
+          ),
+        },
       ),
     ];
   if (among(err, (e) => e.problem === 'overlay-in-use' || e.name === 'NoModificationAllowedError'))
@@ -90,17 +99,25 @@ function emulatorError(err: unknown): Error {
 }
 
 /**
- * A resume that failed once its devices had the start's ports (web/vm.ts `BootOptions.handed`): what failed, under the
- * words that say the suspended machine is kept (Resume tries again, Boot instead drops it: problem `not-resumed`).
+ * A resume that failed and kept its suspended copy (web/app/worker-start.ts `failedResume`): what failed, under the
+ * words that say the suspended machine is kept. For what may pass, Resume tries again and Boot instead drops it (problem
+ * `not-resumed`); for what never passes (`never`: a copy found unusable once the devices had the start's ports, a disk
+ * written over another image), Boot instead only (`not-resumable`).
  */
-export const notResumed = (err: unknown, machine: Machine, at: Reached) =>
-  failure(
-    'not-resumed',
+export const notResumed = (err: unknown, machine: Machine, at: Reached) => {
+  const never = unusable(err) || among(err, (e) => e.problem === 'overlay-mismatch');
+  return failure(
+    never ? 'not-resumable' : 'not-resumed',
     msg('machine:worker.notResumed'),
-    new MsgError('machine:worker-errors.resumeFailed.cause', undefined, {
-      cause: explain(err, machine, { ...at, resuming: true })[1],
-    }),
+    new MsgError(
+      never ? 'machine:worker-errors.resumeNever.cause' : 'machine:worker-errors.resumeFailed.cause',
+      undefined,
+      {
+        cause: explain(err, machine, { ...at, resuming: true })[1],
+      },
+    ),
   );
+};
 
 /**
  * Whether a resume failed for what never passes, so its suspended copy can only be dropped: the file (another core's,
@@ -115,7 +132,7 @@ export const unusable = (err: unknown) =>
 /** An error from starting or running a machine as `[problem, error]` for the page: the error says it, its cause is the details. */
 export function explain(err: unknown, machine: Machine, at: Reached): [Problem, Error] {
   // A SnapshotError's problem is checked before the worker's.
-  if (err instanceof SnapshotError) return ['snapshot', refused(err, machine, at.restoring)];
+  if (err instanceof SnapshotError) return ['snapshot', refused(err, machine, at.restoring, at.resuming)];
   // A restore refused by anything else once its fill had emptied an overlay the user had it replace (the storage full,
   // a disk that didn't open after the fill): a snapshot that didn't restore, whose words say those changes are gone
   // (Start boots normally; a template's first start boots instead), what refused it in its own words under them.

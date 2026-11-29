@@ -301,11 +301,18 @@ export const warming = {
 /**
  * A suspended machine kept beside the disk (docs/frontend.md "Suspend") is resumed, unless the page says boot; either
  * way it is dropped just before a machine runs on the disk (web/app/worker.ts `start`), which is what keeps a suspended
- * machine and its disk together.
+ * machine and its disk together. A file there that can't be read now (another context holding it, an I/O error) fails
+ * the start with the copy kept (`not-resumed`): taken for none, the boot would move the disk on and leave it stale.
  */
-export async function suspendedCopy(m: StartMessage, home: string | undefined): Promise<Blob | undefined> {
+export async function suspendedCopy(
+  m: StartMessage,
+  home: string | undefined,
+  machine: Machine,
+): Promise<Blob | undefined> {
   if (!home || m.snapshot || m.resume === false) return undefined;
-  return suspended(home).catch(() => undefined);
+  return suspended(home).catch((err: unknown) => {
+    throw notResumed(err, machine, { restoring: false, ramMiB: m.config.ram.mib });
+  });
 }
 
 /**
@@ -319,14 +326,20 @@ export function failedResume(err: unknown, resume: boolean, machine: Machine, ra
   throw notResumed(err, machine, { restoring: false, ramMiB });
 }
 
+/** The suspended copy's drop under way (`replaced`): a stop waits for it before the worker says it stopped. */
+export const dropping = { settled: Promise.resolve() };
+
 /**
  * Whether the booted machine runs (no stop came, `stopped`): the suspended copy it replaces (in `home`) is void as it is
- * about to write its disk, not before (a stop until now keeps it; one not dropped resumes only while its pins match).
+ * about to write its disk, not before. The check and the drop's start have no await between them and the run (the
+ * caller's next step): a stop until the check keeps the copy, and one after it stops a machine that ran, so no stop
+ * ends a start whose copy was dropped but whose machine never ran. The drop goes on beside the run (`dropping`): the
+ * machine's first write moves its disk's generation on first, so a copy whose drop didn't land is stale (docs/machines.md §5.3).
  */
-export async function replaced(home: string | undefined, stopped: () => boolean) {
+export function replaced(home: string | undefined, stopped: () => boolean) {
   if (stopped()) return false;
-  if (home) await dropSuspend(home).catch(() => undefined);
-  return !stopped();
+  if (home) dropping.settled = dropSuspend(home).catch(() => undefined);
+  return true;
 }
 
 /** Whether a start replaces a suspended copy: one it resumes, or one it boots in place of (Boot instead). */

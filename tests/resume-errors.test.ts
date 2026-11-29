@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { failure, notResumed, unusable } from '../web/app/worker-errors.ts';
 import { MACHINES } from '../web/app/machine.ts';
 import { msg, msgOf, MsgError } from '../web/msg.ts';
+import { t } from '../web/i18n.ts';
+import { CATALOGS } from '../web/messages/en/index.ts';
 import { corrupt, SnapshotError } from '../web/snapshot-file.ts';
 
 test('a resume boots instead only for a copy that can never be resumed', () => {
@@ -29,4 +31,34 @@ test('a failed resume that keeps its copy says Resume, not Retry, under its word
   assert.deepEqual(msgOf(why.cause), { key: 'machine:worker-errors.memory.resume.cause', params: { ram: 256 } });
   const held = notResumed(Object.assign(new Error('held'), { problem: 'overlay-in-use' }), MACHINES.buildroot, at);
   assert.equal(msgOf(((held.cause as Error).cause as Error).cause)?.key, 'machine:worker-errors.diskInUse.resume.cause');
+});
+
+/** The `<ui>…</ui>` buttons the words of `e` and its causes name (their messages as the catalog has them). */
+function named(e: unknown): string[] {
+  const out: string[] = [];
+  for (let c = e, i = 0; c instanceof Error && i < 8; c = c.cause, i++) {
+    const key = msgOf(c)?.key;
+    if (!key) continue;
+    const message = CATALOGS[key.slice(0, key.indexOf(':'))][key.slice(key.indexOf(':') + 1)].message;
+    for (const [, label] of message.matchAll(/<ui>(.*?)<\/ui>/g)) out.push(label);
+  }
+  return out;
+}
+
+test("review/names-jithost-suspend finding 7: a failed resume's words name only the buttons its problem offers", () => {
+  const at = { restoring: false, ramMiB: 256 };
+  const offered = (problem: string) =>
+    problem === 'not-resumed' ? [t('machine:problems.resume'), t('machine:problems.bootInstead')] : [t('machine:problems.bootInstead')];
+  const cases: [string, unknown, string][] = [
+    ['a merge into its stored disk under way', Object.assign(new Error('merging'), { problem: 'disk-merging' }), 'not-resumed'],
+    ['a copy found unusable once the devices had the ports', new SnapshotError('snapshots:vm.otherHardware', {}, 'other-machine'), 'not-resumable'],
+    ['its disk written over another image', Object.assign(new Error('mismatch'), { problem: 'overlay-mismatch' }), 'not-resumable'],
+    ['the RAM not had now', new RangeError('WebAssembly.Memory.grow(): Unable to grow instance memory'), 'not-resumed'],
+  ];
+  for (const [what, err, problem] of cases) {
+    const e = notResumed(err, MACHINES.buildroot, at);
+    for (const label of named(e)) assert.ok(offered(problem).includes(label), `${what}: names ${label}, not one of its buttons`);
+    assert.equal((e as { problem?: string }).problem, problem, what);
+  }
+  assert.ok(named(notResumed(cases[0][1], MACHINES.buildroot, at)).length, 'the check reads the buttons the words name');
 });

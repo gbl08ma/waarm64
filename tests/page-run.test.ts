@@ -398,3 +398,77 @@ test("QA: a panicked machine lets go of its workers too (it can't come back by i
   await page.waitForFunction(() => (window as unknown as { __workers: Workers }).__workers.filter((x) => /\/app\/worker\.ts/.test(x.url)).length === 2, null, { timeout: 10_000, polling: 50 });
   await ctx.close();
 });
+
+// A suspended machine through a start (docs/frontend.md "Suspend"), the review's findings (review/names-jithost-suspend).
+test('suspend finding 1: a start stopped as its suspended copy is dropped runs, or keeps the copy', { timeout: 60_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`); // any page of the origin
+  const r = await page.evaluate(async () => {
+    const start = await import('/web/app/worker-start.ts' as string);
+    const root = await navigator.storage.getDirectory();
+    const w = await (await (await root.getDirectoryHandle('one', { create: true })).getFileHandle('suspend', { create: true })).createWritable();
+    await w.write(new Uint8Array([1, 2, 3]));
+    await w.close();
+    // A stop that comes once the start has checked for one (its next look: during the drop).
+    let looks = 0;
+    const ran = await start.replaced('one', () => looks++ > 0);
+    await start.dropping?.settled;
+    const kept = await root.getDirectoryHandle('one').then((d) => d.getFileHandle('suspend')).then(() => true, () => false);
+    return { ran, kept };
+  });
+  assert.ok(r.ran || r.kept, `a start that didn't run dropped its copy: ${JSON.stringify(r)}`);
+  await page.close();
+});
+
+test("suspend finding 2: a suspended copy that can't be read fails the start, the copy kept (not booted over)", { timeout: 60_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`); // any page of the origin
+  const r = await page.evaluate(async () => {
+    const start = await import('/web/app/worker-start.ts' as string);
+    const { MACHINES } = await import('/web/app/machine.ts' as string);
+    const root = await navigator.storage.getDirectory();
+    // A `suspend` the browser can't read as a file (here a directory: TypeMismatchError, not NotFoundError).
+    await (await root.getDirectoryHandle('two', { create: true })).getDirectoryHandle('suspend', { create: true });
+    const m = { snapshot: undefined, resume: undefined, config: { ram: { mib: 256 } } };
+    const two = await start.suspendedCopy(m, 'two', MACHINES.buildroot).then(
+      (b: unknown) => ({ copy: b === undefined ? 'none' : 'some' }),
+      (e: { problem?: string }) => ({ problem: e.problem }),
+    );
+    // No copy at all is none, as before.
+    const three = await start.suspendedCopy(m, 'three', MACHINES.buildroot);
+    return { two, three: three === undefined };
+  });
+  assert.deepEqual(r.two, { problem: 'not-resumed' }, 'a copy not read: the start fails, the copy kept (not booted over)');
+  assert.ok(r.three, 'no copy: none');
+  await page.close();
+});
+
+test('suspend finding 6: Retry after a failed Boot instead boots again, not resuming the discarded copy', { timeout: 60_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`); // any page of the origin
+  const r = await page.evaluate(async () => {
+    const { PowerActions } = await import('/web/app/run/power-actions.ts' as string);
+    const resumes: boolean[] = [];
+    const runner: { again?: () => Promise<void>; stop(): Promise<void>; start(s: unknown, resume?: boolean): void } = {
+      stop: async () => undefined,
+      start(_s, resume = true) {
+        this.again = undefined; // as every start does
+        resumes.push(resume);
+      },
+    };
+    const actions = new PowerActions({
+      machine: { spec: {}, stored: undefined },
+      runner,
+      messages: { setState() {} },
+      terminal: { term: { reset() {} } },
+      later: {},
+      signal: { crashedBefore: () => false, fits: () => true },
+    });
+    await actions.restart(false); // Boot instead (its boot fails: the bar offers Retry)
+    // Retry: web/app/main.ts's `again`.
+    await (runner.again ?? (() => actions.restart()))();
+    return resumes;
+  });
+  assert.deepEqual(r, [false, false], 'Retry boots, as the Boot instead it retries');
+  await page.close();
+});
