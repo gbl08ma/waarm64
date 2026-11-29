@@ -47,7 +47,7 @@ pub fn authentic_len(room: &Room, tag: &str, b: &[u8], len: usize) -> bool {
 /// question ("who serves the registry?", names/wire.rs) is sealed so.
 pub fn seal_bare(room: &Room, tag: &str, plain: &[u8]) -> Vec<u8> {
     let mut rnd = [0u8; 32];
-    getrandom::fill(&mut rnd).expect("randomness");
+    crate::fill(&mut rnd).expect("randomness");
     let ct = ChaCha20Poly1305::new(&room.lookup.into())
         .encrypt(
             Nonce::from_slice(&rnd[..12]),
@@ -171,7 +171,7 @@ impl Lookup {
     /// Sealed to node key `to` when known, else with the room's lookup key; `tag` is the target's.
     pub fn seal(&self, room: &Room, to: Option<&[u8; 32]>, tag: &str) -> Vec<u8> {
         let mut rnd = [0u8; 32];
-        getrandom::fill(&mut rnd).expect("randomness");
+        crate::fill(&mut rnd).expect("randomness");
         let aad = tag.as_bytes();
         let mut b = match to {
             Some(to) => {

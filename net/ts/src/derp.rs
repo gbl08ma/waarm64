@@ -127,7 +127,7 @@ impl Conn {
         }
         if self.ping_due().is_some_and(|t| t <= now) {
             let mut id = [0u8; 8];
-            getrandom::fill(&mut id).map_err(|e| format!("no randomness: {e}"))?;
+            crate::fill(&mut id).map_err(|e| format!("no randomness: {e}"))?;
             self.out.push(frame(PING, &[&id]));
             self.ping = Some(now);
         }
@@ -213,7 +213,7 @@ impl Conn {
             self.server = Some(server);
             let sealed = SalsaBox::new(&PublicKey::from(server), &SecretKey::from(self.private));
             let mut nonce = [0u8; 24];
-            getrandom::fill(&mut nonce).map_err(|e| format!("no randomness: {e}"))?;
+            crate::fill(&mut nonce).map_err(|e| format!("no randomness: {e}"))?;
             let info = sealed
                 .encrypt(&nonce.into(), &br#"{"version":2}"#[..])
                 .map_err(|_| "sealing the DERP client info")?;

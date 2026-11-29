@@ -228,7 +228,7 @@ pub fn call(op: &str, input: &[u8], params: &Params) -> Result<Value, String> {
             let owner: [u8; 32] = k.verifying_key().to_bytes().into();
             let mut e = Entry::new(&names, kind, id, owner, prev);
             let mut n = [0u8; 8];
-            let _ = getrandom::fill(&mut n);
+            let _ = crate::fill(&mut n);
             e.nonce = u64::from_le_bytes(n);
             Ok(json!({ "entry": hex(&e.encode()) }))
         }

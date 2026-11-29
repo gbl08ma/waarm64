@@ -688,44 +688,8 @@ pub struct Stats {
     pub work: u64,
 }
 
-/// Nonces and draws. In the tests, a stream seeded from the test's name (its thread's): a test draws the same bytes
-/// whatever runs beside it, so a failure reproduces alone (before, a test met a rare draw under one run in a few
-/// dozen and passed when run again). `WAARM64_TS_SEED` (any text, added to the name) draws another stream: a sweep of
-/// it finds the draws a test's bounds can't take. Entries' BIP-340 aux bytes and zones' unused slots draw from it too
-/// in the tests (they change ids, and so the order of ids).
-#[cfg(not(test))]
-pub(super) fn random<const N: usize>() -> [u8; N] {
-    let mut b = [0u8; N];
-    let _ = getrandom::fill(&mut b);
-    b
-}
-
-#[cfg(test)]
-pub(super) fn random<const N: usize>() -> [u8; N] {
-    use std::cell::Cell;
-    thread_local! {
-        static STATE: Cell<u64> = Cell::new({
-            // FNV-1a of the thread's name (libtest names a test's thread after the test).
-            let name = std::thread::current().name().unwrap_or("").to_owned()
-                + &std::env::var("WAARM64_TS_SEED").unwrap_or_default();
-            name.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) | 1
-        });
-    }
-    let mut b = [0u8; N];
-    STATE.with(|s| {
-        for chunk in b.chunks_mut(8) {
-            // splitmix64
-            let x = s.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
-            s.set(x);
-            let mut z = x;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            z ^= z >> 31;
-            chunk.copy_from_slice(&z.to_le_bytes()[..chunk.len()]);
-        }
-    });
-    b
-}
+/// Nonces and draws ([`crate::random`]: in the tests, a stream seeded from the test's name and `WAARM64_TS_SEED`).
+pub(super) use crate::random;
 
 impl Server {
     pub fn new(room_id: &str, cfg: Config, unix: u64) -> Server {
@@ -1206,9 +1170,19 @@ impl Server {
         self.nobody.map(|(t, _)| t)
     }
 
+    /// A server that answered our question, not kept (a serve late, refused, or not chosen): its session is closed,
+    /// unless it carries something else, an asker of ours (it syncs with us: its question and ours crossed) or a run of
+    /// ours (FIX loop 2, #284: twenty servers started together, one forgot a late answer that was its asker, which cut
+    /// that asker's only run of its first round; it waited 5 minutes for its next round, holding nothing).
+    fn let_go(&mut self, k: [u8; 32]) {
+        if !self.askers.contains_key(&k) && !self.runs.contains_key(&k) {
+            self.cmds.push_back(Cmd::Forget(k));
+        }
+    }
+
     fn on_serve(&mut self, from: [u8; 32], m: Msg, now: Instant, unix: u64) {
         let Some(a) = &self.ask else {
-            return self.cmds.push_back(Cmd::Forget(from));
+            return self.let_go(from);
         };
         let nonce = a.nonce;
         if a.answers.contains_key(&from) {
@@ -1219,7 +1193,7 @@ impl Server {
             && !a.new_name(&e.entry.owner, &e.entry.name)
         {
             self.log("a serve refused: a name that answered already".into());
-            return self.cmds.push_back(Cmd::Forget(from));
+            return self.let_go(from);
         }
         let ok = check_serve(
             &self.names,
@@ -1234,14 +1208,14 @@ impl Server {
             Ok(x) => x,
             Err(e) => {
                 self.log(format!("a serve refused: {e:?}"));
-                return self.cmds.push_back(Cmd::Forget(from));
+                return self.let_go(from);
             }
         };
         match self.ask.as_mut().unwrap().offer(from, owner, name, now) {
             Ok(c) => self.cmds.push_back(Cmd::Served(from, c)),
             Err(why) => {
                 self.log(format!("a serve refused: {why}"));
-                self.cmds.push_back(Cmd::Forget(from));
+                self.let_go(from);
             }
         }
     }
@@ -1262,7 +1236,7 @@ impl Server {
             self.start_run(k, now);
         }
         for k in rest {
-            self.cmds.push_back(Cmd::Forget(k));
+            self.let_go(k);
         }
         let jitter = u64::from_le_bytes(random()) % (2 * SYNC_JITTER_MS);
         self.next_round = Some(

@@ -1661,6 +1661,56 @@ fn junk_doesnt_keep_an_asker_and_a_full_server_still_answers() {
     assert_eq!(bus.s[0].askers(), 32);
 }
 
+/// A serve that comes after our question is over, from a server we answered (an asker of ours, syncing with us over
+/// the same session), is let go without forgetting that session (FIX loop 2, #284: twenty servers started together, two
+/// answered each other's questions; one forgot the other on its late serve and so cut the other's only run of its first
+/// round, which waited for its next round, 5 minutes on, with nothing synced).
+#[test]
+fn a_late_serve_from_an_asker_keeps_its_session() {
+    let mut b = Bitcoin::new(ROOM, 45);
+    let (key, item) = b.title(1, "mine", t(20), &[t(5)], [9; 32]);
+    let mut s = Server::new(ROOM, cfg(vec![Title { key, item }]), T);
+    let now = Instant::now();
+    s.start([0x10; 32], now);
+    s.synced = true;
+    while s.poll().is_some() {}
+    let (asker, stranger) = ([0x44; 32], [0x55; 32]);
+    let q = Question {
+        key: asker,
+        region: 0,
+        time: T,
+        nonce: [3; 16],
+        spread: 0,
+    };
+    s.input(Input::Question { q, region: 0 }, now, T);
+    let mut called = false;
+    while let Some(c) = s.poll() {
+        called |= matches!(c, Cmd::CallBack { key, .. } if key == asker);
+    }
+    assert!(called && s.askers() == 1, "the asker called back and held");
+    // Its serve's contents don't matter: with no question open, nothing of it is checked.
+    let (_, theirs) = b.title(2, "theirs", t(20), &[t(5)], [8; 32]);
+    let serve = Msg::Serve {
+        nonce: [1; 16],
+        entries: vec![theirs.entries.last().unwrap().clone()],
+        sig: [0; 64],
+    };
+    let forgot = |s: &mut Server, from: [u8; 32], id: u32| {
+        for d in datagrams(id, &serve.encode(0)) {
+            s.input(Input::Datagram { from, data: d }, now, T);
+        }
+        s.tick(now, T);
+        let mut forgot = false;
+        while let Some(c) = s.poll() {
+            forgot |= matches!(c, Cmd::Forget(k) if k == from);
+        }
+        forgot
+    };
+    assert!(!forgot(&mut s, asker, 1), "the asker's session kept");
+    assert_eq!(s.askers(), 1);
+    assert!(forgot(&mut s, stranger, 2), "a stranger's let go");
+}
+
 /// A peer with a session that never proved a live name: no `sync`, `have` or `get` of everything is answered.
 #[test]
 fn only_a_server_that_proved_a_live_name_is_answered_sync_have_and_get_all() {
@@ -3051,16 +3101,18 @@ fn calendar_asks_stay_bounded_across_twenty_servers() {
             .count()
     };
     let mut by_hour = Vec::new();
-    for _ in 0..24 {
+    for _ in 0..36 {
         let before = asked(&bus);
         bus.advance(Duration::from_secs(3600));
         by_hour.push(asked(&bus) - before);
     }
+    // The first 12 hours against hours 24 to 36, at a quarter of the chance (~32 asks against ~8). The next 12 hours,
+    // at half (~16), drew more than the first under 1 seed of 80 in a `WAARM64_TS_SEED` sweep (22 after 21, #285).
     let first: usize = by_hour[..12].iter().sum();
-    let later: usize = by_hour[12..].iter().sum();
+    let later: usize = by_hour[24..].iter().sum();
     eprintln!(
         "# twenty servers, one renewal its calendar never finishes: calendar asks by hour {by_hour:?} \
-         ({first} in the first 12 h, {later} in the next 12); the servers' counts of the room {ests:?}"
+         ({first} in the first 12 h, {later} in hours 24 to 36); the servers' counts of the room {ests:?}"
     );
     assert!(by_hour.iter().all(|n| *n <= 12), "{by_hour:?}");
     assert!((10..=80).contains(&first), "{first}");

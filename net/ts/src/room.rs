@@ -813,7 +813,7 @@ pub struct Client {
 
 fn random_u32() -> u32 {
     let mut n = [0u8; 4];
-    let _ = getrandom::fill(&mut n);
+    let _ = crate::fill(&mut n);
     u32::from_le_bytes(n).max(1)
 }
 
@@ -918,7 +918,7 @@ impl Client {
             Some(k) => k,
             None => {
                 let mut k = [0u8; 32];
-                getrandom::fill(&mut k).map_err(|e| format!("no randomness: {e}"))?;
+                crate::fill(&mut k).map_err(|e| format!("no randomness: {e}"))?;
                 k
             }
         };
@@ -1633,7 +1633,7 @@ impl Client {
             return false; // a guest sweeping the /48, say
         }
         let mut nonce = [0u8; 16];
-        let _ = getrandom::fill(&mut nonce);
+        let _ = crate::fill(&mut nonce);
         let unix = self.unix(now);
         let l = Lookup {
             key: self.public,

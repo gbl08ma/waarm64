@@ -341,7 +341,7 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
 - **The choice** (the plain draw): an answer counts when its rank fell in a round already sent, once a name and once an
   owner key; 0.3 s after the first, the asker keeps the two with the lowest `BLAKE2s(nonce, owner key)` (not the
   fastest, which an attacker could always be, nor the lowest names-client keys, which it could grind) and lets the rest
-  go. The accept window does the same once full. With one answer only, it asks everyone at once, so it holds two where
+  go (a server keeps the session of one that is also its asker or partner: their questions crossed). The accept window does the same once full. With one answer only, it asks everyone at once, so it holds two where
   the room has two. Registrations buy places in this draw; what it's used for is what that can't hurt much (a refresh
   can be shown a stale zone or a release hidden, never another owner). A member holds its servers while it asks and 3
   minutes after, and **redraws them 15 minutes after they were drawn**; one that fails is let go.
@@ -839,7 +839,9 @@ the pretend services of `tests/net/ots-calendar.ts` (`mine(n, time)` puts a bloc
   calendar's rates, the bound), `room/tests/names.rs` (through room.rs's fake DERP and relay: two and twenty servers
   converge, a reset, a flood of questions beside the node's own lookups, nothing under the node's key, no WebRTC, a
   first lookup with no DERP packet, a contest through sessions, names under the room's name), `agent.rs`'s ops, and
-  `the_module_runs_on_production_parameters`.
+  `the_module_runs_on_production_parameters`. Every draw a test makes (keys, nonces, jitter) comes from a stream seeded
+  by its name (`net/ts/src/lib.rs` `fill`), so a failure reproduces alone; `WAARM64_TS_SEED=<any text>` draws another,
+  and a sweep of it (a test a seed, a few thousand seeds) finds the draws a test's bounds can't take.
 - **Node** (each named to `node --test`): `tests/room-names.test.ts` (the pretend calendars and explorer, which module
   runs on which parameters, the `self` event's name, the records in IndexedDB in Chromium, swept by room and connection,
   none for an ephemeral connection's own key), `tests/names-agent.test.ts`
@@ -979,6 +981,12 @@ Negentropy) is the repair primitive: no parameter to guess, a few round trips.
 - **A server that ranks by the best of many names** was in nearly every share: one draw a server.
 - **A name's entries in a `BTreeMap`** cost 416 bytes a node of 11 whatever it held: a sorted `Vec` cut a server of
   5,000 names from 61.7 to 41.1 MB.
+- **A server letting go of an answer it didn't keep closed the session, whatever else it carried**: two servers that
+  started together and answered each other's questions share one session, and the one whose question was over forgot
+  the other's late `serve`, cutting the other's only run of its first round, which then waited for its next round 5
+  minutes on, holding nothing but its own (`twenty_servers_converge`: 410 and 420 s for 2 seeds of 2,100, #284).
+- **Draws a test left on the system's randomness** (the names clients' keys, Nostr authors, nonces) made one test's run
+  differ from the next, alone: the test's seeded stream (`WAARM64_TS_SEED`) now draws them all in the tests.
 - **Transfer ids restarted per peer** let a peer forgotten on one side and met again drop new transfers as done.
 - **The same `seq` in two copies of a title** would reuse a seal's key: one byte of branch drawn at paste collides one
   pair in 256, one given out by the exporter can't tell two pastes apart: 32 bits drawn by every copy taken in.

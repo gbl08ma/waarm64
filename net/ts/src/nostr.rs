@@ -22,7 +22,7 @@ impl Author {
     pub fn random() -> Result<Author, String> {
         loop {
             let mut b = [0u8; 32];
-            getrandom::fill(&mut b).map_err(|e| format!("no randomness: {e}"))?;
+            crate::fill(&mut b).map_err(|e| format!("no randomness: {e}"))?;
             if let Ok(key) = SigningKey::from_bytes(&b) {
                 return Ok(Author::from_key(key));
             }
@@ -49,7 +49,7 @@ impl Author {
         )
         .into();
         let mut aux = [0u8; 32];
-        let _ = getrandom::fill(&mut aux); // BIP-340's aux randomness is hardening only
+        let _ = crate::fill(&mut aux); // BIP-340's aux randomness is hardening only
         let sig = self
             .key
             .sign_prehash_with_aux_rand(&id, &aux)
