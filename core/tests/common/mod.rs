@@ -1256,7 +1256,7 @@ fn through_snapshot(
     };
     let state = vm.snapshot_save().expect("quiet devices");
     assert_eq!(state.len() as u64, size);
-    let mut ram2 = ram.clone();
+    let mut ram2 = sparse_copy(ram);
     // SAFETY: ram2 is 16-byte aligned, as long as `ram`, and outlives the Vm
     // (the caller keeps both together).
     let mem = unsafe { Mem::new(ram2.as_mut_ptr() as *mut u8, cfg.ram_size) };
@@ -1268,6 +1268,21 @@ fn through_snapshot(
     backends.poll(vm);
     assert_eq!(backends.holds(), held, "every held chain posted again");
     (state.len(), held)
+}
+
+/// A copy of a guest's RAM holding only its non-zero pages: the rest stays the
+/// allocator's untouched zero pages. `ram.clone()` wrote every page, so each
+/// snapshot made a 1 GiB guest's whole RAM resident beside the old copy (2.3 GiB
+/// for Alpine's snapshot test alone, which ran beside the JS tests: #289).
+fn sparse_copy(ram: &[u128]) -> Vec<u128> {
+    const PAGE: usize = 4096 / 16;
+    let mut copy = vec![0u128; ram.len()];
+    for (to, from) in copy.chunks_mut(PAGE).zip(ram.chunks(PAGE)) {
+        if from.iter().any(|&w| w != 0) {
+            to.copy_from_slice(from);
+        }
+    }
+    copy
 }
 
 /// Moves queued console input into the PL011's RX ring as far as it has

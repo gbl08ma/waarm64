@@ -1,0 +1,420 @@
+{
+ "before1": {
+  "seconds": 723.6,
+  "memoryPeakGiB": 8.34,
+  "maxSampledGiB": 8.01,
+  "atS": 513.5,
+  "anonMaxGiB": 6.68,
+  "atPeak": [
+   {
+    "what": "ff195d48093b1dd/out/distros-6ff195d48093b1dd --ignored alpine --quiet ",
+    "pssGiB": 2.87
+   },
+   {
+    "what": "ta-dir=/tmp/waarm64-stage-YqgO55/profile-PjkFci --change-stack-guard-o",
+    "pssGiB": 0.33
+   },
+   {
+    "what": "spec --test-reporter-destination=stdout --test-reporter=./tools/test-t",
+    "pssGiB": 0.32
+   },
+   {
+    "what": "inspect-port=127.0.0.1:9229 --stack-trace-limit=10 --report-signal=SIG",
+    "pssGiB": 0.28
+   },
+   {
+    "what": "inspect-port=127.0.0.1:9229 --stack-trace-limit=10 --report-signal=SIG",
+    "pssGiB": 0.23
+   },
+   {
+    "what": "ta-dir=/tmp/playwright_chromiumdev_profile-z2iN2Y --change-stack-guard",
+    "pssGiB": 0.22
+   },
+   {
+    "what": "inspect-port=127.0.0.1:9229 --stack-trace-limit=10 --report-signal=SIG",
+    "pssGiB": 0.21
+   },
+   {
+    "what": "ta-dir=/tmp/playwright_chromiumdev_profile-Cj7wFl --change-stack-guard",
+    "pssGiB": 0.2
+   }
+  ],
+  "nativePeakPssGiB": {
+   "baremetal": 0.07,
+   "waarm64_core": 0.09,
+   "boot": 2.57,
+   "tsan boot": 2.19,
+   "tsan litmus": 2.02,
+   "tsan baremetal": 0.2,
+   "kvm_unit_tests": 0.23,
+   "litmus": 0.93,
+   "ltp": 0.25,
+   "firmware": 0.05,
+   "usb_guest": 0.09,
+   "distros": 2.98
+  },
+  "steps": {
+   "rust fmt": 0,
+   "npm deps": 0,
+   "lint deps": 0,
+   "static checks": 0,
+   "crates and builds": 32,
+   "js tests": 74,
+   "native guest-image tests (ran beside the JS tests)": 720,
+   "boot test": 74,
+   "tsan": 156,
+   "kvm-unit-tests": 305,
+   "litmus and stress": 320,
+   "LTP and kselftests": 370,
+   "firmware (EDK2)": 422,
+   "gpu guest": 442,
+   "snd guest": 443,
+   "usb guest": 444,
+   "alpine boot": 452,
+   "spin tests (alone)": 720
+  },
+  "ci": "CI OK (722 s)"
+ },
+ "before2": {
+  "seconds": 739.7,
+  "memoryPeakGiB": 7.4,
+  "maxSampledGiB": 7.04,
+  "atS": 219.0,
+  "anonMaxGiB": 6.04,
+  "atPeak": [
+   {
+    "what": "/release/build/waarm64-core/d178079c46b2aaaa/out/boot-d178079c46b2aaaa",
+    "pssGiB": 2.12
+   },
+   {
+    "what": "elease/build/waarm64-core/29c53ffb4e9d1ffe/out/litmus-29c53ffb4e9d1ffe",
+    "pssGiB": 1.91
+   },
+   {
+    "what": "tests/jit-diff-1.test.ts",
+    "pssGiB": 0.22
+   },
+   {
+    "what": "tests/browser.test.ts",
+    "pssGiB": 0.2
+   },
+   {
+    "what": "tests/jit-lockstep.test.ts",
+    "pssGiB": 0.18
+   },
+   {
+    "what": "tests/jit-diff-4.test.ts",
+    "pssGiB": 0.18
+   },
+   {
+    "what": "pad-handler-pid=4047471 --enable-crash-reporter=,stable --noerrdialogs",
+    "pssGiB": 0.18
+   },
+   {
+    "what": "tests/jit-diff-2.test.ts",
+    "pssGiB": 0.18
+   }
+  ],
+  "nativePeakPssGiB": {
+   "baremetal": 0.07,
+   "boot": 2.42,
+   "litmus": 0.85,
+   "ltp": 0.25,
+   "firmware": 0.05,
+   "distros": 3.27
+  },
+  "steps": {
+   "rust fmt": 0,
+   "npm deps": 0,
+   "lint deps": 0,
+   "static checks": 0,
+   "crates and builds": 31,
+   "js tests": 76,
+   "native guest-image tests (ran beside the JS tests)": 737,
+   "boot test": 76,
+   "tsan": 164,
+   "kvm-unit-tests": 349,
+   "litmus and stress": 386,
+   "LTP and kselftests": 449,
+   "firmware (EDK2)": 535,
+   "gpu guest": 576,
+   "snd guest": 600,
+   "usb guest": 623,
+   "alpine boot": 648,
+   "spin tests (alone)": 737
+  },
+  "ci": "CI OK (739 s)"
+ },
+ "after1": {
+  "seconds": 750.7,
+  "memoryPeakGiB": 8.05,
+  "maxSampledGiB": 7.48,
+  "atS": 137.2,
+  "anonMaxGiB": 6.4,
+  "atPeak": [
+   {
+    "what": "/release/build/waarm64-core/d178079c46b2aaaa/out/boot-d178079c46b2aaaa",
+    "pssGiB": 1.41
+   },
+   {
+    "what": "tests/dist.test.ts",
+    "pssGiB": 1.25
+   },
+   {
+    "what": "elease/build/waarm64-core/29c53ffb4e9d1ffe/out/litmus-29c53ffb4e9d1ffe",
+    "pssGiB": 0.84
+   },
+   {
+    "what": "pad-handler-pid=3898794 --enable-crash-reporter=,stable --noerrdialogs",
+    "pssGiB": 0.37
+   },
+   {
+    "what": "tests/boot-node-litmus.test.ts",
+    "pssGiB": 0.36
+   },
+   {
+    "what": "tests/boot-node-parallel.test.ts",
+    "pssGiB": 0.34
+   },
+   {
+    "what": "tests/boot-node-linux.test.ts",
+    "pssGiB": 0.25
+   },
+   {
+    "what": "--test-global-setup=./tests/dev-server.ts --test-timeout=600000 --test",
+    "pssGiB": 0.23
+   }
+  ],
+  "nativePeakPssGiB": {
+   "baremetal": 0.06,
+   "boot": 1.02,
+   "litmus": 0.28,
+   "ltp": 0.25,
+   "firmware": 0.05,
+   "distros": 1.64
+  },
+  "steps": {
+   "rust fmt": 0,
+   "npm deps": 1,
+   "lint deps": 1,
+   "static checks": 1,
+   "crates and builds": 30,
+   "js tests": 77,
+   "native guest-image tests (ran beside the JS tests)": 748,
+   "boot test": 77,
+   "tsan": 98,
+   "kvm-unit-tests": 295,
+   "litmus and stress": 323,
+   "LTP and kselftests": 392,
+   "firmware (EDK2)": 471,
+   "gpu guest": 517,
+   "snd guest": 541,
+   "usb guest": 567,
+   "alpine boot": 596,
+   "spin tests (alone)": 748
+  },
+  "ci": "CI OK (750 s)"
+ },
+ "after2": {
+  "seconds": 737.7,
+  "memoryPeakGiB": 6.91,
+  "maxSampledGiB": 6.68,
+  "atS": 153.9,
+  "anonMaxGiB": 6.42,
+  "atPeak": [
+   {
+    "what": "elease/build/waarm64-core/29c53ffb4e9d1ffe/out/litmus-29c53ffb4e9d1ffe",
+    "pssGiB": 1.39
+   },
+   {
+    "what": "tests/dist.test.ts",
+    "pssGiB": 1.14
+   },
+   {
+    "what": "/release/build/waarm64-core/d178079c46b2aaaa/out/boot-d178079c46b2aaaa",
+    "pssGiB": 1.02
+   },
+   {
+    "what": "tests/boot-node-parallel.test.ts",
+    "pssGiB": 0.55
+   },
+   {
+    "what": "tests/boot-node-litmus.test.ts",
+    "pssGiB": 0.34
+   },
+   {
+    "what": "tests/boot-node-linux.test.ts",
+    "pssGiB": 0.29
+   },
+   {
+    "what": "tests/corpus-wasm.test.ts",
+    "pssGiB": 0.23
+   },
+   {
+    "what": "--test-global-setup=./tests/dev-server.ts --test-timeout=600000 --test",
+    "pssGiB": 0.23
+   }
+  ],
+  "nativePeakPssGiB": {
+   "baremetal": 0.06,
+   "boot": 1.02,
+   "litmus": 0.24,
+   "ltp": 0.25,
+   "firmware": 0.05,
+   "distros": 1.64
+  },
+  "steps": {
+   "rust fmt": 0,
+   "npm deps": 1,
+   "lint deps": 1,
+   "static checks": 1,
+   "crates and builds": 30,
+   "js tests": 72,
+   "native guest-image tests (ran beside the JS tests)": 735,
+   "boot test": 72,
+   "tsan": 91,
+   "kvm-unit-tests": 271,
+   "litmus and stress": 284,
+   "LTP and kselftests": 321,
+   "firmware (EDK2)": 371,
+   "gpu guest": 390,
+   "snd guest": 391,
+   "usb guest": 392,
+   "alpine boot": 400,
+   "spin tests (alone)": 735
+  },
+  "ci": "CI OK (737 s)"
+ },
+ "alpsnap-before": {
+  "seconds": 34.8,
+  "memoryPeakGiB": 2.34,
+  "maxSampledGiB": 2.31,
+  "atS": 23.6,
+  "anonMaxGiB": 2.31,
+  "atPeak": [
+   {
+    "what": "ros-6ff195d48093b1dd --ignored alpine_boots_through_snapshots --quiet ",
+    "pssGiB": 2.27
+   },
+   {
+    "what": " --release --test distros -- --ignored alpine_boots_through_snapshots ",
+    "pssGiB": 0.05
+   }
+  ],
+  "nativePeakPssGiB": {
+   "distros": 2.27
+  },
+  "steps": {},
+  "ci": null
+ },
+ "alpsnap-after": {
+  "seconds": 39.8,
+  "memoryPeakGiB": 0.87,
+  "maxSampledGiB": 0.86,
+  "atS": 10.2,
+  "anonMaxGiB": 0.76,
+  "atPeak": [
+   {
+    "what": "core/tests/distros.rs --error-format=json --json=diagnostic-rendered-a",
+    "pssGiB": 0.81
+   },
+   {
+    "what": " --release --test distros -- --ignored alpine_boots_through_snapshots ",
+    "pssGiB": 0.05
+   }
+  ],
+  "nativePeakPssGiB": {
+   "distros": 0.4
+  },
+  "steps": {},
+  "ci": null
+ },
+ "boot-before": {
+  "seconds": 51.0,
+  "memoryPeakGiB": 2.87,
+  "maxSampledGiB": 2.65,
+  "atS": 16.0,
+  "anonMaxGiB": 2.63,
+  "atPeak": [
+   {
+    "what": "m64-core/653a7f597288b145/out/boot-653a7f597288b145 --ignored --quiet ",
+    "pssGiB": 2.62
+   },
+   {
+    "what": "nknown-linux-gnu/bin/cargo test -q --release --test boot -- --ignored ",
+    "pssGiB": 0.05
+   }
+  ],
+  "nativePeakPssGiB": {
+   "boot": 2.62
+  },
+  "steps": {},
+  "ci": null
+ },
+ "boot-after": {
+  "seconds": 17.7,
+  "memoryPeakGiB": 1.15,
+  "maxSampledGiB": 1.11,
+  "atS": 13.7,
+  "anonMaxGiB": 1.09,
+  "atPeak": [
+   {
+    "what": "m64-core/653a7f597288b145/out/boot-653a7f597288b145 --ignored --quiet ",
+    "pssGiB": 1.05
+   },
+   {
+    "what": "nknown-linux-gnu/bin/cargo test -q --release --test boot -- --ignored ",
+    "pssGiB": 0.05
+   }
+  ],
+  "nativePeakPssGiB": {
+   "boot": 1.05
+  },
+  "steps": {},
+  "ci": null
+ },
+ "distros-before": {
+  "seconds": 45.3,
+  "memoryPeakGiB": 3.58,
+  "maxSampledGiB": 3.28,
+  "atS": 29.8,
+  "anonMaxGiB": 3.25,
+  "atPeak": [
+   {
+    "what": "ff195d48093b1dd/out/distros-6ff195d48093b1dd --ignored alpine --quiet ",
+    "pssGiB": 3.25
+   },
+   {
+    "what": "ux-gnu/bin/cargo test -q --release --test distros -- --ignored alpine ",
+    "pssGiB": 0.05
+   }
+  ],
+  "nativePeakPssGiB": {
+   "distros": 3.25
+  },
+  "steps": {},
+  "ci": null
+ },
+ "distros-after": {
+  "seconds": 42.4,
+  "memoryPeakGiB": 1.79,
+  "maxSampledGiB": 1.7,
+  "atS": 20.5,
+  "anonMaxGiB": 1.68,
+  "atPeak": [
+   {
+    "what": "ff195d48093b1dd/out/distros-6ff195d48093b1dd --ignored alpine --quiet ",
+    "pssGiB": 1.64
+   },
+   {
+    "what": "ux-gnu/bin/cargo test -q --release --test distros -- --ignored alpine ",
+    "pssGiB": 0.05
+   }
+  ],
+  "nativePeakPssGiB": {
+   "distros": 1.64
+  },
+  "steps": {},
+  "ci": null
+ }
+}

@@ -10693,3 +10693,45 @@ taken…" and "bootVm leaves the warm workers to its caller…" (both failed fir
 
 Memory: what a stranded machine worker kept (its device worker's isolate, a failed start's few MiB) is no longer left.
 CI: see the commit.
+
+## FIX loop 13: what `ci.sh`'s JS step holds beside the native tests (#289) (2026-11-29)
+
+[#289](https://github.com/gbl08ma/waarm64/issues/289): `scripts/ci.sh` peaking near its memory cap (three OOM kills in
+nine runs on 2026-11-04 at 10 GiB; 11 GiB since). Dev VM (aarch64, 8 vCPUs, 18 GiB), Chromium 155.0.8059.84 headless,
+Node 26.7.0. Data: `results/fix13/` (`sample.py`: the scope's `memory.current`/`memory.peak`/`memory.stat` and every
+process's PSS from `/proc/*/smaps_rollup` at 1 s, each named by the test file or binary it descends from; `run.sh`
+runs `ci.sh` that way under its 11 GiB cap, `one.sh` one command under 6 GiB; `analyze.py`; `summary.json`: four
+`ci.sh` runs, two at the parent commit, two with the fix, and the native binaries alone).
+
+**What peaks.** Not the JS tests: their files stay under 1.3 GiB each (`dist.test.ts`'s build 1.2-1.3, `uefi`,
+`snapshot`, `boot-node-parallel` ~0.9; `boot-node-litmus`, 3.1 GiB in the issue, 0.4) and the step's own sum sits at
+3-5 GiB. The peaks came from the native guest-image tests that run beside them: the release `boot` binary 2.6 GiB,
+`distros`' Alpine tests 3.0, ThreadSanitizer's Buildroot and litmus parts 2.2 and 2.0 (at once), each landing on the
+JS step by chance (before: the peak 8.34 GiB at 513 s with Alpine's 2.9; 7.40 at 219 s with TSan's two).
+
+**The hold:** `core/tests/common/mod.rs`'s `through_snapshot` restored onto `ram.clone()`. The guest's RAM is a
+`vec![0u128; n]` (the allocator's untouched zero pages, resident only once the guest writes them); the clone wrote every
+page, so each snapshot made the whole RAM resident (1 GiB for Alpine) beside the old copy. Alpine's snapshot test alone:
+2.34 GiB. **The fix:** a copy of the non-zero 4 KiB pages only (`sparse_copy`), the rest left untouched.
+
+| alone, 6 GiB cap (`one.sh`) | memory.peak before | after | test time before | after |
+| --- | --- | --- | --- | --- |
+| `distros` `alpine_boots_through_snapshots` | 2.34 GiB | 0.87 | | |
+| `boot -- --ignored` (15 tests) | 2.87 GiB | 1.15 | 40.5 s | 7.3 s |
+| `distros -- --ignored alpine` (4 tests) | 3.58 GiB | 1.79 | 34.8 s | 32.0 s |
+
+Buildroot's parallel boot through 30 snapshots, six boots, spent most of its time writing the copies: the `boot` step
+in `ci.sh` went 82-88 s → 19-21 s. In `ci.sh` (the native binaries' peak PSS before → after: `boot` 2.57 → 1.02,
+`distros` 2.98 → 1.64, TSan's `boot` 2.2 → 1.8; TSan's `litmus`, which takes no snapshots, 1.9-2.0 → 1.6 by the
+run's chance):
+
+| `ci.sh`, 11 GiB cap | memory.peak | its anon max | JS step | whole run |
+| --- | --- | --- | --- | --- |
+| before (2 runs) | 8.34, 7.40 GiB | 6.68, 6.04 GiB | 646, 661 s | 724, 740 s |
+| after (2 runs) | 8.05, 6.91 GiB | 6.40, 6.42 GiB | 671, 663 s | 751, 738 s |
+
+memory.peak counts ~1 GiB of page cache the kernel reclaims before an OOM kill; the anon max is what can't go. The
+peak now falls where TSan's two parts (~3.4 GiB together) meet the JS step's heaviest minute (~130-220 s); what's
+left is held by the guests and the sanitizer's shadow, not needlessly. The JS step's time moved within its run-to-run
+spread (the two before runs differ by 15 s). Also seen, not chased: one Chromium renderer at ~2 GiB around 620-660 s
+(its owner lost to the zygote's reparenting; `virgl-browser`'s 3D Alpine guest was the Chromium test running then).
