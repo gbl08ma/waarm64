@@ -298,10 +298,12 @@ Everything a node does with the registry goes through a room client of its own i
 (`room.rs`, a `Client` in names mode): same room, **a node key made new each session**, relay only, no guest, no
 signalling, its own DERP and Nostr connections (connection numbers from `NAMES_CONN`, 0x40000000), and **incoming
 handshakes only while its own question is open** (2.5 s, 32 at once: the servers answering it; a key let in that
-hasn't served a second after its handshake makes room for a newcomer) **or from the servers a member's `fetch` named**.
+hasn't served a second after its handshake makes room for a newcomer, the side letting it go: a server keeps its
+session when it carries an asker or a run) **or from the servers a member's `fetch` named**.
 So a server never learns which node asked (not its key, address or name; not its IP address, which only DERP sees),
 and the node's own key carries none of it. A server's names client runs while the room does (again a minute after it
-fails); a member's (`member.rs`, room.rs `MemberHost`) starts at the guest's first query for a name that isn't a key
+fails; a stopped server has no deadline meanwhile, so the worker doesn't tick it while the next names client
+connects); a member's (`member.rs`, room.rs `MemberHost`) starts at the guest's first query for a name that isn't a key
 and closes after 10 minutes without one. A first lookup asks through the relays at once; "who serves?" and a contest's
 `fetch` wait until its home region is up, so the servers' call backs reach it.
 
@@ -329,7 +331,8 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   second, apart from the node's call backs and trials, so a flood of questions can't keep the node's own lookups out).
   The hash is over the owner key, not the names client's: an owner key costs a registration, a names client's key
   nothing. It holds 32 askers at once (one let go after 60 s without a request, or 10 minutes after it came; with every
-  place taken the longest-held makes room, never a sync partner). The asker sends `spread` 6 (1/64), then 3 after
+  place taken the longest-held makes room, never a sync partner: not its own runs' partners, an answer to its open
+question, or a server whose `sync` came within 15 s, `SYNCING_FOR`). The asker sends `spread` 6 (1/64), then 3 after
   0.4 s, then 0 (everyone) after 1 s, and stops at the first round that brings an answer. Measured on the bus (200
   questions, a name a server): one server answers in the third round (176 of 200); twenty in the second (137); 500 in
   the first every time, by 7.6 servers.
@@ -341,8 +344,9 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
 - **The choice** (the plain draw): an answer counts when its rank fell in a round already sent, once a name and once an
   owner key; 0.3 s after the first, the asker keeps the two with the lowest `BLAKE2s(nonce, owner key)` (not the
   fastest, which an attacker could always be, nor the lowest names-client keys, which it could grind) and lets the rest
-  go (a server keeps the session of one that is also its asker or partner: their questions crossed). The accept window does the same once full. With one answer only, it asks everyone at once, so it holds two where
-  the room has two. Registrations buy places in this draw; what it's used for is what that can't hurt much (a refresh
+  go (a server keeps the session of one that is also its asker or partner: their questions crossed). The accept window does the same once full. With one answer only, a member asks everyone at once
+  (spread 0, and the choice 0.3 s after), so it holds two where the room has two; a server doesn't: its round syncs
+  with that one, and the next round draws afresh (findings: "A server widening"). Registrations buy places in this draw; what it's used for is what that can't hurt much (a refresh
   can be shown a stale zone or a release hidden, never another owner). A member holds its servers while it asks and 3
   minutes after, and **redraws them 15 minutes after they were drawn**; one that fails is let go.
 - **Nobody answered** 1.5 s after the third round (a member's question: for a refresh, the dialog's check, a put, or a
@@ -436,7 +440,7 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   copies arriving partial, because a sync `get` says everything held and the other sends what's lacking, and a run cut
   short is only ever worse than the whole. The price: a back-order isn't carried until its owner's agent puts it again
   (at its next renewal, two weeks at most, or when it sees the name free).
-- **Sync** (`Run`): a round asks "who serves?" afresh and syncs with the two servers it keeps, at the start and every 5
+- **Sync** (`Run`): a round asks "who serves?" afresh and syncs with the two servers it keeps (one, when one answered), at the start and every 5
   minutes (± 30 s); **a round whose sync brought names is followed by the next 30 to 40 s on** (`QUICK_ROUND`, 8 in a
   row). Ranges of name ids (`wire::Range`, by leading nibbles) are summarized by a fingerprint (the XOR of 8 bytes of
   `BLAKE2s(id, version)` over their names) and a count; a name's version is 8 bytes of SHA-256 over its kept entries'
@@ -447,8 +451,12 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   that proved a live name** is answered `sync`, `have` and `get all` (by its `serve`, or a run's first `sync` carrying
   a live name's entry and its owner key's signature over both names keys, `waarm64/names/peer`). A run is bounded: past
   depth 63 or a listing past 64 names it ends; 8,192 `sync`s; as many `get`s as the bound holds names; **4 minutes**
-  (`RUN_MAX`), after which the next round starts at once (a breach waits for the round's 5 minutes). A server answers
-  "who serves?" only once its first round is over and verified, or nobody answered it. A changed name is told in
+  (`RUN_MAX`), after which the next round starts at once (a breach waits for the round's 5 minutes). A run's requests
+  still in flight when it ends go with it (their answers or timeouts never reach the next run with that partner). A
+  request that times out ends its run, failed. A server answers "who serves?" only once its first round is over and
+  verified, or nobody answered it; **a first round whose every run failed** (its partners gone or silent) **or whose
+  answers all went before the choice doesn't count**: it asks again in 1.5 to 3 s, three times (`FAILED_ROUNDS`), and
+  then counts as synced. A changed name is told in
   `have` to this round's servers and those synced with in the last 10 minutes.
 - **`get`'s member modes**: `owner` (the owning chain's last entry and zone, what the member lacks; a tombstone's release
   when the member's last entry is on it) and `history` (the whole run and zone), each counting as the name asked for;
@@ -985,6 +993,22 @@ Negentropy) is the repair primitive: no parameter to guess, a few round trips.
   started together and answered each other's questions share one session, and the one whose question was over forgot
   the other's late `serve`, cutting the other's only run of its first round, which then waited for its next round 5
   minutes on, holding nothing but its own (`twenty_servers_converge`: 410 and 420 s for 2 seeds of 2,100, #284).
+- **A run cut by its time left its requests in flight**, the slow ones it was cut for: when they timed out, seconds
+  into the next run with the same partner (the round that starts at once), they cleared that run's descent, and late
+  answers ended it early (review/names finding 1, `a_cut_runs_requests_dont_act_on_the_next_run`).
+- **A server widening a one-answer question to everyone, as a member does**, cost more than it gave: ~22% of a
+  3-server room's rounds bring one answer (6 of 30 on the bus), and asking everyone then has every server answer;
+  `twenty_servers_converge` over 300 seeds (1 s steps) converged in 32.5 s on average with it, 27.4 s without (median
+  40 against 37 s; why wasn't measured: perhaps the widened questions spending the answerers' 4 a second, so that
+  others found nobody), and every server answers each such question (review/names finding 3: this page said a server
+  widened; the code never did, and stays so).
+- **A first round that failed counted as synced**: a new server whose partner went before anything came answered
+  NXDOMAIN for every name it never fetched, for the ~5 minutes to its next round; a round whose answers all went before
+  the choice started no run and never ended, so the server stayed unsynced as long (review/names findings 4 and 5).
+- **The longest-held asker was often a server syncing with this one** (servers stay askers for minutes, members come
+  and go), and the accept window's eviction forgot keys directly: each cut another server's run (findings 5 and 8).
+  With the fixes of findings 1, 2, 4, 5 and 8, `twenty_servers_converge` over 2,100 seeds converged as before: 708,
+  1,181 and 211 seeds in 30, 40 and 50 s before, 708, 1,168 and 224 after, none later.
 - **Draws a test left on the system's randomness** (the names clients' keys, Nostr authors, nonces) made one test's run
   differ from the next, alone: the test's seeded stream (`WAARM64_TS_SEED`) now draws them all in the tests.
 - **Transfer ids restarted per peer** let a peer forgotten on one side and met again drop new transfers as done.

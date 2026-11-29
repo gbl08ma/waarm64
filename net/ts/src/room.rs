@@ -2099,11 +2099,10 @@ impl Client {
                     if !expected {
                         self.trials_in.push_back(now);
                     }
-                    if names
-                        && let Some(k) = self.names_window.admit(src, now)
-                        && let Some(old) = self.wg.peer_id(NodePublicKey::from_bytes(k))
-                    {
-                        self.forget(old);
+                    // The key whose place it took is let go by the side, which keeps a session that carries more (a
+                    // server's asker or run partner: review/names finding 5; forgotten here, it cut their syncs).
+                    if names && let Some(k) = self.names_window.admit(src, now) {
+                        self.names_events.push_back(Input::LetGo(k));
                     }
                     self.drain_pending(id, now);
                 }

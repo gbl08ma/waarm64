@@ -10,8 +10,8 @@ use super::{
     Invalid,
     entry::{Entry, Kind, Stamped},
     server::{
-        ANSWERS_PER_SECOND, Cmd, Config, Input, MAX_BYTES, MAX_NAMES, REPLIES_PER_TAG, SPREADS,
-        Server, Title, UNITS_PER_TURN, check_serve, in_share, rank, share_hash,
+        ANSWERS_PER_SECOND, Cmd, Config, Input, MAX_BYTES, MAX_NAMES, REPLIES_PER_TAG, RUN_MAX,
+        SPREADS, Server, Title, UNITS_PER_TURN, check_serve, in_share, rank, share_hash,
     },
     store::read_record,
     testkit::{Bitcoin, DAY, HOUR, Services, params},
@@ -4123,4 +4123,435 @@ fn a_release_beats_a_renewal_waiting_at_its_parent() {
             );
         }
     }
+}
+
+// ---- review/names: the servers' runs, rounds and evictions (FIX loop 18) ----
+
+/// What a scripted partner sees of its victim: a question's round (its spread), a message to the partner (and its
+/// transfer, to answer), or a turn of the clock.
+enum Seen<'a> {
+    Publish(u8),
+    Msg(&'a Msg, u32),
+    Tick,
+}
+
+/// A victim server holding nothing and one scripted partner, `pk`, that holds a live name and serves with it when told:
+/// what the partner does is the test's (`Scripted::run`'s handler), the victim is the real thing.
+struct Scripted {
+    v: Server,
+    vk: [u8; 32],
+    pk: [u8; 32],
+    x: Transfers,
+    /// The partner's answers held back: (when, transfer, answer).
+    later: Vec<(Instant, u32, Msg)>,
+    /// The last question's nonce.
+    nonce: [u8; 16],
+    names_value: [u8; 32],
+    sk: k256::schnorr::SigningKey,
+    last: WireEntry,
+    t0: Instant,
+    now: Instant,
+    forgot: Vec<[u8; 32]>,
+}
+
+impl Scripted {
+    fn new(seed: u64) -> Scripted {
+        let mut b = Bitcoin::new(ROOM, seed);
+        let (key, item) = b.title(1, "partner", t(20), &[t(5)], [9; 32]);
+        let (vk, pk) = ([0x11; 32], [0x22; 32]);
+        let mut v = Server::new(ROOM, cfg(vec![]), T);
+        let t0 = Instant::now();
+        v.start(vk, t0);
+        Scripted {
+            v,
+            vk,
+            pk,
+            x: Transfers::default(),
+            later: Vec::new(),
+            nonce: [0; 16],
+            names_value: b.names.value,
+            sk: k256::schnorr::SigningKey::from_bytes(&key).unwrap(),
+            last: item.entries.last().unwrap().clone(),
+            t0,
+            now: t0,
+            forgot: Vec::new(),
+        }
+    }
+
+    fn unix(&self) -> u64 {
+        T + self.now.duration_since(self.t0).as_secs()
+    }
+
+    /// The partner answers the last question.
+    fn serve(&mut self) {
+        let h = super::entry::tagged(
+            "waarm64/names/serve",
+            &[&self.names_value, &self.nonce, &self.pk],
+        );
+        let m = Msg::Serve {
+            nonce: self.nonce,
+            entries: vec![self.last.clone()],
+            sig: super::entry::sign(&self.sk, &h),
+        };
+        self.x.send(self.vk, &m.encode(0), self.now);
+    }
+
+    /// The partner answers transfer `xid` with `m`, `after` from now.
+    fn answer(&mut self, after: Duration, xid: u32, m: Msg) {
+        self.later.push((self.now + after, xid, m));
+    }
+
+    /// The victim's session with the partner goes (its transport forgot it).
+    fn gone(&mut self) {
+        let (now, unix) = (self.now, self.unix());
+        self.v.input(Input::Gone(self.pk), now, unix);
+    }
+
+    /// Runs for `limit` of the clock, in steps of 100 ms at most, or until `on` says stop (true).
+    fn run(&mut self, limit: Duration, on: &mut dyn FnMut(&mut Scripted, Seen) -> bool) {
+        let end = self.now + limit;
+        while self.now < end {
+            let unix = self.unix();
+            while let Some(c) = self.v.poll() {
+                match c {
+                    Cmd::Publish { nonce, spread } => {
+                        self.nonce = nonce;
+                        if on(self, Seen::Publish(spread)) {
+                            return;
+                        }
+                    }
+                    Cmd::Send { to, data } if to == self.pk => {
+                        if let Some((xid, m)) = self.x.input(self.vk, &data, self.now) {
+                            let msg = Msg::decode(&m).unwrap().0;
+                            if on(self, Seen::Msg(&msg, xid)) {
+                                return;
+                            }
+                        }
+                    }
+                    Cmd::Forget(k) => self.forgot.push(k),
+                    _ => {}
+                }
+            }
+            let now = self.now;
+            let (due, wait): (Vec<_>, Vec<_>) = self.later.drain(..).partition(|l| l.0 <= now);
+            self.later = wait;
+            for (_, xid, m) in due {
+                self.x.send(self.vk, &m.encode(xid), now);
+            }
+            self.x.tick(now);
+            let out = std::mem::take(&mut self.x.out);
+            for (_, d) in &out {
+                let pk = self.pk;
+                self.v.input(
+                    Input::Datagram {
+                        from: pk,
+                        data: d.clone(),
+                    },
+                    now,
+                    unix,
+                );
+            }
+            if out.is_empty() {
+                let next = [
+                    self.v.deadline(),
+                    self.later.iter().map(|l| l.0).min(),
+                    self.x.deadline(),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+                let step = now + Duration::from_millis(100);
+                self.now = next.map_or(step, |d| d.clamp(now + Duration::from_millis(1), step));
+                let (now, unix) = (self.now, self.unix());
+                self.v.tick(now, unix);
+                if on(self, Seen::Tick) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// review/names finding 1: a run cut by `RUN_MAX` left its requests in flight, and when they timed out (or were
+/// answered late) they acted on the next run with the same partner: its descent thrown away seconds after it began.
+#[test]
+fn a_cut_runs_requests_dont_act_on_the_next_run() {
+    let differ = |k: usize| super::wire::Fp {
+        hash: [k as u8 + 1; 8],
+        count: 1000,
+    };
+    // One sixteenth differs, the others match the victim's (empty) ranges.
+    let mut one = [super::wire::Fp::default(); 16];
+    one[0] = differ(0);
+    let mut all = [super::wire::Fp::default(); 16];
+    for (k, f) in all.iter_mut().enumerate() {
+        *f = differ(k);
+    }
+    let mut p = Scripted::new(60);
+    let (mut runs, mut child_at, mut grandchild) = (0, None, None);
+    p.run(Duration::from_secs(900), &mut |p, s| {
+        match s {
+            Seen::Publish(0) => p.serve(),
+            Seen::Msg(Msg::Sync { range, .. }, xid) => {
+                if range.depth == 0 {
+                    runs += 1;
+                }
+                if runs == 1 {
+                    // A slow partner: every answer 12 s on (under the request's 15 s), three nibbles deep, so the run
+                    // is cut by its time with 8 requests in flight; those sent in its last 15 s are never answered
+                    // (the slow ones), so they time out after the next run began.
+                    if p.now >= p.t0 + RUN_MAX - Duration::from_secs(15) {
+                        return false;
+                    }
+                    let a = if range.depth < 3 {
+                        SyncAnswer::Children(all)
+                    } else {
+                        SyncAnswer::Same
+                    };
+                    p.answer(Duration::from_secs(12), xid, Msg::SyncAnswer(a));
+                } else if runs > 2 {
+                    return true;
+                } else {
+                    match range.depth {
+                        0 => p.answer(
+                            Duration::ZERO,
+                            xid,
+                            Msg::SyncAnswer(SyncAnswer::Children(one)),
+                        ),
+                        1 => {
+                            child_at = Some(p.now);
+                            p.answer(
+                                Duration::from_secs(12),
+                                xid,
+                                Msg::SyncAnswer(SyncAnswer::Children(one)),
+                            );
+                        }
+                        _ => {
+                            grandchild = Some(p.now);
+                            return true;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        false
+    });
+    assert!(
+        runs >= 2,
+        "the first run was cut and the next began ({runs} runs)"
+    );
+    // (A third run is the next round's, ~5 minutes on.)
+    assert!(child_at.is_some(), "the next run descended");
+    assert!(
+        grandchild.is_some(),
+        "the next run's descent went on after its child's answer (the cut run's timeouts ended it)"
+    );
+}
+
+/// review/names finding 2: a stopped server's deadline (its settle and round timers) passed while its names client
+/// was made again and connected, and the room worker ticked it at once, over and over.
+#[test]
+fn a_stopped_servers_deadline_isnt_in_the_past() {
+    let mut p = Scripted::new(61);
+    p.run(Duration::from_secs(5), &mut |p, s| {
+        if let Seen::Publish(0) = s {
+            p.serve();
+        }
+        false
+    });
+    p.v.stop();
+    let now = p.now + Duration::from_secs(61);
+    let d = p.v.deadline();
+    assert!(
+        d.is_none_or(|d| d > now),
+        "a stopped server's deadline {:?} before now",
+        d.map(|d| now - d)
+    );
+}
+
+/// review/names finding 4: a first round whose only run went before anything came counted as synced: the server
+/// answered NXDOMAIN for names it never fetched, and asked again ~5 minutes on.
+#[test]
+fn a_first_round_whose_runs_failed_isnt_synced() {
+    let mut p = Scripted::new(63);
+    let mut cut = 0;
+    p.run(Duration::from_secs(10), &mut |p, s| {
+        match s {
+            Seen::Publish(0) => p.serve(),
+            Seen::Msg(Msg::Sync { range, .. }, _) if range.depth == 0 => {
+                cut += 1;
+                p.gone();
+            }
+            _ => {}
+        }
+        false
+    });
+    assert!(cut >= 1);
+    assert!(
+        !p.v.synced,
+        "synced after {cut} rounds whose only run went before anything came"
+    );
+    assert!(
+        p.v.stats.rounds >= 2,
+        "asked again soon: {} rounds",
+        p.v.stats.rounds
+    );
+    // A partner that keeps failing doesn't keep the server silent for good.
+    p.run(Duration::from_secs(60), &mut |p, s| {
+        match s {
+            Seen::Publish(0) => p.serve(),
+            Seen::Msg(Msg::Sync { range, .. }, _) if range.depth == 0 => p.gone(),
+            _ => {}
+        }
+        false
+    });
+    assert!(
+        p.v.synced,
+        "synced after {} rounds that failed",
+        p.v.stats.rounds
+    );
+}
+
+/// review/names finding 5: every answer gone before the choice (its session closed) started no run and never ended
+/// the round: the new server stayed unsynced for ~5 minutes.
+#[test]
+fn a_choice_with_every_answer_gone_asks_again_soon() {
+    let mut p = Scripted::new(64);
+    let (mut served, mut went) = (None, false);
+    p.run(Duration::from_secs(10), &mut |p, s| {
+        match s {
+            Seen::Publish(0) => {
+                p.serve();
+                served.get_or_insert(p.now);
+            }
+            // 100 ms after the serve, before the choice (300 ms after it): its session goes.
+            Seen::Tick
+                if !went && served.is_some_and(|t| p.now >= t + Duration::from_millis(100)) =>
+            {
+                went = true;
+                p.gone();
+            }
+            _ => {}
+        }
+        false
+    });
+    assert!(went);
+    assert!(
+        p.v.stats.rounds >= 2 || p.v.synced,
+        "{} rounds, synced {}; next deadline in {:?}",
+        p.v.stats.rounds,
+        p.v.synced,
+        p.v.deadline().map(|d| d - p.now)
+    );
+}
+
+/// review/names finding 8: with every asker's place taken, a new question evicted the asker held longest even while
+/// it was a server running its sync on this one (servers stay askers for minutes, members come and go), cutting that
+/// server's run.
+#[test]
+fn a_full_server_doesnt_evict_an_asker_syncing_with_it() {
+    use super::server::{MAX_ASKERS, peer_hash};
+    let mut b = Bitcoin::new(ROOM, 65);
+    let (key, item) = b.title(1, "busy", t(20), &[t(5)], [9; 32]);
+    let (okey, oitem) = b.title(2, "other", t(20), &[t(5)], [8; 32]);
+    let mut s = Server::new(ROOM, cfg(vec![Title { key, item }]), T);
+    let me = [0x10; 32];
+    let mut now = Instant::now();
+    s.start(me, now);
+    s.synced = true;
+    while s.poll().is_some() {}
+    let ask = |s: &mut Server, now: Instant, n: u8, asker: [u8; 32]| -> Vec<Cmd> {
+        let q = Question {
+            key: asker,
+            region: 0,
+            time: T,
+            nonce: [n; 16],
+            spread: 0,
+        };
+        s.input(Input::Question { q, region: 0 }, now, T);
+        std::iter::from_fn(|| s.poll()).collect()
+    };
+    // The longest held: a server that asked, and runs its sync on us.
+    let syncing = [0x33; 32];
+    let cmds = ask(&mut s, now, 0, syncing);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Cmd::CallBack { key, .. } if *key == syncing))
+    );
+    let osk = k256::schnorr::SigningKey::from_bytes(&okey).unwrap();
+    let proof = super::wire::Proof {
+        entry: oitem.entries.last().unwrap().clone(),
+        sig: super::entry::sign(&osk, &peer_hash(s.names(), &me, &syncing)),
+    };
+    let sync = |range: Range, proof: Option<Box<super::wire::Proof>>| Msg::Sync {
+        range,
+        fp: Default::default(),
+        proof,
+    };
+    let got = exchange(
+        &mut s,
+        syncing,
+        1,
+        &sync(Range::ALL, Some(Box::new(proof))),
+        now,
+        T,
+    );
+    assert!(
+        matches!(got.first(), Some(Msg::SyncAnswer(_))),
+        "{got:?}: its sync answered"
+    );
+    // Members ask meanwhile and take every other place (4 a second, the budget).
+    for k in 0..(MAX_ASKERS - 1) as u8 {
+        now += Duration::from_millis(300);
+        ask(&mut s, now, k + 1, [0x80 + k; 32]);
+    }
+    assert_eq!(s.askers(), MAX_ASKERS);
+    // Its run goes on (another range), and one more member asks.
+    now += Duration::from_millis(300);
+    let got = exchange(&mut s, syncing, 2, &sync(Range::ALL.child(3), None), now, T);
+    assert!(matches!(got.first(), Some(Msg::SyncAnswer(_))), "{got:?}");
+    now += Duration::from_millis(300);
+    let cmds = ask(&mut s, now, 200, [0xf0; 32]);
+    let forgot: Vec<[u8; 32]> = (cmds.iter())
+        .filter_map(|c| match c {
+            Cmd::Forget(k) => Some(*k),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !forgot.contains(&syncing),
+        "the server syncing with us was evicted"
+    );
+    assert_eq!(forgot.len(), 1, "a member made room: {forgot:?}");
+}
+
+/// review/names finding 5: the accept window's eviction forgot the key whose place it gave (room.rs), bypassing what
+/// `let_go` keeps; it goes through the side now, and a server keeps an asker's session.
+#[test]
+fn a_place_in_the_window_let_go_keeps_an_askers_session() {
+    let mut b = Bitcoin::new(ROOM, 66);
+    let (key, item) = b.title(1, "mine", t(20), &[t(5)], [9; 32]);
+    let mut s = Server::new(ROOM, cfg(vec![Title { key, item }]), T);
+    let now = Instant::now();
+    s.start([0x10; 32], now);
+    s.synced = true;
+    while s.poll().is_some() {}
+    let (asker, stranger) = ([0x44; 32], [0x55; 32]);
+    let q = Question {
+        key: asker,
+        region: 0,
+        time: T,
+        nonce: [3; 16],
+        spread: 0,
+    };
+    s.input(Input::Question { q, region: 0 }, now, T);
+    while s.poll().is_some() {}
+    assert_eq!(s.askers(), 1);
+    let forgot = |s: &mut Server, k: [u8; 32]| {
+        s.input(Input::LetGo(k), now, T);
+        std::iter::from_fn(|| s.poll()).any(|c| c == Cmd::Forget(k))
+    };
+    assert!(!forgot(&mut s, asker), "the asker's session kept");
+    assert!(forgot(&mut s, stranger), "a stranger's let go");
 }

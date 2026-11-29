@@ -71,6 +71,9 @@ pub(super) const NOBODY_MAX: Duration = Duration::from_secs(600);
 /// A server whose question found nobody, but which refused a question meanwhile for not being synced yet, asks again
 /// after this and as much again at random (two servers that started together: N0c's 30 s).
 pub(super) const ASK_SOON: Duration = Duration::from_millis(1500);
+/// A server's first rounds whose every run failed (its partner gone, or not answering) before it counts as synced: each
+/// is asked again after [`ASK_SOON`] and as much again at random (review/names finding 4).
+const FAILED_ROUNDS: u32 = 3;
 /// Incoming handshakes a question lets in (servers answering it), at most at once.
 pub const ACCEPT_MAX: usize = 32;
 /// A key let in that hasn't served this long after its handshake makes room for a newcomer (a server's `serve` comes
@@ -160,6 +163,8 @@ const DROPPED_FOR: u64 = 24 * 3600;
 const SETTLE_EVERY: Duration = Duration::from_secs(60);
 /// Servers that synced with us are told `have` for this long after.
 const SYNCED_WITH_FOR: Duration = Duration::from_secs(600);
+/// An asker whose `sync` came this lately is running its sync on us: it doesn't make room for a newcomer.
+const SYNCING_FOR: Duration = REQUEST_TIMEOUT;
 
 pub struct Title {
     /// The name's owner key (its secret).
@@ -188,6 +193,9 @@ pub enum Input {
     Datagram { from: [u8; 32], data: Vec<u8> },
     /// The transport forgot that peer.
     Gone([u8; 32]),
+    /// The transport's accept window let that peer's place go to a newcomer: the side lets it go (a server keeps its
+    /// session when it also carries an asker or a run: review/names finding 5).
+    LetGo([u8; 32]),
     /// The page's answer to [`Cmd::Fetch`] `id`: the HTTP status (0: no answer, the fetch failed) and the body.
     Fetched { id: u32, status: u16, body: Vec<u8> },
     /// An ask under the names tag (a server's), opened and checked as a question is; `region` the link's index of the
@@ -540,6 +548,8 @@ struct Run {
     have: BTreeSet<[u8; 32]>,
     /// When it started: a run ends [`RUN_MAX`] after, whatever is left (the next round goes on from what came).
     started: Option<Instant>,
+    /// A request of it failed (timed out, or its transfer gave up): it ends once what's in flight is answered.
+    failed: bool,
 }
 
 /// Something taken to be verified: where it came from, the item, how far it got.
@@ -652,6 +662,10 @@ pub struct Server {
     last_unix: u64,
     /// The round's runs are over: synced once what they brought is verified.
     round_over: bool,
+    /// A run of the round ended whole (or cut by its time, or by a breach): not every one failed.
+    round_ok: bool,
+    /// First rounds in a row whose every run failed ([`FAILED_ROUNDS`]).
+    failed_rounds: u32,
     /// Names the round's sync changed (from its runs and `have`s), and the quick rounds in a row so far.
     round_brought: usize,
     quick: u32,
@@ -742,6 +756,8 @@ impl Server {
             now: Instant::now(),
             last_unix: unix,
             round_over: false,
+            round_ok: false,
+            failed_rounds: 0,
             round_brought: 0,
             quick: 0,
             out: outside::Outside::default(),
@@ -875,6 +891,9 @@ impl Server {
         self.proof_tried.clear();
         self.ids_asked.clear();
         self.sync_spent.clear();
+        // The old session's call backs, to askers of the old key, don't fire on the next one.
+        self.deferred.clear();
+        (self.round_over, self.round_ok) = (false, false);
         self.out.stop();
     }
 
@@ -953,6 +972,9 @@ impl Server {
     // ---- Time ----
 
     pub fn deadline(&self) -> Option<Instant> {
+        // Stopped: nothing ticks until it starts again (review/names finding 2: its timers passed while the next names
+        // client connected, and the room worker ticked it at once, over and over).
+        self.key?;
         let ask = self.ask.as_ref().map(|a| match a.first {
             Some(f) => f + CHOOSE_AFTER,
             None => match ROUND_AT.get(a.round) {
@@ -962,8 +984,11 @@ impl Server {
         });
         // Verification waits: the next turn at once (a slice a turn).
         let jobs = (self.jobs.front().or(self.puts.front())).map(|_| self.now);
+        // A round over (its runs ended by an input): its end is looked at the next turn.
+        let over = self.round_over.then_some(self.now);
         [
             ask,
+            over,
             self.next_round,
             self.xf.deadline(),
             self.reqs.values().map(|(_, t)| *t).min(),
@@ -1029,26 +1054,33 @@ impl Server {
         }
         if self.round_over && self.jobs.is_empty() {
             self.round_over = false;
-            if !self.synced {
-                self.log("synced: answering questions".into());
+            let ok = std::mem::take(&mut self.round_ok);
+            // A first round whose every run failed before it ended (its partners gone, or not answering), or whose
+            // answers all went before the choice, isn't synced: it holds little or nothing, and would answer NXDOMAIN for
+            // what it never fetched (review/names findings 4 and 5). It asks again soon, a few times.
+            if !ok && !self.synced && self.failed_rounds < FAILED_ROUNDS {
+                self.failed_rounds += 1;
+                let soon = ASK_SOON
+                    + Duration::from_millis(
+                        u64::from_le_bytes(random()) % (ASK_SOON.as_millis() as u64 + 1),
+                    );
+                self.log(format!(
+                    "a first round whose runs all failed; asking again in {} ms",
+                    soon.as_millis()
+                ));
+                self.next_round = Some(now + soon);
+                self.round_brought = 0;
+            } else {
+                self.round_ended(now);
             }
-            self.synced = true;
-            // A round that brought names: the next soon, while there is more to find (a few in a row at most).
-            if self.round_brought > 0 && self.quick < QUICK_ROUNDS {
-                self.quick += 1;
-                let jitter =
-                    u64::from_le_bytes(random()) % (QUICK_ROUND.as_millis() as u64 / 3 + 1);
-                let soon = now + QUICK_ROUND + Duration::from_millis(jitter);
-                self.next_round = Some(self.next_round.map_or(soon, |t| t.min(soon)));
-            } else if self.round_brought == 0 {
-                self.quick = 0;
-            }
-            self.round_brought = 0;
         }
         // Our question's rounds, its choice, or nobody.
         if let Some(a) = &self.ask {
             if let Some(f) = a.first {
                 if now >= f + CHOOSE_AFTER {
+                    // One answer is one partner for the round: a server doesn't widen to everyone as a member does
+                    // (review/names finding 3: twenty servers converged 5 s later on average, every server answering
+                    // each such question; the next round draws afresh).
                     self.choose(now, unix);
                 }
             } else if a.round < SPREADS.len() {
@@ -1106,6 +1138,25 @@ impl Server {
             self.outside_scan(unix);
         }
         self.flush();
+    }
+
+    /// The round is over and counts: synced, and the next round soon if this one brought names.
+    fn round_ended(&mut self, now: Instant) {
+        if !self.synced {
+            self.log("synced: answering questions".into());
+        }
+        self.synced = true;
+        self.failed_rounds = 0;
+        // A round that brought names: the next soon, while there is more to find (a few in a row at most).
+        if self.round_brought > 0 && self.quick < QUICK_ROUNDS {
+            self.quick += 1;
+            let jitter = u64::from_le_bytes(random()) % (QUICK_ROUND.as_millis() as u64 / 3 + 1);
+            let soon = now + QUICK_ROUND + Duration::from_millis(jitter);
+            self.next_round = Some(self.next_round.map_or(soon, |t| t.min(soon)));
+        } else if self.round_brought == 0 {
+            self.quick = 0;
+        }
+        self.round_brought = 0;
     }
 
     // ---- Asking ----
@@ -1231,6 +1282,10 @@ impl Server {
         );
         let (keep, rest) = a.choose();
         self.cmds.push_back(Cmd::Accept { until: now, max: 0 });
+        self.round_ok = false;
+        // Every answer gone before the choice (their sessions closed): a round of no runs, over at once, as a failed
+        // one (review/names finding 5: it started no run, so the round never ended and a first one never synced).
+        self.round_over |= keep.is_empty();
         for k in keep {
             self.proven.insert(k);
             self.start_run(k, now);
@@ -1309,7 +1364,7 @@ impl Server {
             }
             return;
         }
-        if !self.key_allows(&q.key, now) || !self.asker_room(&q.key) {
+        if !self.key_allows(&q.key, now) || !self.asker_room(&q.key, now) {
             self.stats.refused += 1;
             return;
         }
@@ -1355,10 +1410,19 @@ impl Server {
 
     /// Whether `key` may be held as an asker: with every place taken, the one held longest goes (junk can't keep them
     /// all for good), but never a sync partner of this round.
-    fn asker_room(&mut self, key: &[u8; 32]) -> bool {
+    fn asker_room(&mut self, key: &[u8; 32], now: Instant) -> bool {
         if self.askers.len() >= MAX_ASKERS && !self.askers.contains_key(key) {
+            // Nor an answer to our open question (their questions crossed), nor a server running its sync on us
+            // (review/names findings 5 and 8: servers stay askers for minutes, members come and go, so the longest held
+            // was often a server syncing with this one).
+            let syncing = |k: &[u8; 32]| {
+                (self.synced_with.get(k))
+                    .is_some_and(|t| now.saturating_duration_since(*t) < SYNCING_FOR)
+            };
+            let answer =
+                |k: &[u8; 32]| self.ask.as_ref().is_some_and(|a| a.answers.contains_key(k));
             let old = (self.askers.iter())
-                .filter(|(k, _)| !self.runs.contains_key(*k))
+                .filter(|(k, _)| !self.runs.contains_key(*k) && !answer(k) && !syncing(k))
                 .min_by_key(|(_, a)| a.since)
                 .map(|(k, _)| *k);
             let Some(old) = old else {
@@ -1430,7 +1494,7 @@ impl Server {
                 // A call back, as a question's answer is: from the answers' budget, a key's few a minute.
                 if !room_in(&mut self.answers, ANSWERS_PER_SECOND, now)
                     || !self.key_allows(&a.key, now)
-                    || !self.asker_room(&a.key)
+                    || !self.asker_room(&a.key, now)
                 {
                     self.stats.refused += 1;
                     return;
@@ -1620,6 +1684,12 @@ impl Server {
             Input::Ask { ask, region, via } => self.on_ask(ask, region, via, now, unix),
             Input::Reply(_) => {}
             Input::Gone(k) => self.gone(k),
+            Input::LetGo(k) => {
+                if let Some(a) = &mut self.ask {
+                    a.answers.remove(&k);
+                }
+                self.let_go(k);
+            }
             Input::Fetched { id, status, body } => self.fetched(id, status, &body, now, unix),
             Input::Datagram { from, data } => {
                 if let Some((xid, payload)) = self.xf.input(from, &data, now) {
@@ -1977,15 +2047,29 @@ impl Server {
     /// A partner that broke the protocol: the round with it ends (what it sent so far stays, checked as anything is).
     fn end_run(&mut self, partner: [u8; 32], why: &str) {
         self.log(format!("a sync partner refused: {why}"));
-        if self.runs.remove(&partner).is_some() && self.runs.is_empty() {
-            self.round_over = true;
+        self.drop_run_reqs(partner);
+        if self.runs.remove(&partner).is_some() {
+            self.round_ok = true;
+            if self.runs.is_empty() {
+                self.round_over = true;
+            }
         }
+    }
+
+    /// A run's requests still in flight are its own: they mustn't act on the next run with that partner (review/names
+    /// finding 1: a run cut by its time left 8, whose timeouts cleared the next run's descent, or whose late answers
+    /// ended it early). Their answers, if any come, find no request and are dropped.
+    fn drop_run_reqs(&mut self, partner: [u8; 32]) {
+        (self.reqs).retain(|(p, _), (r, _)| {
+            *p != partner || !matches!(r, Req::Sync(_) | Req::Get(true, _))
+        });
     }
 
     // ---- Sync ----
 
     fn start_run(&mut self, partner: [u8; 32], now: Instant) {
         self.stats.syncs += 1;
+        self.drop_run_reqs(partner);
         self.runs.insert(
             partner,
             Run {
@@ -2061,6 +2145,7 @@ impl Server {
         let run = &self.runs[&partner];
         if run.outstanding == 0 && run.stack.is_empty() && run.gets.is_empty() {
             let run = self.runs.remove(&partner).unwrap();
+            self.round_ok |= !run.failed;
             let ids: Vec<[u8; 32]> = run.have.into_iter().collect();
             for c in ids.chunks(32) {
                 self.send(partner, &Msg::Have(c.to_vec()), 0, now);
@@ -2081,8 +2166,9 @@ impl Server {
             && matches!(r, Req::Sync(_) | Req::Get(true, _))
         {
             if let Some(run) = self.runs.get_mut(&k) {
-                // A partner that doesn't answer: the round with it ends.
+                // A partner that doesn't answer: the round with it ends, failed.
                 run.stack.clear();
+                run.failed = true;
             }
             self.run_done(k, self.now);
         }

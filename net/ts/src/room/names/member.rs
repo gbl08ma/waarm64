@@ -924,11 +924,16 @@ impl Member {
     }
 
     pub fn input(&mut self, i: Input, now: Instant, unix: u64) {
+        // A place in the accept window given to a newcomer: a member's session with it goes, as it always did.
+        if let Input::LetGo(k) = i {
+            return self.cmds.push_back(Cmd::Forget(k));
+        }
         if self.key.is_none() {
             return;
         }
         self.now = now;
         match i {
+            Input::LetGo(_) => {}
             // A member answers nobody, and asks nothing outside the room.
             Input::Question { .. } | Input::Fetched { .. } | Input::Ask { .. } => {}
             Input::Reply(r) => self.on_reply(r, now, unix),
