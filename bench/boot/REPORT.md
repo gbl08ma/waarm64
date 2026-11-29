@@ -10542,3 +10542,75 @@ compile worker (0.07%) and the lock's skips (0.12%) each under the floor. Row 45
 "Compile policy"); the queue has no row left.
 
 Memory: none (nothing built; the patch is in the results only). The tree is unchanged: no CI (docs and results only).
+
+## PERF loop 115: what compiled lukewarm code costs a step (2026-11-29)
+
+Queue row 47 (the user's): loops 113-114 found ~2.44 G of the pages session's 3.38 G interpreted steps at blocks that
+never reach the threshold (mostly EL0, run 17-271 times), cold in the host's caches; whether a cheap compile tier for
+them could pay depends on what such code costs a step once compiled, apart from its compile. A diagnostic core
+(`diag.patch` on 110bf09d, ABI 74) compiles a sample of that code early and keeps today's policy for everything else:
+an EL0 key in a 1-in-8 sample by its hash is compiled at 20 dispatches, alone (single blocks, as a block-at-a-time tier
+would emit), in modules of 64, with no links, named apart (`_e`), its hot word counting its entries; at today's
+threshold the key is queued and compiled as any key is, and the early function then redirects to it. So the hot code is
+formed as today's, the early functions run every sampled block from its 20th dispatch to its 1000th (and for good, the
+blocks that never get there), and their steps are counted by their entries. A whole-population threshold of 20 was
+not run: the session's ~4.7 M keys put an estimated 1-3 M past 20 dispatches, 0.5-1.5 GB of wasm, past the 320 MiB
+budget and the block map's 900 K keys; the sample's eighth gives the per-step cost unchanged and the session effects
+at an eighth. One pages session each arm, both under V8's `--prof` (shares from the ticks at the isolates' ~1.51 ms
+a tick), the base on the same core with the mechanism off. M4, Chrome for Testing 158, `pages.waarm64snap`.
+**Compiled lukewarm code costs 15-26 ns a step against the interpreter's 11.8 on the same session: more than
+interpreting it, before any compile cost. And V8's lazy Liftoff compile alone is ~40 µs a block. No compile tier
+through V8 can pay for blocks run 17-271 times; the idea closes as a finding.** Data: `bench/boot/results/perf115/`
+(README).
+
+**The early code** (79,455 blocks compiled early of 85,356 queued, 1,230 blocks looping onto themselves left out; 1,280
+modules, 50.6 MB of wasm, 637 B and 5.38 instructions a block; 69,934 of them called, so Liftoff-compiled by V8, 180 MB
+of machine code, 2.58 KB a block; 29 tiered up to TurboFan): 0.232 G steps counted (153 M at the hot words' 119,586
+counts, 79 M in counts under way), in ~43 M entries. The interpreter ran 0.393 G steps fewer (3.380 → 2.987 G), so
+up to ~0.16 G more may have run in early functions uncounted (an early function gone quiet still reached through a
+transfer cache's old entry); the cost a step is given for both:
+
+| | seconds of busy time | a step (counted steps) | a step (the interpreter's drop) |
+|---|---|---|---|
+| early code, the pc in it | 6.02 (first instruction 1.75, bodies 4.27) | **25.9 ns** | **15.3 ns** |
+| early code anywhere on the stack (its helpers too) | 7.45 | 32.1 ns | 19.0 ns |
+| the block interpreter, base / early arm | 39.8 / 37.8 | 11.8 / 12.7 ns | |
+| normal compiled code, base / early arm | 130.5 / 142.1 | 1.40 / 1.50 ns | |
+
+The first instruction alone takes ~40 ns an entry (7.5 ns a step): the stall on cold code's first fetch that M8 found
+at a quarter of a busy vCPU in Firefox (docs/v8.md), here on every entry, since each block's 2.6 KB of Liftoff code is
+one of 70,000 spread over 180 MB and runs again only thousands of steps later; the bodies, ~99 ns an entry, add the rest
+of that code's lines, the jump-cache probe and the indirect tail call at each block's end. This is loop 114's finding
+seen from the other side: the interpreter's lukewarm blocks are cold only in their data (micro-ops, slots, the TLB
+entry) while its one handler function stays hot in the instruction cache and the predictors, ~9.6 ns a dispatch; the
+same blocks compiled are cold in their code, which costs the M4 more. Linking the early blocks (a direct tail call)
+would keep the cold fetch at each entry, and regions of them would need the lukewarm code's edges counted first, which a
+cheap tier by definition skips; even at the first instruction's cost alone (7.5 ns a step) the saving against the
+interpreter would be ~4 ns a step, ~23 ns a dispatch, and V8's ~40 µs a block (below) would take ~1,700 dispatches.
+
+**What an early block cost to compile** (ours from the early tallies, V8's from the difference between the sessions):
+emission 6.59 µs, forming 2.23 µs, the four tables' installs 3.1 µs (48 µs a module a table, as the normal modules'
+42), the compile worker's validation 3.5 µs (0.28 s more for 1,280 modules, 216 µs a module), the hot word's counts
+reaching `jit_hot` 2.3 µs over its life: **~15-18 µs of ours**. **V8's lazy Liftoff compile on the vCPUs**: the
+shared-library ticks under the dispatcher or guest code (V8's runtime called from wasm) went 5.17 → 8.55 s for 77.7 K
+more lazy compiles (69.9 K early, 7.7 K more normal) and 211 MB more Liftoff code, 16 µs a KB of code (the base's 14),
+**~39-48 µs a block** (V8's runtime and the macOS code-space calls with it: `libsystem_kernel` 1.5 → 1.8% of busy);
+TurboFan never compiled them (29 of 79,455), so that cost is nil; per module V8 adds the worker's 216 µs and four
+installs, ~0.4 ms. So a block cost ~55-65 µs to compile, two thirds of it V8's, which no cheaper emitter removes.
+
+**The rest of the session** (busy time 216.3 → 239.9 s, +10.9%, for 1.1% more steps): normal compiled code a step
+1.40 → 1.50 ns (+7%; its entries 23.7 → 27.6 s), the interpreter's remaining steps 11.8 → 12.7 ns, 23 M more
+dispatches (151.8 → 175.0 M, the early blocks entered from the dispatcher), the early code itself ~6-7.5 s and V8's
+compiles ~3.4 s. 20K more normal blocks were compiled (233 K → 253 K; 1.1 G more steps in the session, Firefox's own
+variation). Firefox's starts and loads 72.1 → 84.0 s (`pagesS`, +16%), busy MIPS 478 → 431, stalls of 20 ms 4 → 13,
+the renderer's CPU 314 → 342 s. **Memory:** the renderer's RSS peak 2.45 → 3.30 GB (+0.85 GB) for 60 MB more wasm (50.6
+MB of it early, 180 MB of early Liftoff code); at the whole population the early wasm would be ~400 MB, past the budget.
+
+**Payback.** A compiled step costing more than an interpreted one saves nothing, so at 15-26 ns no compile cost pays.
+Even at normal compiled code's 1.5 ns, a block of 5.4 steps would save ~49 ns a dispatch: V8's ~40 µs alone takes
+~800 dispatches to pay back, ours ~15 µs another ~300, so a tier would need ~1-13 µs a block *including V8's compile*
+(17-271 dispatches × 49 ns) to pay, and V8's lazy compile is ~40 µs before a byte is emitted. **Verdict: closed as a finding**
+(docs/jit.md "Compile policy"); no row. A tier that skipped V8 (a threaded or template interpreter in the core) is the
+block interpreter; what's left for lukewarm code is its own coldness, loop 114's.
+
+Memory: none (nothing built; the patch is in the results only). The tree is unchanged: no CI (docs and results only).

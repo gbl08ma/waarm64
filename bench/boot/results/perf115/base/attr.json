@@ -1,0 +1,449 @@
+{
+ "busy": 142920,
+ "nativeBy": {
+  "other": 4421,
+  "the dispatcher (jit::steps)": 2235,
+  "jit-host.ts (installs)": 295,
+  "a guest function": 1182
+ },
+ "created": {
+  "normal liftoff": 186028,
+  "normal turbofan": 102742
+ },
+ "createdBytes": {
+  "normal liftoff": 1431259904,
+  "normal turbofan": 661092608
+ },
+ "logs": [
+  {
+   "f": "prof/isolate-0x10400fb0000-54085-v8.log",
+   "spanUs": 0,
+   "ticks": 0,
+   "busy": 0,
+   "guest": 0,
+   "idle": 0,
+   "waiting": 0,
+   "code": 2534,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x10400fc0000-54082-v8.log",
+   "spanUs": 1381,
+   "ticks": 2,
+   "busy": 0,
+   "guest": 0,
+   "idle": 2,
+   "waiting": 0,
+   "code": 2564,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c00f90000-54080-v8.log",
+   "spanUs": 30743908,
+   "ticks": 12,
+   "busy": 0,
+   "guest": 0,
+   "idle": 12,
+   "waiting": 0,
+   "code": 3801,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c00fb0000-54081-v8.log",
+   "spanUs": 208665292,
+   "ticks": 1472,
+   "busy": 0,
+   "guest": 0,
+   "idle": 1472,
+   "waiting": 0,
+   "code": 9867,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c06a70000-54081-v8.log",
+   "spanUs": 618136,
+   "ticks": 210,
+   "busy": 95,
+   "guest": 0,
+   "idle": 115,
+   "waiting": 0,
+   "code": 2639,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c06d30000-54081-v8.log",
+   "spanUs": 206847638,
+   "ticks": 2114,
+   "busy": 16,
+   "guest": 0,
+   "idle": 2098,
+   "waiting": 0,
+   "code": 4922,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c082e0000-54081-v8.log",
+   "spanUs": 205866550,
+   "ticks": 136108,
+   "busy": 32787,
+   "guest": 19445,
+   "idle": 1054,
+   "waiting": 102267,
+   "code": 76455,
+   "created": {
+    "normal liftoff": 46623,
+    "normal turbofan": 25685
+   },
+   "createdBytes": {
+    "normal liftoff": 359600768,
+    "normal turbofan": 165264416
+   }
+  },
+  {
+   "f": "prof/isolate-0x12c08350000-54081-v8.log",
+   "spanUs": 205862104,
+   "ticks": 137200,
+   "busy": 38825,
+   "guest": 24110,
+   "idle": 1254,
+   "waiting": 97121,
+   "code": 76308,
+   "created": {
+    "normal liftoff": 46528,
+    "normal turbofan": 25686
+   },
+   "createdBytes": {
+    "normal liftoff": 358617088,
+    "normal turbofan": 165276992
+   }
+  },
+  {
+   "f": "prof/isolate-0x12c08860000-54081-v8.log",
+   "spanUs": 191903961,
+   "ticks": 380,
+   "busy": 0,
+   "guest": 0,
+   "idle": 380,
+   "waiting": 0,
+   "code": 75706,
+   "created": {
+    "normal liftoff": 47069,
+    "normal turbofan": 25686
+   },
+   "createdBytes": {
+    "normal liftoff": 368716320,
+    "normal turbofan": 165276992
+   }
+  },
+  {
+   "f": "prof/isolate-0x12c088d0000-54081-v8.log",
+   "spanUs": 205869105,
+   "ticks": 135246,
+   "busy": 33787,
+   "guest": 19894,
+   "idle": 939,
+   "waiting": 100520,
+   "code": 76255,
+   "created": {
+    "normal liftoff": 46426,
+    "normal turbofan": 25685
+   },
+   "createdBytes": {
+    "normal liftoff": 356378240,
+    "normal turbofan": 165274208
+   }
+  },
+  {
+   "f": "prof/isolate-0x12c08b30000-54081-v8.log",
+   "spanUs": 205860779,
+   "ticks": 135529,
+   "busy": 37521,
+   "guest": 22795,
+   "idle": 978,
+   "waiting": 97030,
+   "code": 76234,
+   "created": {
+    "normal liftoff": 46451,
+    "normal turbofan": 25686
+   },
+   "createdBytes": {
+    "normal liftoff": 356663808,
+    "normal turbofan": 165276992
+   }
+  },
+  {
+   "f": "prof/isolate-0x12c094a0000-54081-v8.log",
+   "spanUs": 206203422,
+   "ticks": 2380,
+   "busy": 8,
+   "guest": 0,
+   "idle": 2372,
+   "waiting": 0,
+   "code": 3715,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c0a6d0000-54081-v8.log",
+   "spanUs": 192392538,
+   "ticks": 130871,
+   "busy": 0,
+   "guest": 0,
+   "idle": 898,
+   "waiting": 129973,
+   "code": 2548,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c13750000-54081-v8.log",
+   "spanUs": 117175787,
+   "ticks": 11,
+   "busy": 0,
+   "guest": 0,
+   "idle": 11,
+   "waiting": 0,
+   "code": 2582,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c13780000-54081-v8.log",
+   "spanUs": 117163300,
+   "ticks": 12,
+   "busy": 0,
+   "guest": 0,
+   "idle": 12,
+   "waiting": 0,
+   "code": 2582,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c137a0000-54081-v8.log",
+   "spanUs": 116838509,
+   "ticks": 8,
+   "busy": 0,
+   "guest": 0,
+   "idle": 8,
+   "waiting": 0,
+   "code": 2581,
+   "created": {},
+   "createdBytes": {}
+  },
+  {
+   "f": "prof/isolate-0x12c137c0000-54081-v8.log",
+   "spanUs": 117176714,
+   "ticks": 14,
+   "busy": 0,
+   "guest": 0,
+   "idle": 14,
+   "waiting": 0,
+   "code": 2581,
+   "created": {},
+   "createdBytes": {}
+  }
+ ],
+ "categories": {
+  "guest code: body, user turbofan": 39733,
+  "core: block interpreter": 26271,
+  "guest code: body, kernel turbofan": 24315,
+  "guest code: entry (first instruction), user": 8447,
+  "guest code: entry (first instruction), kernel": 7216,
+  "core: dispatcher, Jit::miss, xmiss": 6656,
+  "native: Google Chrome for Testing Framework": 5713,
+  "guest code: body, user liftoff": 4651,
+  "core: interpreter and helper bodies": 4152,
+  "core: TLB miss, walk": 2245,
+  "native: libsystem_kernel.dylib": 2113,
+  "unresolved": 2053,
+  "core: compile, install, sync": 1948,
+  "core: helpers' entry": 1896,
+  "guest code: body, kernel liftoff": 1882,
+  "core: run loop, devices": 1428,
+  "core: other": 645,
+  "core: allocator, std": 589,
+  "host JS, V8 code": 351,
+  "V8 builtins": 309,
+  "native: libsystem_platform.dylib": 249,
+  "native: libsystem_pthread.dylib": 28,
+  "native: libdyld.dylib": 24,
+  "native: libsystem_c.dylib": 5,
+  "native: libsystem_malloc.dylib": 1
+ },
+ "top": {},
+ "inclusive": {
+  "V8 lazy compile (Builtin:WasmCompileLazy on the stack)": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "V8 tier-up trigger (Builtin:WasmTriggerTierUp)": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "an early function on the stack (any frame)": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "jit_hot (hot words reaching 0)": {
+   "ticks": 450,
+   "byPc": {
+    "core: compile, install, sync": 326,
+    "core: allocator, std": 61,
+    "native: Google Chrome for Testing Framework": 19,
+    "native: libsystem_platform.dylib": 13,
+    "core: other": 9,
+    "native: libsystem_kernel.dylib": 8,
+    "V8 builtins": 6,
+    "unresolved": 5,
+    "host JS, V8 code": 2,
+    "core: block interpreter": 1
+   }
+  },
+  "slow arm: jit_exec_span (a group's span)": {
+   "ticks": 2142,
+   "byPc": {
+    "core: interpreter and helper bodies": 1324,
+    "core: helpers' entry": 654,
+    "native: Google Chrome for Testing Framework": 53,
+    "core: TLB miss, walk": 52,
+    "unresolved": 39,
+    "native: libsystem_kernel.dylib": 16,
+    "core: run loop, devices": 2,
+    "core: allocator, std": 2
+   }
+  },
+  "jit_exec_mmu, not under a span (single helper calls)": {
+   "ticks": 3986,
+   "byPc": {
+    "core: helpers' entry": 1242,
+    "core: TLB miss, walk": 1161,
+    "core: interpreter and helper bodies": 1087,
+    "core: run loop, devices": 395,
+    "native: libsystem_kernel.dylib": 38,
+    "unresolved": 30,
+    "native: Google Chrome for Testing Framework": 27,
+    "core: other": 2,
+    "core: allocator, std": 2,
+    "native: libsystem_platform.dylib": 2
+   }
+  },
+  "jit_exec_flat": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "any helper export (jit_exec_*)": {
+   "ticks": 6128,
+   "byPc": {
+    "core: interpreter and helper bodies": 2411,
+    "core: helpers' entry": 1896,
+    "core: TLB miss, walk": 1213,
+    "core: run loop, devices": 397,
+    "native: Google Chrome for Testing Framework": 80,
+    "unresolved": 69,
+    "native: libsystem_kernel.dylib": 54,
+    "core: allocator, std": 4,
+    "core: other": 2,
+    "native: libsystem_platform.dylib": 2
+   }
+  },
+  "Mmu::miss (TLB miss, walk, fill)": {
+   "ticks": 1733,
+   "byPc": {
+    "core: TLB miss, walk": 1703,
+    "native: libsystem_kernel.dylib": 27,
+    "native: Google Chrome for Testing Framework": 2,
+    "unresolved": 1
+   }
+  },
+  "mmu::walk": {
+   "ticks": 758,
+   "byPc": {
+    "core: TLB miss, walk": 756,
+    "native: libsystem_kernel.dylib": 1,
+    "unresolved": 1
+   }
+  },
+  "take_exception": {
+   "ticks": 17,
+   "byPc": {
+    "core: interpreter and helper bodies": 17
+   }
+  },
+  "exception_par": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "take_irq": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "Jit::miss": {
+   "ticks": 6603,
+   "byPc": {
+    "core: block interpreter": 2351,
+    "core: dispatcher, Jit::miss, xmiss": 1514,
+    "core: compile, install, sync": 1433,
+    "core: other": 584,
+    "core: allocator, std": 261,
+    "native: Google Chrome for Testing Framework": 192,
+    "native: libsystem_platform.dylib": 140,
+    "native: libsystem_kernel.dylib": 66,
+    "unresolved": 36,
+    "core: interpreter and helper bodies": 11,
+    "host JS, V8 code": 9,
+    "V8 builtins": 5,
+    "native: libsystem_pthread.dylib": 1
+   }
+  },
+  "jit::steps (dispatcher, inclusive: everything under it)": {
+   "ticks": 127069,
+   "byPc": {
+    "guest code: body, user turbofan": 38562,
+    "core: block interpreter": 26009,
+    "guest code: body, kernel turbofan": 23754,
+    "core: dispatcher, Jit::miss, xmiss": 6142,
+    "guest code: entry (first instruction), kernel": 5299,
+    "guest code: body, user liftoff": 4447,
+    "native: Google Chrome for Testing Framework": 4109,
+    "guest code: entry (first instruction), user": 3139,
+    "core: interpreter and helper bodies": 3119,
+    "core: TLB miss, walk": 1976,
+    "core: compile, install, sync": 1835,
+    "core: helpers' entry": 1830,
+    "guest code: body, kernel liftoff": 1827,
+    "unresolved": 1747,
+    "native: libsystem_kernel.dylib": 1375,
+    "core: other": 605,
+    "core: run loop, devices": 402,
+    "core: allocator, std": 346,
+    "native: libsystem_platform.dylib": 245,
+    "V8 builtins": 132,
+    "host JS, V8 code": 122,
+    "native: libsystem_pthread.dylib": 24,
+    "native: libdyld.dylib": 19,
+    "native: libsystem_c.dylib": 3,
+    "native: libsystem_malloc.dylib": 1
+   }
+  },
+  "interpret (block interpreter, inclusive)": {
+   "ticks": 24507,
+   "byPc": {
+    "core: block interpreter": 23344,
+    "core: interpreter and helper bodies": 633,
+    "core: TLB miss, walk": 344,
+    "native: libsystem_kernel.dylib": 101,
+    "native: Google Chrome for Testing Framework": 44,
+    "unresolved": 24,
+    "core: allocator, std": 15,
+    "native: libsystem_platform.dylib": 2
+   }
+  }
+ }
+}

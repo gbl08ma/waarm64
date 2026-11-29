@@ -300,6 +300,16 @@ the interpreter's own code.
   members with no function 2.3% (≤0.54%), resumes inside a block not at its start 2.5% (≤0.46%), the compile worker's
   delay 0.4% (≤0.07%), the lock skipped at a first miss 0.3%. What those steps cost is the interpreter running cold
   blocks ([cpu.md](cpu.md) "The block interpreter", its speed on a browser's code: PERF loop 114).
+- **No compile tier for lukewarm code** (bench/boot/REPORT.md "PERF loop 115", Firefox's pages session, a diagnostic
+  core that compiled a 1-in-8 sample of EL0 blocks at 20 dispatches, alone, until today's threshold took them):
+  compiled lukewarm code costs **15-26 ns a step** against the block interpreter's 11.8 on the same session, more than
+  interpreting it. Its first instruction alone is ~40 ns an entry, cold code's fetch (each block's 2.6 KB of Liftoff
+  code one of 70,000 in 180 MB); the interpreter's lukewarm blocks are cold only in their data, its handlers hot. And
+  each such block cost ~55-65 µs to compile: ours ~15-18 µs (emission 6.6, forming 2.2, installs 3.1, the worker's
+  validation 3.5), **V8's lazy Liftoff compile ~40 µs** (16 µs a KB of its code; TurboFan never), against at most
+  ~1-13 µs a block that 17-271 runs could repay even at compiled code's warm 1.5 ns a step. The session ran 10.9% more
+  busy time (normal compiled code 7% dearer a step, Firefox's loads +16%) and the renderer 0.85 GB more RSS for 60 MB
+  of wasm. So no tier compiling through V8 pays for that code, whatever its emitter's speed.
 - **A block reports every 16 dispatches (`interp::block::REPORT`) until it has run `warm`, then once at the threshold** (at most 255 at a
   time, a slot's quota; queued blocks every 16 for `BATCH_STEPS`): what a forward region's members need is the
   count up to `warm`, and the batch the crossing. At the floor of 500 it halves the cache's lock acquisitions,

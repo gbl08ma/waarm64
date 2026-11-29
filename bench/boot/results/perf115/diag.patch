@@ -1,0 +1,784 @@
+diff --git a/core/Cargo.toml b/core/Cargo.toml
+index 234cfda4..98cb3bec 100644
+--- a/core/Cargo.toml
++++ b/core/Cargo.toml
+@@ -10,6 +10,8 @@ crate-type = ["cdylib", "rlib"]
+ [features]
+ # The diagnostic build's tallies (core/src/tally.rs): `scripts/build-wasm.sh --features diag`, never the normal build.
+ diag = []
++# PERF loop 115 (diagnostic only, with diag): lukewarm EL0 blocks compiled early as single blocks (WAARM64_EARLY at build).
++early = []
+ # The differential tests' polled core (scripts/ci-jit.sh): user-mode JIT vCPUs (`jit_new`) compile parallel SMP's polled
+ # code, and `jit_run` stores the steps left in the stop word and returns the steps it ran (docs/testing.md "Polled code
+ # against the interpreter"). A test build in its own target directory, never the normal build: no export changes.
+diff --git a/core/src/jit/block.rs b/core/src/jit/block.rs
+index d80aa34d..46ef1f3e 100644
+--- a/core/src/jit/block.rs
++++ b/core/src/jit/block.rs
+@@ -232,6 +232,9 @@ pub struct Region {
+     /// a BL whose callee the walk took through that BL. Their BL is a
+     /// branch to the callee; every other call is a host call.
+     pub follows: Vec<u64>,
++    /// PERF loop 115 (diagnostic): a lukewarm block compiled early, alone, its hot word counting its entries.
++    #[cfg(feature = "early")]
++    pub early: bool,
+ }
+ 
+ impl From<Block> for Region {
+@@ -241,6 +244,8 @@ impl From<Block> for Region {
+             tier: None,
+             returns: vec![],
+             follows: vec![],
++            #[cfg(feature = "early")]
++            early: false,
+         }
+     }
+ }
+@@ -252,6 +257,8 @@ impl Region {
+             tier: None,
+             returns: vec![],
+             follows: vec![],
++            #[cfg(feature = "early")]
++            early: false,
+         }
+     }
+ 
+@@ -602,6 +609,8 @@ fn walk(
+         tier: None,
+         returns: w.returns,
+         follows: w.follows,
++        #[cfg(feature = "early")]
++        early: false,
+     }
+ }
+ 
+@@ -1161,7 +1170,10 @@ pub fn module(
+         }
+         let (mut c, n) = (x.c, x.inl);
+         nzcv_used |= c.nzcv_used;
++        #[cfg(not(feature = "early"))]
+         let name = format!("{:#x}_pa{:#x}", head.va, head.key & !3);
++        #[cfg(feature = "early")]
++        let name = format!("{:#x}_pa{:#x}{}", head.va, head.key & !3, if r.early { "_e" } else { "" });
+         let locals = c.locals();
+         m.func(bt, &locals, &c.c, &name);
+         out.inl.push(n);
+@@ -1382,7 +1394,11 @@ fn emit_region(
+             "a hot word on a region with entries ({:#x})",
+             r.blocks[0].key
+         );
+-        emit::tier_up(&mut c, word, r.blocks[0].key, e.bt, hot);
++        #[cfg(feature = "early")]
++        let key = r.blocks[0].key | if r.early { super::EARLY_BIT } else { 0 };
++        #[cfg(not(feature = "early"))]
++        let key = r.blocks[0].key;
++        emit::tier_up(&mut c, word, key, e.bt, hot);
+     }
+     let looped = e.looped;
+     // Polled code keeps `acc` itself: it has no `left`.
+@@ -3031,6 +3047,8 @@ mod tests {
+             tier: None,
+             returns: vec![],
+             follows: vec![],
++            #[cfg(feature = "early")]
++            early: false,
+         };
+         // 0x7000 at PA 0x3000, 0x8000 at PA 0x9000, and back in the head's page.
+         let r = mmu([0x3000, 0x9000, 0x3100]);
+@@ -3235,6 +3253,8 @@ mod tests {
+             tier: Some(0x2000),
+             returns: vec![],
+             follows: vec![],
++            #[cfg(feature = "early")]
++            early: false,
+         };
+         let e = module(
+             &[r],
+diff --git a/core/src/jit/emit.rs b/core/src/jit/emit.rs
+index f749733b..d4141147 100644
+--- a/core/src/jit/emit.rs
++++ b/core/src/jit/emit.rs
+@@ -378,7 +378,7 @@ pub struct Func {
+ 
+ /// The diagnostic build only (`crate::tally`): code that bumps the vCPU's tally `i`. Nothing in a normal build.
+ pub fn dbump(c: &mut Func, i: u32) {
+-    #[cfg(feature = "diag")]
++    #[cfg(all(feature = "diag", not(feature = "early")))]
+     {
+         let o = (offset_of!(Vcpu, diag) + 8 * i as usize) as u32;
+         c.local_get(VCPU)
+@@ -388,7 +388,7 @@ pub fn dbump(c: &mut Func, i: u32) {
+             .i64_add()
+             .i64_store(o);
+     }
+-    #[cfg(not(feature = "diag"))]
++    #[cfg(not(all(feature = "diag", not(feature = "early"))))]
+     let _ = (c, i);
+ }
+ 
+diff --git a/core/src/jit/mod.rs b/core/src/jit/mod.rs
+index 76ee43b0..f0cdb4d2 100644
+--- a/core/src/jit/mod.rs
++++ b/core/src/jit/mod.rs
+@@ -221,7 +221,11 @@ impl Config {
+         threshold: 1000,
+         threshold_max: 2000,
+         batch: 512,
++        #[cfg(not(feature = "early"))]
+         capacity: 262_144,
++        // PERF loop 115: room for the early blocks' slots.
++        #[cfg(feature = "early")]
++        capacity: 1 << 20,
+         max_bytes: MAX_BYTES,
+         check: false,
+         region_after: REGION_AFTER,
+@@ -430,6 +434,17 @@ struct Info {
+     /// The cache's tick ([`Cache::tick`]) at its last report, or at most
+     /// [`WARM_TICKS`] before the last prune's (which kept it).
+     age: u16,
++    /// PERF loop 115: the early function's table index, its hot word + 1, its length; queued early; never early.
++    #[cfg(feature = "early")]
++    early: u32,
++    #[cfg(feature = "early")]
++    eword: u32,
++    #[cfg(feature = "early")]
++    elen: u8,
++    #[cfg(feature = "early")]
++    equeued: bool,
++    #[cfg(feature = "early")]
++    eskip: bool,
+ }
+ 
+ impl Info {
+@@ -437,6 +452,10 @@ impl Info {
+     /// caches, the links and the stale-code checker name it), or in a batch
+     /// or a tier-up on the way. A prune keeps it.
+     fn needed(&self) -> bool {
++        #[cfg(feature = "early")]
++        if self.early != 0 || self.equeued {
++            return true;
++        }
+         self.idx != 0 || self.queued || self.tiering || self.covered || self.word != 0
+     }
+ }
+@@ -547,6 +566,72 @@ pub const TIER_STEPS: u64 = 1_562;
+ /// batch ([`Cache::tier_up`]).
+ const REARM: u32 = 64;
+ 
++/// PERF loop 115 (diagnostic, `early` with `WAARM64_EARLY` set at build): an EL0 key of the sample (1 in
++/// 2^[`EARLY_SHIFT`] by its hash) that reaches [`EARLY_T`] dispatches is compiled alone, early, in a module of early
++/// blocks ([`EARLY_BATCH`]), with no links (its successors through the jump cache), its hot word counting its
++/// entries down from [`ARM_E`]: each count adds `ARM_E` to its dispatches, and at today's threshold it is queued as
++/// any key is; once its normal function is installed in a table, the early one redirects there (or goes quiet, for
++/// an entry) and the table's jump cache takes the normal one.
++#[cfg(feature = "early")]
++pub const EARLY_ON: bool = option_env!("WAARM64_EARLY").is_some();
++#[cfg(feature = "early")]
++pub const EARLY_T: u32 = 20;
++#[cfg(feature = "early")]
++pub const EARLY_SHIFT: u32 = 3;
++#[cfg(feature = "early")]
++pub const ARM_E: u32 = 245;
++#[cfg(feature = "early")]
++pub const EARLY_BATCH: usize = 64;
++#[cfg(feature = "early")]
++pub const EARLY_CAP: u64 = 192 << 20;
++/// The early hot word's call to `jit_hot` passes its key with this bit.
++#[cfg(feature = "early")]
++pub const EARLY_BIT: u64 = 1 << 62;
++/// A module's `tiers` entry of an early block: its slot, its length at bit 21.
++#[cfg(feature = "early")]
++const EARLY_TIER: u32 = 1 << 31;
++/// The early tallies (`Table::dg`, `tally::EW` on).
++#[cfg(feature = "early")]
++mod ed {
++    pub const QUEUED: usize = 0; // early keys queued
++    pub const BLOCKS: usize = 1; // early blocks compiled
++    pub const MODULES: usize = 2;
++    pub const BYTES: usize = 3; // their wasm bytes
++    pub const EMIT_NS: usize = 4;
++    pub const PLAN_NS: usize = 5; // forming them (the regions' walk)
++    pub const INSTALL_NS: usize = 6; // the tables' installs of early modules
++    pub const INSTALLS: usize = 7;
++    pub const FIRES: usize = 8; // hot words reaching 0
++    pub const FIRED_STEPS: usize = 9; // ARM_E x the block's length, at each
++    pub const PARTIAL: usize = 10; // the arms' counts since their last arm, x length (a gauge)
++    pub const REDIRECTS: usize = 11; // early functions redirected to their key's normal one
++    pub const QUIETS: usize = 12; // gone quiet (an entry of a normal region)
++    pub const TO_NORMAL: usize = 13; // fires that queued the key at today's threshold
++    pub const NO_INFO: usize = 14;
++    pub const SELF_LOOPS: usize = 15; // keys not compiled early: a block looping onto itself
++    pub const REFUSED: usize = 16; // keys not queued: the early bytes' cap
++    pub const INSNS: usize = 17; // the early blocks' instructions
++    pub const WAITS: usize = 18; // fires while the normal function wasn't installed in the table
++    pub const JC_GIVEN: usize = 19; // misses answered with an early function
++    pub const EPOCH_LOST: usize = 20; // fires in a table an epoch behind
++    pub const KEYS_LIVE: usize = 21; // keys with an early function (a gauge, the cache's)
++    pub const EARLY_BYTES: usize = 22; // their live bytes (a gauge)
++    pub const NORMAL_EMIT_NS: usize = 23; // the other modules' emission
++    pub const NORMAL_INSTALL_NS: usize = 24;
++    pub const NORMAL_INSTALLS: usize = 25;
++    pub const SCANS: usize = 26;
++    pub const N: usize = 32;
++}
++
++/// Whether `key` may be compiled early (EL0 with the MMU on, in the sample).
++#[cfg(feature = "early")]
++fn early_key(key: u64) -> bool {
++    EARLY_ON
++        && key & block::KEY_MMU != 0
++        && key & block::KEY_EL1 == 0
++        && key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - EARLY_SHIFT) == 0
++}
++
+ /// The code cache a VM's vCPUs share (docs/jit.md "Sharing"): the blocks, the
+ /// pending batch, the slot allocator, and the modules installed since the
+ /// last flush, which every [`Table`] installs in the same slots, in order.
+@@ -646,6 +731,13 @@ pub struct Cache {
+     /// tier-up's check and its install, which tests can't time otherwise).
+     #[cfg(test)]
+     limit_at_plan: Option<u64>,
++    /// PERF loop 115: the early keys waiting, the early modules' live bytes, the keys with an early function.
++    #[cfg(feature = "early")]
++    epending: Vec<(u64, u64)>,
++    #[cfg(feature = "early")]
++    early_bytes: u64,
++    #[cfg(feature = "early")]
++    early_keys: usize,
+ }
+ 
+ /// The cache's state for the host, read without the lock (`vm_jit_gauge`,
+@@ -750,6 +842,12 @@ impl Cache {
+             gauge: Arc::new(Gauge::default()),
+             #[cfg(test)]
+             limit_at_plan: None,
++            #[cfg(feature = "early")]
++            epending: Vec::new(),
++            #[cfg(feature = "early")]
++            early_bytes: 0,
++            #[cfg(feature = "early")]
++            early_keys: 0,
+         }
+         .gauged()
+     }
+@@ -801,7 +899,13 @@ impl Cache {
+         // MAP_BUCKETS (it has held more than half of them) and half its keys
+         // in it, it prunes. A smaller table full at that count grows to them.
+         let (n, half) = (self.map.len(), grows_past(MAP_KEYS));
+-        if n >= MAP_KEYS || self.map.capacity() == n && n >= half && self.map_full > half {
++        #[cfg(feature = "early")]
++        let (n, half) = (n, half + self.early_keys);
++        #[cfg(feature = "early")]
++        let over = n >= MAP_KEYS + self.early_keys;
++        #[cfg(not(feature = "early"))]
++        let over = n >= MAP_KEYS;
++        if over || self.map.capacity() == n && n >= half && self.map_full > half {
+             self.prune(s);
+         }
+         if self.map.try_reserve(1).is_err() || self.pages.reserve(key).is_err() {
+@@ -843,15 +947,19 @@ impl Cache {
+             i.age = tick.wrapping_sub(d.min(WARM_TICKS));
+             i.needed() || d < RECENT_TICKS || i.hits >= KEEP_HITS && d < WARM_TICKS
+         });
+-        if self.map.len() > MAP_KEYS / 2 {
++        #[cfg(feature = "early")]
++        let half = MAP_KEYS / 2 + self.early_keys;
++        #[cfg(not(feature = "early"))]
++        let half = MAP_KEYS / 2;
++        if self.map.len() > half {
+             self.map
+                 .retain(|_, i| i.needed() || since(i) < RECENT_TICKS);
+         }
+-        if self.map.len() > MAP_KEYS / 2 {
++        if self.map.len() > half {
+             self.map.retain(|_, i| i.needed());
+         }
+         s.prunes += 1;
+-        if self.map.len() > MAP_KEYS / 2 {
++        if self.map.len() > half {
+             self.flush(s);
+             return;
+         }
+@@ -863,7 +971,11 @@ impl Cache {
+         // a reserve of the room past them, if that's at most half the
+         // table's, rehashes it in place (hashbrown's `reserve_rehash`).
+         let cap = self.map.capacity();
+-        if cap < grows_past(MAP_KEYS) && self.map.try_reserve(cap - self.map.len() + 1).is_err() {
++        #[cfg(feature = "early")]
++        let past = grows_past(MAP_KEYS) + self.early_keys;
++        #[cfg(not(feature = "early"))]
++        let past = grows_past(MAP_KEYS);
++        if cap < past && self.map.try_reserve(cap - self.map.len() + 1).is_err() {
+             self.rescue(s);
+             return;
+         }
+@@ -960,6 +1072,11 @@ impl Cache {
+         self.tiers.clear();
+         self.pending.clear();
+         self.tierq.clear();
++        #[cfg(feature = "early")]
++        {
++            self.epending.clear();
++            (self.early_bytes, self.early_keys) = (0, 0);
++        }
+         self.pending_steps = 0;
+         self.batch += 1;
+         self.next = MISS_SLOTS;
+@@ -995,6 +1112,11 @@ impl Cache {
+             // calls the dropped functions directly.
+             let mut gone = Vec::with_capacity(keys.len());
+             while let Some(k) = keys.pop() {
++                #[cfg(feature = "early")]
++                if self.map.remove(&k).is_some_and(|i| i.early != 0) {
++                    self.early_keys -= 1;
++                }
++                #[cfg(not(feature = "early"))]
+                 self.map.remove(&k);
+                 self.spans.remove(&k);
+                 self.tiers.remove(&k);
+@@ -1014,6 +1136,8 @@ impl Cache {
+             if !self.pending.is_empty() {
+                 self.pending.retain(|p| gone.binary_search(&p.0).is_err());
+             }
++            #[cfg(feature = "early")]
++            self.epending.retain(|p| gone.binary_search(&p.0).is_err());
+             self.publish_keys();
+         } else {
+             return;
+@@ -1038,6 +1162,8 @@ impl Cache {
+     fn entry(&mut self, m: u64, len: u32) -> Option<&mut Info> {
+         if !self.map.contains_key(&m) {
+             let (n, half) = (self.map.len(), grows_past(MAP_KEYS));
++            #[cfg(feature = "early")]
++            let half = half + self.early_keys;
+             if self.map.capacity() == n && n >= half && self.map_full > half
+                 || self.map.try_reserve(1).is_err()
+                 || self.pages.reserve(m).is_err()
+@@ -1129,7 +1255,28 @@ impl Cache {
+             } else if info.queued {
+                 self.pending_steps += info.len as u64 * n as u64;
+             }
++            #[cfg(feature = "early")]
++            if info.early == 0
++                && !info.equeued
++                && !info.eskip
++                && !info.queued
++                && info.hits as u32 >= EARLY_T
++                && early_key(key)
++            {
++                if self.early_bytes < EARLY_CAP {
++                    info.equeued = true;
++                    self.epending.push((key, va));
++                    t.dg[ed::QUEUED] += 1;
++                } else {
++                    info.eskip = true;
++                    t.dg[ed::REFUSED] += 1;
++                }
++            }
+             self.emit_if_due(t, mem);
++            #[cfg(feature = "early")]
++            if self.epending.len() >= EARLY_BATCH {
++                self.emit_early(t, mem);
++            }
+         }
+         if keys != self.map.len() {
+             self.added += 1;
+@@ -1145,17 +1292,32 @@ impl Cache {
+         match self.map.get(&key) {
+             // The jump cache gets it once the table has installed it ([`Jit::miss`]).
+             Some(&Info { idx, len, .. }) if idx != 0 => (Ok((idx, len as u32)), report),
++            #[cfg(feature = "early")]
++            Some(&Info { early, len, .. }) if early != 0 && !self.off => {
++                t.dg[ed::JC_GIVEN] += 1;
++                (Ok((early, len as u32)), report)
++            }
+             // Past `warm` (what a forward region's members need the cache to
+             // have seen), up to the threshold in one report, at most a slot's
+             // quota: the counts in between change nothing the cache decides.
+             Some(i) if !i.queued && !self.off => (
+                 Err(i.len.max(1) as u32),
+-                if (i.hits as u32) < self.cfg.warm.max(report) {
+-                    report
+-                } else {
+-                    interp::block::REPORT_IDLE
+-                }
+-                .min(self.threshold.saturating_sub(i.hits as u32)),
++                {
++                    let q = if (i.hits as u32) < self.cfg.warm.max(report) {
++                        report
++                    } else {
++                        interp::block::REPORT_IDLE
++                    }
++                    .min(self.threshold.saturating_sub(i.hits as u32));
++                    // The early sample reports at its threshold too.
++                    #[cfg(feature = "early")]
++                    let q = if (i.hits as u32) < EARLY_T && early_key(key) {
++                        q.min(EARLY_T - i.hits as u32)
++                    } else {
++                        q
++                    };
++                    q
++                },
+             ),
+             Some(i) => (Err(i.len.max(1) as u32), report),
+             None => (Err(1), 0), // flushed by the emit
+@@ -1253,6 +1415,93 @@ impl Cache {
+     /// region took as an entry stays without a `loop`, each lap a transfer to
+     /// the entry (counted at ~0.2% of Firefox's pages session at most:
+     /// docs/jit.md "Entries").
++    /// PERF loop 115: the early keys waiting, each compiled alone with a hot word, into one module.
++    #[cfg(feature = "early")]
++    fn emit_early(&mut self, t: &mut Table, mem: &Mem) {
++        let ns = now_ns();
++        let mut regions = Vec::new();
++        for (key, va) in core::mem::take(&mut self.epending) {
++            let Some(i) = self.map.get_mut(&key) else {
++                continue;
++            };
++            i.equeued = false;
++            if i.idx != 0 || i.early != 0 || i.queued {
++                continue;
++            }
++            let mut r = self.region(key, va, mem);
++            r.blocks.truncate(1);
++            if r.blocks.is_empty() {
++                continue;
++            }
++            if r.looped() {
++                if let Some(i) = self.map.get_mut(&key) {
++                    i.eskip = true;
++                }
++                t.dg[ed::SELF_LOOPS] += 1;
++                continue;
++            }
++            (r.returns, r.follows) = (vec![], vec![]);
++            r.tier = Some(0);
++            r.early = true;
++            regions.push(r);
++        }
++        t.dg[ed::PLAN_NS] += now_ns().saturating_sub(ns);
++        if regions.is_empty() {
++            return;
++        }
++        let budget = self.budget();
++        self.install(t, regions, mem, budget);
++    }
++
++    /// PERF loop 115: an early block's hot word reached 0 in table `t` (inside JIT code: no flush): its key counts
++    /// [`ARM_E`] more dispatches, and is queued at the threshold; once its normal function is installed in `t`, the
++    /// early one redirects there (or goes quiet) and `t`'s jump cache takes it.
++    #[cfg(feature = "early")]
++    fn early_fire(&mut self, t: &mut Table, key: u64, va: u64, mem: &Mem) {
++        t.dg[ed::FIRES] += 1;
++        let budget = self.budget();
++        let Some(i) = self.map.get_mut(&key).filter(|i| i.eword != 0) else {
++            t.dg[ed::NO_INFO] += 1;
++            return;
++        };
++        let w = (i.eword - 1) as usize;
++        let len = i.elen as u64;
++        t.dg[ed::FIRED_STEPS] += ARM_E as u64 * len;
++        if i.idx != 0 {
++            let (idx, l) = (i.idx, i.len as u32);
++            if idx & IDX_MASK < t.limit {
++                if t.known.try_reserve(1).is_ok() {
++                    t.known.insert(key, (idx, l));
++                }
++                t.fill(key, idx, l);
++                t.hot[w] = if idx >> ENTRY_SHIFT == 0 {
++                    t.dg[ed::REDIRECTS] += 1;
++                    emit::REDIRECT | idx
++                } else {
++                    t.dg[ed::QUIETS] += 1;
++                    0
++                };
++            } else {
++                t.dg[ed::WAITS] += 1;
++                t.hot[w] = ARM_E;
++            }
++            return;
++        }
++        i.hits = i.hits.saturating_add(ARM_E as u16);
++        if i.hits as u32 > self.threshold && !i.queued {
++            i.queued = true;
++            self.pending.push((key, va));
++            t.dg[ed::TO_NORMAL] += 1;
++        } else if i.queued {
++            self.pending_steps += ARM_E as u64 * len;
++        }
++        t.hot[w] = ARM_E;
++        let n = (self.pending.len() + self.tierq.len()) as u32;
++        if self.due(t) && self.next + n <= self.cfg.capacity && self.live_bytes < budget {
++            self.emit_batch(t, mem, budget);
++        }
++    }
++
+     fn plan(&mut self, mem: &Mem) -> Vec<block::Region> {
+         #[cfg(test)]
+         if let Some(l) = self.limit_at_plan.take() {
+@@ -1360,6 +1609,10 @@ impl Cache {
+     /// ([`Cache::emit_batch`], which points the word at it then), or (batch
+     /// 1: JIT-stress, JIT-check, the forced mode) compiles it now.
+     fn tier_up(&mut self, t: &mut Table, key: u64, va: u64, mem: &Mem) {
++        #[cfg(feature = "early")]
++        if key & EARLY_BIT != 0 {
++            return self.early_fire(t, key & !EARLY_BIT, va, mem);
++        }
+         // Read once: the room checked below is the room `alloc` finds,
+         // whatever limit the host stores meanwhile.
+         let budget = self.budget();
+@@ -1469,17 +1722,28 @@ impl Cache {
+             "table index past {IDX_MASK:#x}"
+         );
+         let mut tiers = Vec::new();
++        #[cfg(feature = "early")]
++        let early = regions[0].early;
++        #[cfg(not(feature = "early"))]
++        let early = false;
+         for (k, r) in regions.iter_mut().enumerate() {
+             if r.tier.is_some() {
+                 let w = slot + k as u32;
+                 r.tier = Some(w);
++                #[cfg(feature = "early")]
++                if early {
++                    let len = r.blocks[0].words.len() as u32;
++                    tiers.push(w | EARLY_TIER | len << 21);
++                    continue;
++                }
+                 tiers.push(w);
+             }
+         }
+         let map = &self.map;
++        // Early blocks link to nothing: their successors through the jump cache.
+         let compiled = |k| {
+             map.get(&k)
+-                .filter(|i| i.idx != 0)
++                .filter(|i| i.idx != 0 && !early)
+                 .map(|i| (i.idx, i.len as u32))
+         };
+         let ns = now_ns();
+@@ -1502,6 +1766,16 @@ impl Cache {
+         (t.stats.emit_ns, t.stats.emit_locked_ns) =
+             (t.stats.emit_ns + ns, t.stats.emit_locked_ns + ns);
+         let len = bytes.len() as u64;
++        #[cfg(feature = "early")]
++        if early {
++            t.dg[ed::EMIT_NS] += ns;
++            t.dg[ed::MODULES] += 1;
++            t.dg[ed::BLOCKS] += n as u64;
++            t.dg[ed::BYTES] += len;
++            t.dg[ed::INSNS] += regions.iter().map(|r| r.blocks[0].words.len() as u64).sum::<u64>();
++        } else {
++            t.dg[ed::NORMAL_EMIT_NS] += ns;
++        }
+         let seq = self.seq;
+         let seq = if compile(&bytes, seq, self.epoch as u32, &self.ready) {
+             self.seq = seq.wrapping_add(1).max(1);
+@@ -1519,7 +1793,15 @@ impl Cache {
+         self.held += len;
+         self.shed();
+         let idx = xmiss + slot;
+-        self.live_bytes += len;
++        // Early modules don't count toward the budget or the threshold's pressure.
++        if early {
++            #[cfg(feature = "early")]
++            {
++                self.early_bytes += len;
++            }
++        } else {
++            self.live_bytes += len;
++        }
+         self.retune();
+         self.publish();
+         let s = &mut t.stats;
+@@ -1565,6 +1847,13 @@ impl Cache {
+             } else {
+                 0
+             };
++            #[cfg(feature = "early")]
++            if r.early {
++                let i = self.info(key, || 0);
++                (i.early, i.eword, i.elen) = (idx + k as u32, word, len as u8);
++                self.early_keys += 1;
++                continue;
++            }
+             let i = self.info(key, || 0);
+             (i.idx, i.len, i.word) = (idx + k as u32, len as u8, word);
+             // The stale-code checker's words for a way in at member `j`: its
+@@ -1693,6 +1982,14 @@ pub struct Table {
+     /// the entries of `Cache::ival_log` they have caught up with.
+     dec: interp::block::Cache,
+     ivals: u64,
++    /// PERF loop 115: the early tallies ([`ed`]), the early hot words installed (slot | length << 21), the clock at
++    /// the last scan of them.
++    #[cfg(feature = "early")]
++    pub dg: [u64; ed::N],
++    #[cfg(feature = "early")]
++    early_words: Vec<u32>,
++    #[cfg(feature = "early")]
++    scanned: u64,
+ }
+ 
+ impl Table {
+@@ -1733,6 +2030,12 @@ impl Table {
+             stats: Stats::default(),
+             dec: interp::block::Cache::new(c.cfg.decoded as usize),
+             ivals: c.ival_base + c.ival_log.len() as u64,
++            #[cfg(feature = "early")]
++            dg: [0; ed::N],
++            #[cfg(feature = "early")]
++            early_words: Vec::new(),
++            #[cfg(feature = "early")]
++            scanned: 0,
+         }
+     }
+ 
+@@ -1772,6 +2075,8 @@ impl Table {
+                 (self.limit, self.waiting) = (0, 0);
+                 self.todo.clear();
+                 self.redirects.clear();
++                #[cfg(feature = "early")]
++                self.early_words.clear();
+             }
+             self.clear_jc();
+             self.known.clear();
+@@ -1872,6 +2177,8 @@ impl Table {
+         }
+         let mut done = 0;
+         for m in &self.todo[..k] {
++            #[cfg(feature = "early")]
++            let t0 = now_ns();
+             // The host takes the worker's compiled module, or compiles the
+             // bytes itself (seq 0: no worker, or waited too long).
+             let at = match install_seq(&m.bytes, m.slot, if overdue { 0 } else { m.seq }) {
+@@ -1895,7 +2202,24 @@ impl Table {
+                 Some(self.base + m.slot),
+                 "a module's slots are the same in every table"
+             );
++            #[cfg(feature = "early")]
++            {
++                let dt = now_ns().saturating_sub(t0);
++                if m.tiers.first().is_some_and(|&w| w & EARLY_TIER != 0) {
++                    (self.dg[ed::INSTALL_NS], self.dg[ed::INSTALLS]) =
++                        (self.dg[ed::INSTALL_NS] + dt, self.dg[ed::INSTALLS] + 1);
++                } else {
++                    (self.dg[ed::NORMAL_INSTALL_NS], self.dg[ed::NORMAL_INSTALLS]) =
++                        (self.dg[ed::NORMAL_INSTALL_NS] + dt, self.dg[ed::NORMAL_INSTALLS] + 1);
++                }
++            }
+             for &w in &m.tiers {
++                #[cfg(feature = "early")]
++                if w & EARLY_TIER != 0 {
++                    self.hot[(w & 0x1f_ffff) as usize] = ARM_E;
++                    self.early_words.push(w);
++                    continue;
++                }
+                 self.hot[w as usize] = self.cfg.region_after;
+             }
+             self.limit = self.base + m.slot + m.n;
+@@ -2261,6 +2585,10 @@ impl Jit {
+     fn tier_up(&mut self, key: u64, va: u64, mem: &Mem) {
+         let mut c = lock(&self.cache, &mut self.table.stats);
+         if self.table.epoch != c.epoch {
++            #[cfg(feature = "early")]
++            if key & EARLY_BIT != 0 {
++                self.table.dg[ed::EPOCH_LOST] += 1;
++            }
+             return;
+         }
+         // The hot words it sets are read only when this returns, by then
+@@ -2495,6 +2823,31 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+     let vr = unsafe { &mut *v };
+     let jit = vr.jit.cache.as_deref_mut().expect("a JIT vCPU");
+     (vr.jit.jc, vr.jit.hot) = jit.table.ptrs();
++    // PERF loop 115: the early tallies, the arms' partial counts scanned every 2^27 steps of the table.
++    #[cfg(feature = "early")]
++    {
++        let t = &mut jit.table;
++        if t.clock.wrapping_sub(t.scanned) >= 1 << 27 {
++            t.scanned = t.clock;
++            let mut p = 0u64;
++            for &w in &t.early_words {
++                let v = t.hot[(w & 0x1f_ffff) as usize];
++                if v != 0 && v <= ARM_E {
++                    p += (ARM_E - v) as u64 * ((w >> 21) & 0xff) as u64;
++                }
++            }
++            t.dg[ed::PARTIAL] = p;
++            t.dg[ed::SCANS] += 1;
++            // The cache's gauges, from table 0 only (the words are summed over the vCPUs).
++            if t.id == 0
++                && let Some(c) = jit.cache.try_lock()
++            {
++                t.dg[ed::KEYS_LIVE] = c.early_keys as u64;
++                t.dg[ed::EARLY_BYTES] = c.early_bytes;
++            }
++        }
++        vr.diag[crate::tally::EW..crate::tally::EW + ed::N].copy_from_slice(&t.dg);
++    }
+     // Polled code (parallel SMP) runs on past `n` to a poll, and stops early
+     // when the stop word drops under the steps done (docs/jit.md "Preemption").
+     let polled = jit.table.cfg.polled;
+diff --git a/core/src/tally.rs b/core/src/tally.rs
+index 16a02593..0ad01737 100644
+--- a/core/src/tally.rs
++++ b/core/src/tally.rs
+@@ -9,7 +9,9 @@
+ //! IRQ), and round-robin's timer reprogramming ([`TIMER_SET`]).
+ 
+ /// Words in each table.
+-pub const N: usize = 80;
++pub const N: usize = 112;
++/// PERF loop 115 (temporary): the early tier's tallies (`jit::Table::dg`), from here.
++pub const EW: usize = 80;
+ 
+ /// A region's loop back-edge taken (a `br` to the head's `loop`).
+ pub const BACK_EDGE: u32 = 0;
+diff --git a/core/src/vm/parallel.rs b/core/src/vm/parallel.rs
+index b2ca9b63..0930d177 100644
+--- a/core/src/vm/parallel.rs
++++ b/core/src/vm/parallel.rs
+@@ -1229,5 +1229,9 @@ impl Vm {
+         for (a, &x) in k.diag.iter().zip(&v.diag[..crate::tally::JIT_SLOTS]) {
+             a.store(x, Ordering::Relaxed);
+         }
++        #[cfg(feature = "diag")]
++        for i in crate::tally::EW..crate::tally::N {
++            k.diag[i].store(v.diag[i], Ordering::Relaxed);
++        }
+     }
+ }
+diff --git a/web/counters.ts b/web/counters.ts
+index b5a8fd0e..48c5f0f2 100644
+--- a/web/counters.ts
++++ b/web/counters.ts
+@@ -185,6 +185,7 @@ export function stats(n: (i: number) => number) {
+       lockSkipped: n(Counter.JIT_LOCK_SKIPPED),
+       pruneNs: n(Counter.JIT_PRUNE_NS),
+       mapRescues: n(Counter.JIT_MAP_RESCUES),
++      diag: Array.from({ length: 112 }, (_, k) => n(Counter.LEN + k)),
+     },
+     par: {
+       dsbWaits: n(Counter.PAR_DSB_WAITS),
+diff --git a/web/vm.ts b/web/vm.ts
+index 152a702f..c11c9fb9 100644
+--- a/web/vm.ts
++++ b/web/vm.ts
+@@ -777,7 +777,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   const counters = blocks[0];
+   /** Counter `i` summed over the vCPUs' blocks (round-robin counts everything in block 0). */
+   const counter = (i: number) =>
+-    blocks.reduce((sum, b) => sum + Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN), i)), 0);
++    blocks.reduce((sum, b) => sum + Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN + 112), i)), 0);
+   const fbPa = Number(ex.vm_framebuffer(vm));
+   /** The round-robin exit's record (`run`), a view made again once the memory grew (its buffer is a new one). */
+   let exitAt: number | undefined;
+@@ -1082,7 +1082,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+     deviceIo: () => io,
+     /** The same for each vCPU's own block (parallel mode; round-robin counts everything in vCPU 0's). */
+     cpuStats: () =>
+-      blocks.map((b) => stats((i) => Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN), i)))),
++      blocks.map((b) => stats((i) => Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN + 112), i)))),
+     /** The JIT's helper calls by instruction class, most frequent first (ABI 18; empty without a JIT). */
+     helperReport: () => helperReport(ex, memory, ex.vm_cpu(vm, 0)),
+     /**
