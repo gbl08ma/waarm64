@@ -34,7 +34,9 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
    strands a worker that ends a worker of its own just before it is ended itself: neither thread exits, and a
    machine's guest RAM stayed with them for the page's life (bench/boot/REPORT.md "Workers stranded at a machine's
    end"). A close after which the thread goes on (a failed resume that boots again, the tests' snapshot round trips)
-   terminates its workers, as does one in the middle of the thread's life (a load's pool, the warm workers not taken).
+   terminates its workers, as does one in the middle of the thread's life (a load's pool, the warm workers not taken while
+   the machine runs). A failed start is the machine worker's end too: its warm workers not taken end with it
+   (`warming.end({ ending: true })`; terminated just before, they stranded it on ~0.5-1.4% of failed starts under load, #286).
 2. **A worker's failure reaches its owner after start too**: `onerror` and `messageerror` lead to the same path as a
    posted error, not only to the start's promise (a promise settled once ignores a later reject).
 3. **Network fetches have a deadline** (`AbortSignal.timeout`) where a hang would hold a start, a drain or a lock.

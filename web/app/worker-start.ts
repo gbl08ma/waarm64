@@ -12,6 +12,7 @@ import {
   type Vm,
 } from '../vm.ts';
 import { warmWorkers, type WarmWorkers } from '../warm-workers.ts';
+import type { CloseOptions } from '../worker-end.ts';
 import { msg, MsgError } from '../msg.ts';
 import { VENUS_RESERVE } from '../ram.ts';
 import { dropSuspend, loadFlash, overlayMeta, suspended } from '../overlay.ts';
@@ -270,7 +271,8 @@ let warm: WarmWorkers | undefined;
  * only, at once for a boot (`begin`), beside a snapshot's check pass (`pooled`: once the load's pool is up). The vCPU
  * workers and the compile worker too took ~80-100 ms more of a desktop snapshot's check pass than they saved after it
  * (bench/boot/REPORT.md "SNAPZ loop 7"): they start at the machine's first run, as they did. A start ends the last
- * one's (a suspended machine that couldn't resume boots instead), a failed start its own (`end`).
+ * one's (a suspended machine that couldn't resume boots instead), a failed start its own (`end({ ending: true })`:
+ * the page ends the machine worker next, which ends them with it).
  */
 export const warming = {
   begin(boot: boolean) {
@@ -279,7 +281,7 @@ export const warming = {
   },
   pooled: () => void (warm ??= warmWorkers(0, false)),
   take: () => warm,
-  end: () => warm?.end(),
+  end: (c?: CloseOptions) => warm?.end(c),
 };
 
 /**

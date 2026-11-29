@@ -221,7 +221,7 @@ export type BootOptions = {
   compileWorker?: boolean;
   /**
    * The browser's workers started ahead of `bootVm` ({@link warmWorkers}): taken where it would start its own, the
-   * rest ended once the machine's are all started (or `bootVm` fails).
+   * rest ended once the machine's are all started; when `bootVm` fails, by its caller.
    */
   warm?: WarmWorkers;
   /**
@@ -455,13 +455,10 @@ export const ramViews = (m: Memories, ramSize: number) => ({
   spill: spillViews(m.spill, m.spillSizes, m.spillAt),
 });
 
+/** A machine booted from `o`. Its warm workers not taken are the caller's to end when it fails (`WarmWorkers.end`:
+ * the machine worker's failed start is its thread's end, which a terminate just before strands in Chromium, #286). */
 export async function bootVm(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
-  try {
-    return await boot(wasm, o);
-  } catch (err) {
-    o.warm?.end();
-    throw err;
-  }
+  return boot(wasm, o);
 }
 
 async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {

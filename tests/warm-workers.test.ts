@@ -1,6 +1,6 @@
 // A machine's workers started ahead of its `bootVm` (web/warm-workers.ts `warmWorkers`, `BootOptions.warm`; bench/boot/REPORT.md
 // "SNAPZ loop 7"): what `take` hands out, a worker that failed to load replaced, the rest ended (by `end`, once the vCPU
-// workers are started, when `bootVm` fails); and web/worker-end.ts `endWithOwner`: a worker's own workers at its end. The browser's workers are
+// workers are started, by its caller when a start fails); and web/worker-end.ts `endWithOwner`: a worker's own workers at its end. The browser's workers are
 // faked here (`Worker`, `WorkerGlobalScope`).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -78,6 +78,18 @@ test("warm workers: `end` ends the ones not taken; one that failed to load is re
     assert.equal(FakeWorker.made.filter((x) => x.file === 'jit-compile-worker.ts').length, 0, 'no compile worker unless asked');
   }));
 
+test("warm workers: `end({ ending: true })` leaves the ones not taken to the thread's end (a failed start: #286)", () =>
+  withFakeWorkers(() => {
+    // Chromium strands a worker terminated just after it terminated its own (both threads stay, never ending): the
+    // failed start's warm device worker, terminated just before the page terminated the machine worker, stranded it
+    // (and stalled the page test's next CDP command to it).
+    const warm = warmWorkers(1, true)!;
+    warm.end({ ending: true });
+    assert.ok(FakeWorker.made.every((w) => !w.terminated), 'left to the owner');
+    warm.end(); // nothing left to end: the next start's `begin`
+    assert.ok(FakeWorker.made.every((w) => !w.terminated));
+  }));
+
 test('warm workers: none outside a browser worker', () => {
   assert.equal(warmWorkers(4, true), undefined); // Node: no Worker global
   withFakeWorkers(() => {
@@ -116,10 +128,11 @@ test('bootVm ends the warm workers once its vCPU workers are started', async () 
   }
 });
 
-test('bootVm ends the warm workers when it fails', async () => {
+test('bootVm leaves the warm workers to its caller when it fails', async () => {
+  // The caller knows whether its thread ends next (the machine worker's failed start: `end({ ending: true })`, #286).
   const { w, warm } = counting();
   await assert.rejects(bootVm(wasm, { ramSize: 16 << 20, kernel: new Uint8Array(4), cmdline: '', spill: [1], warm }), RangeError);
-  assert.equal(w.ends, 1);
+  assert.equal(w.ends, 0);
 });
 
 test('a machine that is not parallel ends the warm workers at its boot', async () => {

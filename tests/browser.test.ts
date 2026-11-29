@@ -3,6 +3,7 @@
 // canvas, DOM input, cross-origin isolation). Guest semantics are covered more
 // cheaply natively and in Node (docs/testing.md).
 import { endProtocolLog, keepProtocolLog } from './pw-protocol-log.ts'; // first: before playwright-core reads DEBUG
+import { probeStall } from './pw-stall-probe.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -601,19 +602,29 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
     const closed = await Promise.race([page.close().then(() => true), late]);
     clearTimeout(timer);
     if (closed) return;
-    step(`the page did not close in 20 s: on in a new context (#286); the protocol log kept at ${keepProtocolLog('#286: a page did not close in 20 s')}`);
+    step(`the page did not close in 20 s: on in a new context (#286); the protocol log kept at ${keepProtocolLog('#286: a page did not close in 20 s')}\n${await probeStall(browser)}`);
     void ctx.close().catch(() => {});
     ctx = await browser.newContext();
   };
-  // Each target-level call noted (#286's second stall was in one of a section's first calls: `newPage` and `route`
-  // have no timeout of their own).
+  // A target-level call past 20 s (`newPage`, `route` and `unroute` have no timeout of their own): the protocol log
+  // kept, and what the browser's targets and the renderers' threads were doing then (tests/pw-stall-probe.ts). #286's
+  // fourth stall was an `unroute` whose `Network.setCacheDisabled` the failed machine's worker never answered.
+  const watched = async <T>(what: string, call: Promise<T>) => {
+    step(what);
+    const timer = setTimeout(() => {
+      const log = keepProtocolLog(`#286: ${what} did not return in 20 s`);
+      void probeStall(browser).then((r) => step(`${what} did not return in 20 s (#286); the protocol log kept at ${log}\n${r}`));
+    }, 20_000);
+    try {
+      return await call;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const open = async (route?: (page: Page) => Promise<unknown>) => {
-    step('newPage');
-    const page = await ctx.newPage();
-    step('route');
-    await route?.(page);
-    step('goto');
-    await page.goto(`${base}/web/app/?autostart=1&machine=buildroot&ncpus=1`);
+    const page = await watched('newPage', ctx.newPage());
+    await watched('route', route?.(page) ?? Promise.resolve());
+    await watched('goto', page.goto(`${base}/web/app/?autostart=1&machine=buildroot&ncpus=1`));
     return page;
   };
   // Served without COOP/COEP: no worker is started.
@@ -645,7 +656,7 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
     assert.match(r.text!, want);
     assert.match(r.details!, why);
     assert.deepEqual(r.actions, [t('machine:problems.retry')]);
-    await page.unroute(pattern);
+    await watched('unroute', page.unroute(pattern));
     step('the retry');
     await page.locator('#message-actions button').click();
     assert.equal((await settled(page, 30_000, 'failed')).state, 'running');

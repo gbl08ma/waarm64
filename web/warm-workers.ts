@@ -1,14 +1,17 @@
 // The browser workers a machine runs on (the device worker, the vCPU workers, the JIT's compile worker), and those
 // started ahead of its `bootVm`.
+import { endWithOwner, type CloseOptions } from './worker-end.ts';
 
 /**
  * A machine's workers started ahead of its `bootVm` (`BootOptions.warm`): a worker's module loads in ~60-120 ms on
  * the dev server, which a start from a snapshot then spends beside its check pass rather than after it (the device
  * worker before the devices' state goes back, the vCPU workers before the guest runs again; bench/boot/REPORT.md
  * "SNAPZ loop 7"). `take` hands out one of a kind or a new one; one that failed to load is replaced (the new one fails
- * where its error is heard). `end` ends those not taken: once the vCPU workers are started, or `bootVm` failed.
+ * where its error is heard). `end` ends those not taken: once the vCPU workers are started, or a start failed; with
+ * `ending` (a failed start: the machine worker's owner terminates it next) a browser worker leaves them to that end
+ * (web/worker-end.ts `endWithOwner`: a terminate just before it strands both threads in Chromium, #286, #330).
  */
-export type WarmWorkers = { take(which: WorkerKind): Worker; end(): void };
+export type WarmWorkers = { take(which: WorkerKind): Worker; end(c?: CloseOptions): void };
 export type WorkerKind = 'device' | 'vcpu' | 'compile';
 
 /**
@@ -51,8 +54,8 @@ export function warmWorkers(ncpus: number, compile: boolean): WarmWorkers | unde
       w.terminate();
       return newWorker(which);
     },
-    end() {
-      for (const list of Object.values(ready)) for (const w of list.splice(0)) w.terminate();
+    end(c = {}) {
+      for (const list of Object.values(ready)) for (const w of list.splice(0)) endWithOwner(w, !!c.ending);
     },
   };
 }

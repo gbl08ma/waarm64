@@ -1080,11 +1080,20 @@ waiting on Chromium; not reproduced alone). Its timings reporter writes only at 
 A Playwright call that never returns names itself in the protocol log: tests/browser.test.ts imports
 `tests/pw-protocol-log.ts` before playwright-core, which writes every CDP command and event of the file's browser to
 `target/ci/pw-protocol-<pid>.log` and deletes it at the file's end unless a test kept it (`keepProtocolLog`). "The
-page says what's wrong" keeps it when it fails, is cancelled or a page's close passes 20 s, and its notes give the
-path; the command without a reply is near its end. (That test stalled three times in ci.sh around the core's 404
-section, #286; not reproduced in ~1800 runs of the section, ci.sh's JS step whole beside it included:
-bench/boot/REPORT.md "FIX loop 3". Chromium can lose a `Target.closeTarget` it acknowledged when a navigation commits
-during the close, playwright#42068; `close({ runBeforeUnload: true })` or the context's close still close the page.)
+page says what's wrong" keeps it when it fails, is cancelled, a page's close passes 20 s or a target-level call
+(`newPage`, `route`, `goto`, `unroute`) passes 20 s; its notes give the path and, for the last two, what
+`tests/pw-stall-probe.ts` found then: each page and worker target asked `Runtime.evaluate` again through a fresh
+browser-level session, and the renderers' main and worker threads from `/proc` (state, CPU ticks over a second, wait
+channel). The command without a reply is near the log's end, and the target it went to is in its `sessionId`.
+
+What that found (#286, FIX loop 7, bench/boot/REPORT.md): Playwright's `unroute` (and any call that sends a command to
+every session of a page) waits for good on a worker that Chromium stranded: a worker terminated just after it
+terminated a worker of its own never ends, answers no command, and keeps both threads asleep until the page goes
+(the pattern docs/host-code.md §2.1 avoids; Chromium 155 and 157, with or without a DevTools session on the page:
+#330). The failed start's warm device worker was terminated that way. A stall whose probe shows a worker target with no answer
+and two `DedicatedWorker` threads in `futex_do_wait` is that again: look for a worker ended just before its owner.
+(Chromium can also lose a `Target.closeTarget` it acknowledged when a navigation commits during the close,
+playwright#42068; `close({ runBeforeUnload: true })` or the context's close still close the page.)
 
 A page's promise that never settles can be the browser's: Chromium (155) drops a call in flight on a Storage Bucket it
 collects (docs/remote-disks.md; #279's cache test hung in 5 of 160 runs on it, at whichever step reached a dropped

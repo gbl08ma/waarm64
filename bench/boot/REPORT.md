@@ -10646,3 +10646,50 @@ What's left for the next stall: the test file now keeps Playwright's protocol lo
 test's timeout at 5 s): the log kept and named; a pass leaves none. #286 left open.
 
 Memory: none. CI: `ci.sh` (see the commit).
+
+## FIX loop 7: #286 named, a failed start's warm device worker stranding the machine worker (2026-11-29)
+
+[#286](https://github.com/gbl08ma/waarm64/issues/286)'s fourth stall (`scripts/ci.sh`, 07:06) came with Playwright's
+protocol log kept (148 MB, not committed; the slices that matter: `results/fix7/stall-slice.log`). Dev VM, headless
+through playwright-core 1.64.1; Chromium 155.0.8059.84 (the VM's) and 157.0.8103.78 (the zypper package, extracted
+beside, not installed). Data: `results/fix7/` (`summary.json`; `image404.ts` and `arm.sh`, the page's section
+repeated; `strand.ts` and `arm3.sh`, the minimal case).
+
+**What the log shows.** The case "a 404 for **/buildroot/rootfs.ext4": `goto` returned, `settled` read `failed`,
+then `page.unroute` sent `Network.setCacheDisabled` and `Fetch.disable` to the page's session (answered at once) and
+`Network.setCacheDisabled` to the machine worker's session, which never answered, so `unroute` waited until the
+test's 180 s timeout. That session went silent after 07:06:47.282, when the failed start's warm device worker (a
+nested worker the machine worker started 230 ms before, its module graph still arriving) detached; the machine
+worker's target stayed until the context closed at 07:10:10, though the page terminates it within ~4 s of a failure
+(`Run.close`). In the core's 404 case before it, the machine worker detached 13 ms after its device worker.
+
+**Reproduced** with a stall probe (`tests/pw-stall-probe.ts`, now in the test): the stalled worker answers no
+`Runtime.evaluate` from a fresh session, and the renderer holds two `DedicatedWorker` threads asleep in
+`futex_do_wait` (the machine worker's and its device worker's), as the "Workers stranded at a machine's end" entry
+found on snapshot loads. Four copies of the section beside four busy loops:
+
+| the page's image-404 section | stalls / runs |
+| --- | --- |
+| Chromium 155 | 2 / 452 |
+| Chromium 157 | 5 / 368 |
+| 157, no warm device worker | 0 / 385 |
+| 157, the fix | 0 / 367 |
+
+**The minimal case** (`strand.ts`, a page, a module worker and a nested module worker; 4 × 60 under the same load; a
+stranded parent is a worker target that never goes, with two threads): the parent terminates its nested worker 0-400 ms
+after starting it and says so, the page terminates the parent at once: 25 of 240 stranded on 157 with no DevTools
+session on the page (opened over raw CDP), 33 with Playwright attached, 32 on 155. No nested worker: 0 of 240. The
+nested worker left running (the parent's end to end it): 10. The nested worker loaded before its terminate: 50. The
+parent's `self.close()` instead of the page's terminate: 47. The page's terminate 1 s after the parent's word: 0 of
+160. Alone on an idle host it rarely strands (0 in 100, Playwright attached). So Chromium strands a worker terminated within ~1 s of
+terminating a worker of its own, devtools or not; a terminate of its own in the middle of a worker's life strands
+nothing (the intermediate case, 0 of 1932, until the page also terminates the parent: 30 of 952).
+
+**The fix:** the failed start's `warming.end({ ending: true })` (web/app/worker.ts) leaves the warm workers not taken
+to the machine worker's end (`endWithOwner`), and `bootVm` no longer ends them when it fails (its caller does,
+knowing whether its thread goes on). Tests: tests/warm-workers.test.ts "`end({ ending: true })` leaves the ones not
+taken…" and "bootVm leaves the warm workers to its caller…" (both failed first). Upstream: [#330](https://github.com/gbl08ma/waarm64/issues/330), with
+`strand.ts`, to report to Chromium.
+
+Memory: what a stranded machine worker kept (its device worker's isolate, a failed start's few MiB) is no longer left.
+CI: see the commit.

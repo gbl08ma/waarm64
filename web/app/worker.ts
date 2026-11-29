@@ -69,7 +69,9 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   switch (m.type) {
     case 'start':
       start(m).catch((err: unknown) => {
-        warming.end();
+        // A failed start is this worker's end: the page terminates it next (web/app/run/run.ts `close`), and the
+        // warm workers end with it (a terminate here, just before, stranded both threads in Chromium: #286, #330).
+        warming.end({ ending: true });
         if (stopping) return;
         const [problem, error] = explain(err, MACHINES[m.config.machine], { restoring, ramMiB });
         state(vm ? 'crashed' : 'failed', { error, problem });
