@@ -185,6 +185,13 @@ largest share outside compiled code.
 |---|---|---|---|
 | — | The queue is empty (row 46 closed by loop 114). | | |
 
+**Paused after loop 114 (2026-11-29), for the user.** The surveys, the issues and loops 111-114's counts leave no doable
+row past the floor. The one lead left is a design, not a row: a compile tier cheap enough for lukewarm code (loops
+113-114: ~2.44 G of the pages session's 3.38 G interpreted steps are at blocks that never reach the threshold, run
+17-271 times, cold in the host's caches at ~9.6 ns a dispatch; today's compile costs ~14 µs a block and pays back after
+~300 dispatches, so a tier would need ~1 µs a block; the interpreter is 18% of busy time). Whether to open it, as its
+own track with a plan, is the user's call.
+
 Not queued: Vulkan's (the VK4 track's, several on NVIDIA), `needs-human` ones (#5, #73-#75, #132, #185), #13 (only if
 FP16 is advertised), #6 (only if a debugged program's speed matters), the page's and demos' (#144, #157, #163, #191,
 #192, #194: product calls or deploys), #30 (hosted images), #60 (only if transcoding matters), #78 (Venus's), and the larger designs (#175, #212, #222, #246,
