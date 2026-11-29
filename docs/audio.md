@@ -65,14 +65,19 @@ the guest images in [images.md](images.md), the tests in [testing.md](testing.md
   devices.md "snd".
 - **Ring** (`web/audio-ring.ts`): 65,536 f32 stereo frames (1.37 s at 48 kHz; a mono stream is written to both
   channels) behind a header of i32 words, Atomics only: write index (the device worker's), read index, RUN, the
-  worklet's heartbeat, underruns and their silent frames, the output latency (the page's), the stream's rate, a start
-  epoch and a wake word. Indices count frames and wrap at 2^32. A new ring per machine start (`PageAudio.attach`),
+  worklet's heartbeat, underruns and their silent frames, the output latency (the page's), the stream's rate, whether
+  the stream has played since its START, the gap in progress (its silent frames so far) and a wake word. Indices count frames and wrap at 2^32. A new ring per machine start (`PageAudio.attach`),
   passed in the start message (`sound`) and on the device spec (`ring`, `port`).
 - **Who moves the read index:** the worklet while it plays (its heartbeat moved in the last 50 ms); else the sink's own
   clock, at the stream's rate by `performance.now()` (no page, a context not running yet, a context at another rate),
   from the worklet's last quantum when it takes over. When the ring runs dry that clock waits for the guest, and the
   wait counts as an underrun when sound comes again. Both move it by compare-and-exchange, so a hand-over can't move
-  it backwards. Hence a guest never stalls on a suspended context.
+  it backwards. Hence a guest never stalls on a suspended context. **A gap is the ring's**, not either end's: whichever
+  plays adds its silence to the header's open gap and whichever plays the sound that ends it counts the underrun, so a
+  gap across a hand-over is counted whole, once. (Each end used to keep its own: a dry spell of the sink's clock was
+  dropped when the worklet took over, and a worklet that hadn't played since START didn't count one; a restored page
+  whose worklet starts late loses the re-posted buffer's wait that way: #55, `tests/audio.test.ts` "sink and
+  worklet".)
 - **Worklet** (`web/audio-worklet.ts`, `waarm64-snd`): copies up to 128 frames per render quantum out of the ring, silence
   for what's missing, counts a gap in a started stream's sound as an underrun when sound returns, plays only while RUN
   is set and its context runs at the stream's rate, and allocates nothing in `process`. It bumps and `Atomics.notify`s
@@ -135,7 +140,14 @@ are shaped as they are.
   since the guest's last message** (counted across pumps; the rest completes after its next message, or at a stream's
   end half a buffer's time and 30 ms after the core was seen to have taken the batch's first completion
   (`completionBound`, `Ctx.untaken`), by which time the guest's clock ran past what ALSA's jiffies check needs to take a
-  whole buffer for a wrap, even if its work runs late). A drain's last period comes about that late anyway.
+  whole buffer for a wrap, even if its work runs late). A drain's last period comes about that late anyway. **Only a
+  take made while the guest's clock runs counts** (#202): none before anything of the batch was given (a restored
+  stream before its vCPUs start: nothing given reads as nothing untaken), and none while the vCPUs are paused (the
+  machine worker tells the device worker at each pause and resume, `Backend.paused`: a snapshot's own drain takes the
+  completions with the vCPUs out, then holds the clock). Before, under load either let the last period of a buffer
+  complete before the guest ran, in the saved machine and in the restored one: the guest's driver saw a whole buffer
+  as no progress, its next write failed with `EIO`, and nothing more came to complete (which read as an SPI never
+  taken again: the GIC's line was low and the queues empty).
 - **After a restore** the bound counts as if the guest had a whole buffer in flight (the backend tells the sink and
   source the re-posted bytes at the restore's first poll): a snapshot is taken with every completion the core had, so
   a period completed just before the save is in the used ring but not yet in ALSA's position, and only the messages
@@ -173,7 +185,9 @@ The dev VM unless noted, headless Chromium 153. JSON in `bench/audio/results/`; 
   when it noticed (up to 50 ms after the last quantum), and a dry ring restarted it silently. Now it starts from the
   last quantum and counts its dry spells. Under CI's load the guest's own computing of its first periods before `START`
   adds another 70-107 ms of its time with no gap in the ring; the Chromium test therefore times the stream on the device
-  (START to its stop), within 40 ms of the length plus the counted gaps.
+  (START to its stop, less the silence after its last frame, which the stop message says: a drained stream's STOP
+  follows its last completion, which waits on the bound, 12-25 ms after the last frame alone and up to ~60 under ten
+  busy loops), within 40 ms of the length plus the counted gaps.
 - **Debian (ALSA alone):** a 3 s WAV at 44.1 kHz with aplay's buffer (500 ms in 4 periods): 3,110 ms of its own time
   for 3,125 ms of sound; the page hears 440 and 660 Hz. ALSA's delay half-way is the buffer plus 1,852 frames (the
   output latency). Under QEMU's device the file's samples come out exactly. An MP3 with `mpg123` played start to end by

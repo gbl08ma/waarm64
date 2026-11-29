@@ -1191,12 +1191,18 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
      * the vCPUs are out already, so this only settles the devices.
      */
     pause: async (): Promise<boolean> => {
-      if (par) return par.pause();
-      await devices.quiesce();
+      if (par) {
+        if (!(await par.pause())) return false;
+      } else await devices.quiesce();
+      // Before a snapshot's core state: its drain takes completions with no vCPU running (`Backend.paused`).
+      await devices.paused(true);
       return true;
     },
     /** Lets a paused VM run on (nothing without a pause). */
-    resume: () => par?.resume(),
+    resume: () => {
+      void devices.paused(false);
+      par?.resume();
+    },
     /** What a pause leaves: the doorbell's rung and served words, the signal word and whether the vCPUs are held. */
     paused: () => {
       const i32 = new Int32Array(memory.buffer);

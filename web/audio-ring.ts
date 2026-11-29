@@ -32,12 +32,17 @@ export const GAP_FRAMES = 5;
 export const LATENCY = 6;
 /** The stream's rate (the device worker's): the worklet plays only if its context runs at it. */
 export const RATE = 7;
-/** Bumped by the device worker at each START: the worklet's "played since the start" (what makes a dry ring a gap) resets. */
-export const EPOCH = 8;
+/** 1 once the stream's sound was played since its START (the device worker resets it there): a dry ring from then is a gap. */
+export const PLAYED = 8;
 /** Bumped and notified by the worklet every `WAKE_QUANTA` quanta: what the device worker can wait on instead of a timer. */
 export const WAKE = 9;
 /** The device worker's: completions it gave that the core hasn't taken yet, at its last pump (a diagnostic: the core takes them when a vCPU runs). */
 export const UNTAKEN = 10;
+/**
+ * The frames of silence of the gap in progress (a dry ring after sound was played), added by whichever plays the ring,
+ * the worklet or the device worker's clock, so that a gap across a hand-over between them is counted whole, once.
+ */
+export const GAP_OPEN = 11;
 const HEADER_WORDS = 16;
 const HEADER_BYTES = HEADER_WORDS * 4;
 
@@ -56,6 +61,15 @@ export const ringViews = (ring: SharedArrayBuffer) => ({
 /** The microphone's ring: times, and frames, the worklet had no room for (the device worker didn't read in time). */
 export const DROPS = UNDERRUNS;
 export const DROPPED = GAP_FRAMES;
+
+/** The sound came back: an open gap (`GAP_OPEN`) is an underrun of its frames. */
+export function endGap(h: Int32Array) {
+  const gap = Atomics.exchange(h, GAP_OPEN, 0);
+  if (gap > 0) {
+    Atomics.add(h, UNDERRUNS, 1);
+    Atomics.add(h, GAP_FRAMES, gap);
+  }
+}
 
 /** Frames queued: written and not consumed. */
 export const queued = (h: Int32Array) => (Atomics.load(h, WRITE) - Atomics.load(h, READ)) >>> 0;

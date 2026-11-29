@@ -9,16 +9,16 @@ import {
   CAPACITY,
   DROPPED,
   DROPS,
-  EPOCH,
-  GAP_FRAMES,
+  GAP_OPEN,
+  PLAYED,
   QUANTA,
   RATE,
   READ,
   RUN,
-  UNDERRUNS,
   WAKE,
   WAKE_QUANTA,
   WRITE,
+  endGap,
   ringViews,
 } from './audio-ring.ts';
 
@@ -34,12 +34,6 @@ const QUANTUM = 128;
 class SndProcessor extends AudioWorkletProcessor {
   private h: Int32Array;
   private data: Float32Array;
-  private epoch = -1;
-  /** Sound was played since the stream started: a dry ring from here is a gap. */
-  private played = false;
-  /** In a gap: the frames of silence played so far. */
-  private gap = 0;
-  private dry = false;
   private quanta = 0;
 
   constructor(options: { processorOptions: { ring: SharedArrayBuffer } }) {
@@ -57,13 +51,6 @@ class SndProcessor extends AudioWorkletProcessor {
       right?.fill(0);
       return true;
     }
-    const epoch = Atomics.load(h, EPOCH);
-    if (epoch !== this.epoch) {
-      this.epoch = epoch;
-      this.played = false;
-      this.dry = false;
-      this.gap = 0;
-    }
     const r = Atomics.load(h, READ);
     let n = Math.min(QUANTUM, (Atomics.load(h, WRITE) - r) >>> 0);
     if (n > 0) {
@@ -78,17 +65,10 @@ class SndProcessor extends AudioWorkletProcessor {
     }
     left.fill(0, n);
     right?.fill(0, n);
-    if (n > 0 && this.dry) {
-      Atomics.add(h, UNDERRUNS, 1);
-      Atomics.add(h, GAP_FRAMES, this.gap);
-      this.dry = false;
-      this.gap = 0;
-    }
-    if (n < QUANTUM && (this.played || this.dry)) {
-      this.dry = true;
-      this.gap += QUANTUM - n;
-    }
-    if (n > 0) this.played = true;
+    // The gap is the ring's (web/audio-ring.ts `GAP_OPEN`): one the device worker's clock had open goes on here.
+    if (n > 0) endGap(h);
+    if (n < QUANTUM && Atomics.load(h, PLAYED)) Atomics.add(h, GAP_OPEN, QUANTUM - n);
+    if (n > 0) Atomics.store(h, PLAYED, 1);
     Atomics.add(h, QUANTA, 1);
     if (++this.quanta % WAKE_QUANTA === 0) {
       Atomics.add(h, WAKE, 1);

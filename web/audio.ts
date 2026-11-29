@@ -52,6 +52,8 @@ export class PageAudio {
   stats: SndStats[] = [];
   /** How long each stream ran, START to its stop (ms, the device worker's clock), for tests. */
   spans: number[] = [];
+  /** Of each span, the silence after its last frame (ms): a drained stream's end, for tests. */
+  ends: number[] = [];
   /** Called when `waiting()` may have changed (a stream started or stopped, the context resumed). */
   onChange = () => {};
   /** Called when the guest set its volume or mute (the device's controls), past its boot (web/snd.ts `booting`). */
@@ -80,7 +82,10 @@ export class PageAudio {
         this.queuePlay(() => this.play(m.rate));
       } else if (m.type === 'stop') {
         this.playing = false;
-        if (m.ms !== undefined) this.spans.push(m.ms);
+        if (m.ms !== undefined) {
+          this.spans.push(m.ms);
+          this.ends.push(m.endMs ?? 0);
+        }
       } else if (m.type === 'stats') {
         this.stats.push(m.stats);
       } else if (m.type === 'capture-start') {

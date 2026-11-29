@@ -183,6 +183,53 @@ test('ring sink: at most a buffer less a period completes since the guest last p
   assert.deepEqual(z.ids(), [0, 1, 2]);
 });
 
+test("ring sink: the wait for the last period of a buffer counts no take made while the guest's clock doesn't run (#202)", () => {
+  // The core takes completions when a vCPU runs: `untaken` is what was given and not taken yet.
+  let taken = 0;
+  let done: unknown[] = [];
+  const untaken = () => done.length - taken;
+  const pumpTo = (r: ReturnType<typeof rig>, from: number, to: number) => {
+    for (let t = from; t <= to; t += 5) {
+      Atomics.add(r.h, QUANTA, 1);
+      r.at(t);
+    }
+  };
+  // A restored stream, three held messages posted again (one completion in the restored RAM, unseen): two complete,
+  // and nothing takes them until the vCPUs start (at 1300 here). Before, nothing given read as all taken, the wait ran
+  // from the restore and the third completed before the guest ran: a whole buffer, which it read as no progress.
+  const z = rig(P, untaken);
+  done = z.done;
+  z.sink.start(P);
+  for (let k = 0; k < 3; k++) z.play(z.period(k * 1024));
+  z.sink.restored(P, 3 * 4096);
+  Atomics.store(z.h, READ, 3072);
+  pumpTo(z, 1000, 1295);
+  assert.deepEqual(z.ids(), [0, 1]);
+  taken = done.length; // the vCPUs run
+  pumpTo(z, 1300, 1370);
+  assert.deepEqual(z.ids(), [0, 1]);
+  pumpTo(z, 1375, 1375); // 72.7 ms after the take was seen
+  assert.deepEqual(z.ids(), [0, 1, 2]);
+  // Paused for a snapshot: its drain takes the three completions with the vCPUs out; the wait starts at the resume.
+  taken = 0;
+  const s = rig(P, untaken);
+  done = s.done;
+  s.sink.start(P);
+  for (let k = 0; k < 4; k++) s.play(s.period(k * 1024));
+  Atomics.store(s.h, READ, 4096);
+  pumpTo(s, 1000, 1000);
+  assert.deepEqual(s.ids(), [0, 1, 2]);
+  s.sink.hold(true);
+  taken = done.length; // the snapshot's drain
+  pumpTo(s, 1005, 1500);
+  assert.deepEqual(s.ids(), [0, 1, 2]);
+  s.sink.hold(false);
+  pumpTo(s, 1505, 1575);
+  assert.deepEqual(s.ids(), [0, 1, 2]);
+  pumpTo(s, 1580, 1580);
+  assert.deepEqual(s.ids(), [0, 1, 2, 3]);
+});
+
 test('ring sink: messages wait for room; the ring wraps', () => {
   const big: SndParams = { ...P, periodBytes: 16384 * 4, bufferBytes: 16384 * 4 * 8 }; // periods of 16384 frames
   const r = rig(big);
@@ -274,6 +321,53 @@ test('worklet: plays the ring a quantum at a time while started at its rate; a g
   Atomics.compareExchange = ((a: Int32Array, i: number, e: number, v: number) => (Atomics.store(a, READ, r + 10), cas(a, i, e, v))) as typeof cas;
   try { quantum(); } finally { Atomics.compareExchange = cas; }
   assert.deepEqual([Atomics.load(h, READ), out[0][0]], [r + 10, 0]);
+});
+
+test('sink and worklet: a gap across a hand-over between the sink clock and the worklet is counted once, whole (#55)', async () => {
+  const Proc = await processor();
+  const r = rig();
+  const w = new Proc({ processorOptions: { ring: r.sink.ring } });
+  const out = [new Float32Array(128), new Float32Array(128)];
+  const quanta = (n: number) => { for (let k = 0; k < n; k++) w.process([], [out]); };
+  const gaps = () => [Atomics.load(r.h, UNDERRUNS), Atomics.load(r.h, GAP_FRAMES)];
+  r.sink.start(P);
+  for (let k = 0; k < 4; k++) r.play(r.period(k * 1024));
+  // No worklet yet (a restored machine's page, its context still starting): the sink's clock plays the buffer out,
+  // and the ring is dry from 4096 frames (1085.3 ms) while the guest's vCPUs start.
+  r.at(1000);
+  r.at(1100);
+  assert.equal(Atomics.load(r.h, READ), 4096);
+  // The worklet plays from 1150 (its heartbeat moves): the ring is still dry, 1024 frames of its silence; then the guest
+  // writes again and the worklet plays it. One gap, from where the ring ran out to the sound's return.
+  quanta(1);
+  r.at(1150);
+  quanta(7); // 1024 frames of silence in all
+  assert.deepEqual(gaps(), [0, 0]); // not until the sound comes back
+  r.play(r.period(0));
+  quanta(1);
+  assert.deepEqual(gaps(), [1, Math.round((1150 - 1000 - 4096 / 48) * 48) + 1024]); // 4128
+  // And back: the worklet's gap in progress when it stops is the sink clock's to end.
+  quanta(8); // the period played, then a quantum of silence
+  for (let t = 1200; t <= 1260; t += 5) r.at(t); // its last heartbeat seen at 1200; the sink's clock from there at 1250
+  r.play(r.period(0));
+  r.at(1265);
+  assert.deepEqual(gaps(), [2, 4128 + 128 + (1260 - 1200) * 48]);
+});
+
+test("ring sink: a stream's stop says its time since START and, of that, the silence since its last frame", () => {
+  const said: unknown[] = [];
+  let t = 1000;
+  const sink = ringSink({ now: () => t, schedule: false, port: { postMessage: (m: unknown) => said.push(m) } as unknown as MessagePort });
+  sink.start(P);
+  for (let k = 0; k < 4; k++) sink.play(P, new Uint8Array(4096), () => {});
+  for (const at of [1000, 1100, 1150, 1200]) {
+    t = at;
+    sink.pump();
+  }
+  sink.stop(); // on its own clock, dry from 4096 frames (1085.3 ms)
+  const stop = said.find((m) => (m as { type: string }).type === 'stop') as { ms: number; endMs: number };
+  assert.equal(stop.ms, 200);
+  assert.ok(Math.abs(stop.endMs - (1200 - 1000 - 4096 / 48)) < 0.1, `${stop.endMs}`);
 });
 
 test("A/V sync's picture end (?avprobe): a flash is a draw that turns the screen's centre bright, once until it's dark again", () => {

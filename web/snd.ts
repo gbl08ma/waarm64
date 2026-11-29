@@ -231,6 +231,10 @@ export function sndBackend(
       sink.tick?.();
       source.tick?.();
     },
+    paused(on: boolean) {
+      sink.hold?.(on);
+      source.hold?.(on);
+    },
     reset() {
       drop(OUT);
       drop(IN);

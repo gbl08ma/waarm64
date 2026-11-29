@@ -1801,7 +1801,8 @@ guest share without copies (Venus's ring, its command streams, its reply buffers
   passed its last frame, with `latency_bytes` the browser's output latency (the page writes it into the header;
   Linux makes it ALSA's delay). The read index is the page's AudioWorklet's while it plays (its heartbeat moved in
   the last 50 ms), else the sink's own clock's (the stream's rate by `performance.now()`, from the worklet's last quantum when it
-  takes over; when the ring runs dry it waits for the guest, and counts that wait as the worklet counts a gap): a
+  takes over; when the ring runs dry it waits for the guest, and that wait is a gap as the worklet's silence is, one gap
+  in the ring's header that either end goes on with): a
   machine without a page, or a page whose context waits for a click, still plays in real time. Both move
   it by compare-and-exchange. The sink completes in a pump, at the worklet's notify (every 2 quanta) or after 5 ms
   (`?snd=timer`: a 5 ms interval instead), **at most a buffer less a period since the guest's last message** (across
@@ -1809,7 +1810,9 @@ guest share without copies (Venus's ring, its command streams, its reply buffers
   buffer completed before it runs reads as none, [audio.md](audio.md) "Linux driver behavior"), the rest after the guest's next message, or (a
   stream's end) half a buffer's time and 30 ms after the core was seen to have taken the batch's first completion
   (`Ctx.untaken`: it takes them when a vCPU runs), so the guest's clock ran that long and ALSA's jiffies check takes
-  a whole buffer for a wrap even if its work runs late (`completionBound`, [audio.md](audio.md) "Linux driver behavior"). After a restore the bound counts the
+  a whole buffer for a wrap even if its work runs late (`completionBound`, [audio.md](audio.md) "Linux driver behavior"); a take counts only once the batch gave
+  something, and not while the vCPUs are paused (`Backend.paused`, from the machine worker's pause and resume: a snapshot's drain takes completions with
+  no vCPU running). After a restore the bound counts the
   guest as having had a whole buffer in flight: completions the old device made may be in the restored RAM unseen. The spec's `ring` and `port` are the page's (web/audio.ts `attach`; the port says the stream's
   start, with its rate, and its stop, and with `stats` its completions' timing each second); without them the sink
   makes a ring nothing plays. [audio.md](audio.md) "How it fits together".

@@ -832,6 +832,53 @@ mod tests {
         assert_eq!(iar(&mut g, 1), 34);
     }
 
+    /// A device's level SPI (virtio-snd's, INTID 51) high through a save and restore: pending, or active in its
+    /// handler (EOImode split or not), it is taken again after the restore while the line stays high (#202).
+    #[test]
+    fn level_spi_through_save_and_restore() {
+        let copy = |g: &Gicv3| {
+            let mut w = Writer::default();
+            g.save(&mut w);
+            let mut back = Gicv3::new(g.ncpus());
+            let mut r = Reader(&w.0);
+            back.restore(&mut r).unwrap();
+            assert!(r.0.is_empty());
+            back
+        };
+        for split in [false, true] {
+            let mut g = on(2);
+            if split {
+                g.icc(0, Icc::Ctlr, Some(2));
+            }
+            g.dist_write(0x104, 4, 1 << (51 - 32)).unwrap();
+            g.dist_write(0x400 + 51, 1, 0xa0).unwrap();
+            g.set_level(0, 51, true);
+            // Pending at the save.
+            let mut g = copy(&g);
+            assert!(g.irq(0) && !g.irq(1));
+            assert_eq!(iar(&mut g, 0), 51);
+            // Active at the save: the handler finishes after the restore, the line still high.
+            let mut g = copy(&g);
+            assert!(!g.irq(0), "active");
+            g.icc(0, Icc::Eoir(G1), Some(51));
+            if split {
+                assert!(!g.irq(0), "still active until DIR");
+                g.icc(0, Icc::Dir, Some(51));
+            }
+            assert_eq!(iar(&mut g, 0), 51, "taken again (split {split})");
+            g.icc(0, Icc::Eoir(G1), Some(51));
+            if split {
+                g.icc(0, Icc::Dir, Some(51));
+            }
+            // The device's ISR acknowledged: the line drops, then rises with the next completion.
+            g.set_level(0, 51, false);
+            let mut g = copy(&g);
+            assert_eq!(iar(&mut g, 0), SPURIOUS);
+            g.set_level(0, 51, true);
+            assert_eq!(iar(&mut g, 0), 51);
+        }
+    }
+
     #[test]
     fn sgis_by_affinity_and_split_eoi() {
         let mut g = on(18);

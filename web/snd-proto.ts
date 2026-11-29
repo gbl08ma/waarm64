@@ -103,6 +103,8 @@ export type SndSink = {
   restore?(state: unknown): void;
   /** After a restore, once its held messages were given again (`bytes` of frames): see `completionBound`. */
   restored?(p: SndParams, bytes: number): void;
+  /** The vCPUs paused (true) or resumed (false): see `completionBound`. */
+  hold?(on: boolean): void;
 };
 
 /**
@@ -121,6 +123,8 @@ export type SndSource = {
   restore?(state: unknown): void;
   /** As `SndSink.restored`. */
   restored?(p: SndParams, bytes: number): void;
+  /** As `SndSink.hold`. */
+  hold?(on: boolean): void;
 };
 
 const u32 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(at, true);

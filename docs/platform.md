@@ -675,6 +675,11 @@ IHI 0069, **no ITS, no LPIs**, per-CPU:
   with `kernel-irqchip=off` doesn't). Where they differ from us: hvf reports
   `ID_AA64PFR0_EL1.GIC` = 0 while its `ICC_*` registers work; Apple reads `GICR_ICFGR0` as 0 (QEMU
   and we: `0xaaaa_aaaa`, 0b10 per SGI as GICv2 prescribed).
+- **Snapshots** save the whole state (the distributor's lines, latches, enables, active bits, priorities and
+  routes; each CPU's banked state and its CPU interface with its active priorities): a device's level SPI that is
+  high at the save, pending or active in its handler (EOImode split or not), is taken again after the restore while
+  the line stays high (`gicv3::tests::level_spi_through_save_and_restore`; #202's sound SPI "never taken again" had
+  its line low: nothing was left to complete, [audio.md](audio.md) "Linux driver behavior").
 
 ## Generic timer
 

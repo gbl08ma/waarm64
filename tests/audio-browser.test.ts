@@ -2,7 +2,9 @@
 // (images/snd/init.c) plays its 440/660 Hz tone through virtio-snd, the device worker's ring sink and the page's
 // AudioWorklet. Its writes block on the worklet's pace, so the guest's own clock says the tone took its length;
 // an analyser after the volume hears both frequencies, and mute silences it. The stream's time on the device (START
-// to its stop) is the sound's length plus the gaps the ring counted (the worklet's or the sink's), within 40 ms; the
+// to its stop, less the silence after its last frame: a drained stream's STOP comes after its last completion, which
+// waits on the bound, later under load) is the sound's length plus the gaps the ring counted (one gap across the worklet's
+// and the sink's clocks), within 40 ms; the
 // gaps under 10% of the sound: a guest starved of its vCPU for longer than its 85 ms buffer underruns for real, but no
 // time may go missing uncounted. Realtime and timed, so scripts/ci-audio.sh runs it alone, not npm test beside the
 // other files (under that load it failed now and then:
@@ -74,7 +76,7 @@ function toneWav(hz: number, rate: number, seconds: number) {
   return b;
 }
 
-type W = { __serialLog: () => string; __audio: { header(): Int32Array; context(): AudioContext; waiting(): boolean; playing: boolean; tap(): AnalyserNode; stats: unknown[]; spans: number[] } };
+type W = { __serialLog: () => string; __audio: { header(): Int32Array; context(): AudioContext; waiting(): boolean; playing: boolean; tap(): AnalyserNode; stats: unknown[]; spans: number[]; ends: number[] } };
 const serial = (page: Page) => page.evaluate(() => (window as unknown as W).__serialLog?.() ?? '');
 const until = (page: Page, re: RegExp, timeout = 60_000) => page.waitForFunction((src) => new RegExp(src).test((window as unknown as W).__serialLog?.() ?? ''), re.source, { timeout, polling: 100 })
   .catch(async (e) => { throw new Error(`${e}; the serial console:\n${(await serial(page)).slice(-3000)}`); });
@@ -83,14 +85,19 @@ const TOLERANCE_MS = 40;
 const header = (page: Page) => page.evaluate(() => [...(window as unknown as W).__audio.header()]);
 /** Checks the guest's time against the sound's length, and the ring's gaps; prints both. */
 async function inTime(page: Page, what: string) {
-  const r = report(await serial(page));
   const h = await header(page);
+  let r;
+  try {
+    r = report(await serial(page));
+  } catch (e) {
+    throw new Error(`${String(e)}\nthe ring ${h.join(',')}`, { cause: e }); // what the device had of the guest's messages
+  }
   await page.waitForFunction(() => (window as unknown as W).__audio?.spans.length > 0, null, { timeout: 5_000 });
-  const [span] = await page.evaluate(() => (window as unknown as W).__audio.spans);
+  const [[span], [end]] = await page.evaluate(() => [(window as unknown as W).__audio.spans, (window as unknown as W).__audio.ends]);
   const length = (1000 * r.frames) / 48000;
-  const said = `${r.frames} frames (${length.toFixed(0)} ms) ran ${span.toFixed(0)} ms from START to its stop (the guest's time ${r.ms} ms); ${h[UNDERRUNS]} underruns, ${h[GAP_FRAMES]} frames of gaps; the worklet played ${h[QUANTA] * 128}`;
+  const said = `${r.frames} frames (${length.toFixed(0)} ms) ran ${span.toFixed(0)} ms from START to its stop, ${end.toFixed(0)} of them after its last frame (the guest's time ${r.ms} ms); ${h[UNDERRUNS]} underruns, ${h[GAP_FRAMES]} frames of gaps; the worklet played ${h[QUANTA] * 128}`;
   console.log(`# ${what}: ${said}`);
-  assert.ok(Math.abs(span - length - (1000 * h[GAP_FRAMES]) / 48000) < TOLERANCE_MS, said);
+  assert.ok(Math.abs(span - end - length - (1000 * h[GAP_FRAMES]) / 48000) < TOLERANCE_MS, said);
   assert.ok(h[GAP_FRAMES] < 0.1 * r.frames, said);
   assert.equal(h[READ], h[WRITE]);
   assert.equal(h[WRITE], r.frames);
@@ -218,16 +225,16 @@ test('a snapshot saved while the tone plays (12 s, saved 2 s in) loads in a fres
     const r = report(await serial(p2));
     assert.equal(r.end, 'drain');
     await p2.waitForFunction(() => (window as unknown as W).__audio?.spans.length > 0, null, { timeout: 5_000 });
-    const [span] = await p2.evaluate(() => (window as unknown as W).__audio.spans);
+    const [[span], [end]] = await p2.evaluate(() => [(window as unknown as W).__audio.spans, (window as unknown as W).__audio.ends]);
     const h = await header(p2);
     // The new ring has what the guest hadn't had completed when it was saved: whole periods, the old ring having played
     // that much (within a buffer: the messages in flight) between the click and the end of the save.
     const done = r.frames - h[WRITE];
-    const said = `saved with ${done} frames completed (the old ring played ${before} to ${after} around the save); restored, the ring played ${h[WRITE]} in ${span.toFixed(0)} ms, ${h[UNDERRUNS]} underruns, ${h[GAP_FRAMES]} frames of gaps`;
+    const said = `saved with ${done} frames completed (the old ring played ${before} to ${after} around the save); restored, the ring played ${h[WRITE]} in ${span.toFixed(0)} ms (${end.toFixed(0)} after its last frame), ${h[UNDERRUNS]} underruns, ${h[GAP_FRAMES]} frames of gaps`;
     console.log(`# loaded: ${said}`);
     assert.equal(h[READ], h[WRITE]);
     assert.ok(done % 1024 === 0 && done >= before - 4096 && done <= after, said);
-    assert.ok(Math.abs(span - (1000 * (h[WRITE] + h[GAP_FRAMES])) / 48000) < TOLERANCE_MS, said);
+    assert.ok(Math.abs(span - end - (1000 * (h[WRITE] + h[GAP_FRAMES])) / 48000) < TOLERANCE_MS, said);
     // The re-posted buffer plays while the vCPUs start: a gap until the guest writes again, counted.
     assert.ok(h[GAP_FRAMES] < 0.1 * h[WRITE], said);
     assert.deepEqual(errors2, []);

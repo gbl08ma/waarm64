@@ -12,13 +12,13 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
 import { startServer } from '../../tools/serve.ts';
-import { EPOCH, GAP_FRAMES, LATENCY, QUANTA, RATE, READ, RUN, UNDERRUNS, WAKE, WRITE } from '../../web/audio-ring.ts';
+import { GAP_FRAMES, GAP_OPEN, LATENCY, QUANTA, PLAYED, RATE, READ, RUN, UNDERRUNS, WAKE, WRITE } from '../../web/audio-ring.ts';
 import type { SndStats } from '../../web/snd-realtime.ts';
 
 const { values: a } = parseArgs({ options: { seconds: { type: 'string', default: '60' }, wake: { type: 'string', default: 'worklet' }, runs: { type: 'string', default: '1' }, out: { type: 'string', default: 'bench/results/local/snd.json' } } });
 const seconds = Number(a.seconds);
 const wakes = a.wake === 'both' ? ['worklet', 'timer'] : [a.wake!];
-const HEADER = { write: WRITE, read: READ, run: RUN, quanta: QUANTA, underruns: UNDERRUNS, gapFrames: GAP_FRAMES, latency: LATENCY, rate: RATE, epoch: EPOCH, wake: WAKE };
+const HEADER = { write: WRITE, read: READ, run: RUN, quanta: QUANTA, underruns: UNDERRUNS, gapFrames: GAP_FRAMES, latency: LATENCY, rate: RATE, played: PLAYED, wake: WAKE, gapOpen: GAP_OPEN };
 
 const server = await startServer();
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;

@@ -34,6 +34,8 @@ export type ToDeviceWorker =
   | { type: 'hint'; id: number; ms: number }
   | { type: 'inspect'; id: number; device: number; query: InspectQuery }
   | { type: 'release' }
+  /** The vCPUs paused or resumed (`Devices.paused`): a `flush` after it answers once it's done. */
+  | { type: 'paused'; on: boolean }
   | { type: 'close' };
 /** Device worker → owner: an `error` before `ready` is the start's, after it a backend's (`Devices.serve` threw). */
 export type FromDeviceWorker =
@@ -72,6 +74,7 @@ self.onmessage = (e: MessageEvent<ToDeviceWorker>) => {
     start(e.data).catch((err) =>
       self.postMessage({ type: 'error', message: String(err), error: toWire(err) } satisfies FromDeviceWorker),
     );
+  else if (e.data.type === 'paused') devices?.paused(e.data.on);
   else if (e.data.type === 'flush')
     self.postMessage({ type: 'flushed', id: e.data.id } satisfies FromDeviceWorker); // after every earlier message
   else if (e.data.type === 'drain') {

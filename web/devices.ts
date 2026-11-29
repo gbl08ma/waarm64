@@ -780,6 +780,11 @@ export class Devices {
     return (await this.backends[i]?.inspect?.(query)) ?? { kind: 'none' };
   }
 
+  /** The vCPUs paused or resumed (`Backend.paused`). */
+  paused(on: boolean) {
+    for (const b of this.backends) b.paused?.(on);
+  }
+
   /** Resolves once no request of a `concurrent` backend runs (a snapshot's quiesce: their completions land first) and what the backends hold back landed. */
   async drain() {
     while (this.detached.size) await Promise.all(this.detached);

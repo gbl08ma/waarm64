@@ -112,6 +112,7 @@ export async function deviceHost(
       inspect: (i: number, query: InspectQuery) => d.inspect(i, query),
       hint: (ms: number) => d.hint(ms),
       release: () => d.release(),
+      paused: async (on: boolean) => d.paused(on),
       output: () => text,
       flush: async () => {
         if (failed) throw failed;
@@ -155,6 +156,7 @@ export async function deviceHost(
       inspect: (i: number, query: InspectQuery) => d.inspect(i, query),
       hint: (ms: number) => d.hint(ms),
       release: () => d.release(),
+      paused: async (on: boolean) => d.paused(on),
       output: () => text,
       flush: async () => {},
       close: async (_c?: CloseOptions) => (d.close(), d.stats()),
@@ -314,6 +316,16 @@ export async function deviceHost(
           ]),
     release: () => {
       if (!closing) worker.postMessage({ type: 'release' } satisfies ToDeviceWorker);
+    },
+    /** The vCPUs paused or resumed (`Devices.paused`); resolves once the worker took it. */
+    paused: async (on: boolean) => {
+      if (closing) return;
+      worker.postMessage({ type: 'paused', on } satisfies ToDeviceWorker);
+      await ask(
+        { type: 'flush' },
+        () => undefined,
+        () => undefined,
+      );
     },
     kick: (wait: boolean) => ring(bell, wait), // completions come back through SIGNAL_DEVICE
     output: () => text,

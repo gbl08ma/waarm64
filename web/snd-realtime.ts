@@ -4,17 +4,17 @@
 // port.
 import {
   CAPACITY,
-  EPOCH,
-  GAP_FRAMES,
+  GAP_OPEN,
   LATENCY,
+  PLAYED,
   QUANTA,
   RATE,
   READ,
   RUN,
-  UNDERRUNS,
   UNTAKEN,
   WAKE,
   WRITE,
+  endGap,
   newRing,
   ringViews,
 } from './audio-ring.ts';
@@ -60,8 +60,12 @@ export type SndToPage =
   /** The input stream started (the page opens the microphone at `rate`) or stopped (it closes it). */
   | { type: 'capture-start'; rate: number }
   | { type: 'capture-stop' }
-  /** `ms`: the time since the stream's START (a stream that ran: what the ring paced, the gaps included). */
-  | { type: 'stop'; ms?: number }
+  /**
+   * `ms`: the time since the stream's START (a stream that ran: what the ring paced, the gaps included); `endMs`: of
+   * that, the silence since its last frame played (a drained stream's end: the guest's STOP comes after its last
+   * completion, which waits on the bound).
+   */
+  | { type: 'stop'; ms?: number; endMs?: number }
   /** Once a second with `stats`: the completions' timing (docs/audio.md "Measurements"). */
   | { type: 'stats'; stats: SndStats }
   /** The guest set its Master volume or switch (past its boot: web/snd.ts `booting`): the page's menu follows and keeps it. */
@@ -106,17 +110,29 @@ const JIFFY_MARGIN_MS = 30;
  * running by then (the core takes completions when a vCPU runs), so its clock ran that long between its last look
  * (before the batch) and this completion, and the check holds even if its work runs late (under load, a restored
  * machine whose vCPUs start late). A drain's last period comes about that late anyway with four periods or more.
+ * Takes made while the guest's clock doesn't run don't count (#202; each left a whole buffer completed that the guest
+ * read as no progress, and its next write failed): none while nothing of the batch was given (a restored stream before
+ * its vCPUs start, when there is nothing to take), and none while the vCPUs are paused (`hold`: a snapshot's own drain
+ * takes them with the vCPUs out, then holds the clock), the wait starting again from the resume.
  */
 function completionBound(untaken?: () => number) {
   /** Bytes completed since the guest's last message. */
   let since = 0;
-  /** When the core was first seen to have taken this batch's completions. */
+  /** When the core was first seen to have taken this batch's completions, the vCPUs running. */
   let takenAt: number | undefined;
   let held = false;
+  /** Completions given in this batch: the core can be seen to have taken some only once there are. */
+  let given = 0;
+  /** The vCPUs are paused (`hold`): what the core takes meanwhile isn't the guest's. */
+  let paused = false;
   return {
     /** The guest posted a message: it saw what completed before. */
     posted() {
-      [since, takenAt, held] = [0, undefined, false];
+      [since, takenAt, held, given] = [0, undefined, false, 0];
+    },
+    /** The vCPUs paused (true) or resumed (false): the wait counts from a take seen after the resume. */
+    hold(on: boolean) {
+      [paused, takenAt] = [on, undefined];
     },
     /**
      * A restored machine's stream: its held messages were posted again (`bytes` of them), and completions the old
@@ -124,11 +140,11 @@ function completionBound(untaken?: () => number) {
      * core had: docs/audio.md "Linux driver behavior"). Counted as if the guest had had a whole buffer in flight.
      */
     restored(p: SndParams, bytes: number) {
-      [since, takenAt, held] = [Math.max(0, p.bufferBytes - bytes), undefined, false];
+      [since, takenAt, held, given] = [Math.max(0, p.bufferBytes - bytes), undefined, false, 0];
     },
     /** A pump at `t`: notes when the core has taken the batch's completions. */
     look(t: number) {
-      if (since > 0 && takenAt === undefined && (untaken?.() ?? 0) === 0) takenAt = t;
+      if (!paused && given > 0 && takenAt === undefined && (untaken?.() ?? 0) === 0) takenAt = t;
     },
     /** Whether a message of `bytes` may complete at `t`; true the first time it waits (for the stats). */
     allows(t: number, p: SndParams, bytes: number): [boolean, boolean] {
@@ -137,8 +153,8 @@ function completionBound(untaken?: () => number) {
         CAP_WAIT_MS,
         (500 * p.bufferBytes) / (p.channels * SAMPLE_BYTES[p.format] * p.rate) + JIFFY_MARGIN_MS,
       );
-      if (takenAt !== undefined && t - takenAt >= wait) {
-        [since, takenAt, held] = [0, undefined, false]; // a new batch
+      if (!paused && takenAt !== undefined && t - takenAt >= wait) {
+        [since, takenAt, held, given] = [0, undefined, false, 0]; // a new batch
         return [true, false];
       }
       const first = !held;
@@ -148,6 +164,7 @@ function completionBound(untaken?: () => number) {
     /** A message of `bytes` completed. */
     done(bytes: number) {
       since += bytes;
+      given++;
     },
   };
 }
@@ -198,10 +215,9 @@ export function ringSink(
   /** The own clock: the read index it counts from, and when. */
   let base = { read: 0, t: 0 };
   let ownClock = true;
-  /** When the stream started, and the read index then. */
+  /** When the stream started. */
   let startedAt = 0;
-  let startRead = 0;
-  /** On the own clock, when the ring ran dry: the clock waits for the guest, and that wait is an underrun once sound comes again. */
+  /** On the own clock, dry: when the wait for the guest was last added to the ring's open gap (`GAP_OPEN`). */
   let dryFrom: number | undefined;
   let lastQuanta = Atomics.load(h, QUANTA);
   let quantaAt = -Infinity;
@@ -247,22 +263,34 @@ export function ringSink(
       const own = t - quantaAt >= LIVE_MS;
       const r = Atomics.load(h, READ);
       const avail = (Atomics.load(h, WRITE) - r) >>> 0;
+      // A dry ring after sound was played is a gap, open in the ring's header (`GAP_OPEN`) so that a hand-over between
+      // this clock and the worklet goes on with it: its wait from where the ring ran out (`base`'s timeline) to `to`.
+      const wait = (to: number) => {
+        const from = dryFrom ?? Math.min(to, base.t + (((r - base.read) | 0) * 1000) / p!.rate);
+        Atomics.add(h, GAP_OPEN, Math.max(0, Math.round(((to - from) * p!.rate) / 1000)));
+        dryFrom = to;
+      };
+      const played = Atomics.load(h, PLAYED) !== 0;
       if (own) {
-        // Taking over from the worklet: from its last quantum (or the start), so its silence since isn't lost time.
+        // Taking over from the worklet: from its last quantum (or the start), so its silence since isn't lost time
+        // (and a gap it had open goes on from there).
         if (!ownClock) base = { read: r >>> 0, t: Math.max(quantaAt, startedAt) };
         else if (avail === 0) {
-          // Dry: the clock waits for the guest from where the ring ran out; counted as the worklet counts a gap.
-          if (r !== startRead && dryFrom === undefined)
-            dryFrom = Math.min(t, base.t + (((r - base.read) | 0) * 1000) / p.rate);
+          // Dry: the clock waits for the guest from where the ring ran out; the wait is the open gap's.
+          if (played) wait(t);
           base = { read: r >>> 0, t };
         }
         const adv = Math.min(avail, Math.max(0, (base.read + Math.floor(((t - base.t) * p.rate) / 1000) - r) | 0));
-        if (adv > 0 && Atomics.compareExchange(h, READ, r, (r + adv) | 0) === r && dryFrom !== undefined) {
-          Atomics.add(h, UNDERRUNS, 1);
-          Atomics.add(h, GAP_FRAMES, Math.round(((base.t - dryFrom) * p.rate) / 1000));
+        if (adv > 0 && Atomics.compareExchange(h, READ, r, (r + adv) | 0) === r) {
+          Atomics.store(h, PLAYED, 1);
+          endGap(h);
           dryFrom = undefined;
         }
-      } else dryFrom = undefined; // the worklet counts its own gaps
+      } else {
+        // The worklet took over (from its first quantum): a wait of this clock's goes on as the worklet's gap.
+        if (ownClock && avail === 0 && played) wait(Math.max(quantaAt, base.t));
+        dryFrom = undefined;
+      }
       ownClock = own;
       // Completions: what the read index passed, within the bound.
       bound.look(t);
@@ -331,13 +359,17 @@ export function ringSink(
   };
   /** Stops consuming; the time since START if the stream ran. */
   const halt = () => {
-    const ms = running ? now() - startedAt : undefined;
+    const t = now();
+    const ms = running ? t - startedAt : undefined;
+    // The gap open at the stop (the ring dry since its last frame), with the own clock's wait since its last pump.
+    const open = Atomics.load(h, GAP_OPEN) / (p?.rate ?? 1);
+    const endMs = running ? 1000 * open + (ownClock && dryFrom !== undefined ? t - dryFrom : 0) : undefined;
     running = false;
     Atomics.store(h, RUN, 0);
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
     st.lastDone = -1;
-    return ms;
+    return { ms, endMs };
   };
   return {
     ring,
@@ -357,26 +389,28 @@ export function ringSink(
       p = params;
       running = true;
       Atomics.store(h, RATE, params.rate);
-      Atomics.add(h, EPOCH, 1);
+      // A new start: nothing played yet, no gap (a stream's end, or its pause, isn't one).
+      Atomics.store(h, PLAYED, 0);
+      Atomics.store(h, GAP_OPEN, 0);
       Atomics.store(h, RUN, 1);
       ownClock = false; // the next pump on its own clock starts it afresh, from now
       startedAt = now();
-      startRead = Atomics.load(h, READ);
       dryFrom = undefined;
       post({ type: 'start', rate: params.rate });
       schedule();
     },
     stop() {
-      post({ type: 'stop', ms: halt() });
+      post({ type: 'stop', ...halt() });
     },
     release() {
-      const ms = halt();
+      const ran = halt();
       items = [];
       bound.posted();
       Atomics.store(h, READ, Atomics.load(h, WRITE)); // what the ring held is dropped
-      post({ type: 'stop', ms });
+      post({ type: 'stop', ...ran });
     },
     restored: (params: SndParams, bytes: number) => bound.restored(params, bytes),
+    hold: (on: boolean) => bound.hold(on),
     save: () => null,
   } satisfies SndSink & Record<string, unknown>;
 }
@@ -513,6 +547,7 @@ export function micSource(
     },
     stop: halt,
     restored: (params: SndParams, bytes: number) => bound.restored(params, bytes),
+    hold: (on: boolean) => bound.hold(on),
     release() {
       halt();
       items = [];

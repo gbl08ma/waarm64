@@ -57,6 +57,11 @@ export type Backend = {
   restore?(state: unknown): void;
   /** The VM was restored from a snapshot (or a suspended copy): called on every backend, after `restore`. */
   restored?(): void;
+  /**
+   * The vCPUs paused (true: before a snapshot's core state, whose drain takes completions with no vCPU running) or
+   * resumed (false). virtio-snd's realtime bound doesn't count what the core takes meanwhile (web/snd-realtime.ts).
+   */
+  paused?(on: boolean): void;
   /** Why `save` would refuse now (`unsaveable` in its state), or undefined: asked before a snapshot touches the machine. */
   refusal?(): Promise<WireError | undefined>;
   /** A writable disk's changes, for a snapshot: the blocks (4 KiB) its overlay holds, and their bytes. */
