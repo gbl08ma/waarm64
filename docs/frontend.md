@@ -1386,6 +1386,7 @@ From the machine worker, as `problem`:
 | `memory` | reserving the guest's RAM throws a `RangeError` | Retry |
 | `panic` | the guest's `Kernel panic - not syncing` line | Show serial log, Copy serial log, Save serial log |
 | `snapshot` | a snapshot was refused (`SnapshotError`: another machine, another disk, damaged or truncated, devices this page can't make; below, "Snapshots") | Start, Load snapshot… |
+| `not-resumed` | a resume failed once the device worker had the start's ports (its devices didn't open or restore: below, "Suspend"); the suspended copy is kept, and what failed is the detail | Resume, Boot instead (as after a suspend) |
 | `emulator` | anything else (an exception, an unimplemented exit) | the same three |
 
 Retry and Restart start a new machine worker. Retry after a snapshot's restore failed (its commit, its start before
@@ -1577,7 +1578,14 @@ are Start and Boot instead). A failure before that leaves the machine running.
   downloads a kernel (`suspended`), and starts from it as from a snapshot file, except that the
   overlay is kept (`readSnapshot`'s `resume`): `loading` ("[Resuming the suspended machine](ui:machine:worker-start.phase.resuming)"), then
   `running` with the note "[Resumed the suspended machine.](ui:machine:worker.resumed)" If it can't be resumed (another core
-  version, a damaged file), it is dropped and the machine boots, with a note saying so.
+  version, a damaged file), it is dropped and the machine boots, with a note saying so. That boot is the same start's,
+  so it only follows a failure before the device worker got its init (`BootOptions.handed`): from there the start
+  message's ports and canvas are that worker's (transferred), and no machine can be made from them again. A resume that
+  fails after it (an overlay another tab holds, a backend's `restore` that throws, the restore's re-posted chains
+  refused) fails the start with the problem `not-resumed`: "[Couldn't resume the suspended machine](ui:machine:worker.notResumed)",
+  "[Its suspended memory is kept. You can try to resume it again, or boot the machine from its disk instead.](ui:machine:worker-errors.resumeFailed.cause)",
+  what failed under it, and Resume and Boot instead. The copy is kept, and the first attempt's device worker (and its
+  sound sink on the page's ring) ends with the machine worker, which the page terminates.
 - **It resumes only onto its disks as it left them:** the file pins each overlay's (and each disk written in place's) path and
   generation, and the worker compares them (`overlayMeta`) before resuming: a switched overlay, a reset, a merge or a boot since moved
   them on, and the copy is dropped with a note ("[Its disk has changed since it was suspended.](ui:machine:worker-start.diskChanged)"). The worker also still

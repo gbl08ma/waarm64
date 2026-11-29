@@ -313,6 +313,12 @@ export async function suspendedCopy(m: StartMessage, home: string | undefined): 
 /** What a start fetched for `bootVm`: the kernel and initrd, the firmware's files and variable store. */
 type Parts = { kernel: Uint8Array; initrd?: Uint8Array; firmware: BootOptions['firmware'] };
 
+/**
+ * Whether this worker's device worker was given its init (`BootOptions.handed`): the start message's ports and canvas
+ * are its from then, so a failed resume can't boot instead (web/app/worker.ts `start`). One machine a worker.
+ */
+export const handOver = { done: false };
+
 /** `bootVm`'s options for the machine `plan` says, its `devices` made, from `restore` if any. */
 export function bootOptions(
   m: StartMessage,
@@ -340,6 +346,7 @@ export function bootOptions(
     compileWorker: dev.compileWorker && !spiderMonkey,
     warm,
     ending: starting,
+    handed: () => void (handOver.done = true),
     fma: dev.fma,
     exactCore: dev.exactCore,
     vcpuYieldMs: dev.vcpuYieldMs,

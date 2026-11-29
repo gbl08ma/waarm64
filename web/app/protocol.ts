@@ -30,7 +30,15 @@ export type PowerState = 'loading' | 'booting' | 'running' | 'off' | 'suspended'
  * its error says why and what to do), `emulator` (anything else).
  */
 export type Problem =
-  'missing-core' | 'missing-image' | 'disk-in-use' | 'disk-mismatch' | 'memory' | 'panic' | 'snapshot' | 'emulator';
+  | 'missing-core'
+  | 'missing-image'
+  | 'disk-in-use'
+  | 'disk-mismatch'
+  | 'memory'
+  | 'panic'
+  | 'snapshot'
+  | 'not-resumed'
+  | 'emulator';
 
 /**
  * What the machine is, as the page resolved it (web/app/run/config.ts, docs/frontend.md "Query parameters"): built

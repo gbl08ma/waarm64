@@ -232,6 +232,12 @@ export type BootOptions = {
    */
   ending?: boolean | Ending;
   /**
+   * Called as the device worker is given its init: the specs' MessagePorts and canvas, and the xHCI's port, are
+   * transferred to it, so a start that fails after this can't make another machine from them (the machine worker's
+   * failed resume reports its failure instead of booting: web/app/worker.ts).
+   */
+  handed?: () => void;
+  /**
    * Parallel mode: each vCPU worker returns to its event loop this often, in ms (web/vcpu-worker.ts `yieldMs`;
    * default {@link VCPU_YIELD_MS}, 0: never).
    */
@@ -697,6 +703,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
     o.onNotice,
     o.warm,
     o.ending,
+    o.handed,
   );
   const usb = usbChannel && usbHost(usbChannel.port2);
   // The restore posted the chains the old backends held to the request rings: the new ones take them. A backend that
@@ -1226,7 +1233,10 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
      */
     close: (c: CloseOptions = {}) => {
       par?.close(c);
-      o.warm?.end(); // a machine closed before its vCPUs ran
+      // A machine closed before its vCPUs ran (the introduction stopped while paused before its first run): the warm
+      // workers it never took end as the close says, left to an ending thread's end
+      // (https://github.com/gbl08ma/waarm64/issues/330).
+      o.warm?.end(c);
       usbChannel?.port2.close();
       return devices.close(c);
     },

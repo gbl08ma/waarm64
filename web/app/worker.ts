@@ -23,7 +23,7 @@ import { MACHINES, readiness, type Machine } from './machine.ts';
 import { Signal } from './memory.ts';
 import type { ToWorker } from './protocol.ts';
 import { finishSpecs, lateCaps, startCaps, type StartMessage } from './worker-devices.ts';
-import { explain } from './worker-errors.ts';
+import { explain, notResumed } from './worker-errors.ts';
 import { sessionOf, type Session } from './worker-header.ts';
 import { asked } from './worker-profile.ts';
 import { stopRam } from './worker-ram.ts';
@@ -43,6 +43,7 @@ import {
   releasing,
   planOf,
   showScreen,
+  handOver,
   starting,
   suspendedCopy,
   warming,
@@ -156,8 +157,7 @@ const inPlace = (slot: number) => {
 
 /** The running machine for a snapshot or a suspension; none while it boots, stops or has stopped. */
 function running(): Running | undefined {
-  const v = vm;
-  const machine = current;
+  const [v, machine] = [vm, current];
   if (!v || !session || !machine || stopping || closed) return undefined;
   return {
     vm: v,
@@ -259,8 +259,10 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
     try {
       return { devices, v: (vm = await booting) };
     } catch (err) {
-      if (resume && !stopped()) return { instead: err };
-      throw err;
+      if (resume && !stopped() && !handOver.done) return { instead: err };
+      // Once the device worker has the start message's ports and canvas (transferred), no boot can be made from them
+      // here: the start fails, its suspended copy kept for Resume or Boot instead (the page's next start sends new ones).
+      throw resume && !stopped() ? notResumed(err, machine, { restoring: false, ramMiB }) : err;
     }
   });
   restore = undefined; // the boot's: this start awaits the machine's run, and kept it for the machine's life

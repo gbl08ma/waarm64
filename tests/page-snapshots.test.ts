@@ -168,6 +168,38 @@ test('kept snapshots: an older one restored forks the newer state, the ramdisk c
     await stateIs(page, 'running');
     assert.match(await page.evaluate(() => document.getElementById('message-text')?.textContent ?? '') ?? '', words('machine:worker.resumed'));
     assert.equal(await ok(page, 'cat /root/f /mnt/r/x'), 'b r-two');
+    // Suspended again, and its resume refused by the device worker (its overlay held in another tab past the
+    // hand-over's wait): the start's ports and canvas are that worker's by then, so the machine can't boot instead from
+    // them. The start fails with the real cause and keeps the suspended copy; Resume, once the overlay is free, resumes
+    // it (review/sound-ending-console finding 1: a boot instead re-sent them, and failed with a DataCloneError).
+    await page.locator('#suspend').click();
+    await stateIs(page, 'suspended');
+    const overlay = await record<string>(page, `async (store, id) => {
+      const { overlayDir } = await import('/web/app/store.ts');
+      return overlayDir((await store.get('machines', id)).attachments[0].overlay);
+    }`, id);
+    const holder = await context.newPage();
+    await holder.goto(`${base}/web/app/?${PAGE_QUERY}view=terminal`);
+    await holder.evaluate((name) => new Promise<void>((held) => {
+      void navigator.locks.request(name, { mode: 'exclusive' }, () => {
+        held();
+        return new Promise<void>((r) => ((window as unknown as { __free: () => void }).__free = r));
+      });
+    }), `waarm64-overlay:${overlay}`);
+    await page.goto(url);
+    await stateIs(page, 'failed', 'running', 'booting');
+    const bar = await page.evaluate(() => `${document.getElementById('message-text')?.textContent ?? ''}\n${document.getElementById('message-details')?.textContent ?? ''}`);
+    assert.equal(await page.evaluate(() => document.body.dataset.state), 'failed', bar);
+    assert.match(bar, words('machine:worker.notResumed'));
+    assert.match(bar, words('machine:worker-errors.resumeFailed.cause'));
+    assert.match(bar, words('machine:worker-errors.diskInUse.cause'));
+    assert.doesNotMatch(bar, /DataCloneError|detached/);
+    await holder.evaluate(() => (window as unknown as { __free: () => void }).__free());
+    await holder.close();
+    await page.locator('#message').getByRole('button', { name: t('machine:problems.resume') }).click();
+    await stateIs(page, 'running');
+    assert.match(await page.evaluate(() => document.getElementById('message-text')?.textContent ?? '') ?? '', words('machine:worker.resumed'));
+    assert.equal(await ok(page, 'cat /root/f /mnt/r/x'), 'b r-two');
     // Suspended again, then its overlay switched: the next load boots instead, with a note.
     await page.locator('#suspend').click();
     await stateIs(page, 'suspended');

@@ -1,6 +1,6 @@
 // What stops a machine from starting or running (docs/frontend.md "Errors"), as the machine worker (web/app/worker.ts)
 // tells the page: a `Problem` and an error a user can act on.
-import { msgOf, MsgError, type Msg } from '../msg.ts';
+import { msg, msgOf, MsgError, type Msg } from '../msg.ts';
 import { SnapshotError } from '../snapshot-file.ts';
 import type { Machine } from './machine.ts';
 import type { Problem } from './protocol.ts';
@@ -82,6 +82,17 @@ function emulatorError(err: unknown): Error {
   return new MsgError('machine:worker-errors.emulator', {}, { cause: new Error(stack, cause) });
 }
 
+/**
+ * A resume that failed once its devices had the start's ports (web/vm.ts `BootOptions.handed`): what failed, under the
+ * words that say the suspended machine is kept (Resume tries again, Boot instead drops it: problem `not-resumed`).
+ */
+export const notResumed = (err: unknown, machine: Machine, at: Reached) =>
+  failure(
+    'not-resumed',
+    msg('machine:worker.notResumed'),
+    new MsgError('machine:worker-errors.resumeFailed.cause', undefined, { cause: explain(err, machine, at)[1] }),
+  );
+
 /** An error from starting or running a machine as `[problem, error]` for the page: the error says it, its cause is the details. */
 export function explain(err: unknown, machine: Machine, at: Reached): [Problem, Error] {
   // A SnapshotError's problem is checked before the worker's.
@@ -93,10 +104,12 @@ export function explain(err: unknown, machine: Machine, at: Reached): [Problem, 
     const why = overlayProblem(err, machine)?.[1] ?? (msgOf(err) ? (err as Error) : emulatorError(err));
     return ['snapshot', refused(Object.assign(why, { emptied: true }), machine, true)];
   }
-  const overlay = overlayProblem(err, machine);
-  if (overlay) return overlay;
+  // An error that says its problem in the catalog's words is said as it is, before what its causes are (a failed
+  // resume's, `not-resumed`, has an overlay in use among them).
   const problem = (err as { problem?: Problem } | null | undefined)?.problem;
   if (problem && msgOf(err)) return [problem, err as Error];
+  const overlay = overlayProblem(err, machine);
+  if (overlay) return overlay;
   // An error that says what went wrong in the catalog's words (a refused file, a full storage): those words are its
   // details, not its stack (which goes to the console).
   if (msgOf(err)) {

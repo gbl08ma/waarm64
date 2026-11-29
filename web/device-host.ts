@@ -75,6 +75,7 @@ export async function deviceHost(
   notice?: (m: Msg) => void,
   warm?: WarmWorkers,
   ending?: boolean | Ending,
+  handed?: () => void,
 ) {
   let text = '';
   const out = (_device: number, t: string) => {
@@ -239,6 +240,7 @@ export async function deviceHost(
       }
     };
   });
+  handed?.(); // the specs' ports and canvas are the device worker's from here (`BootOptions.handed`)
   // A restore's state is the device worker's from here: its bytes (a 3D renderer's contents, ~100 MB on a desktop)
   // moved, not copied (a copy took ~80 ms of the start; bench/boot/REPORT.md "SNAPZ loop 7").
   worker.postMessage({ type: 'init', ...init, bell: bellAddr } satisfies ToDeviceWorker, [

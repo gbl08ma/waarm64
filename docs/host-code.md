@@ -43,7 +43,11 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
    load pool (`openRestore`), a failed resume's warm workers (it boots instead, and that boot can fail too). The machine
    worker's `starting` settles once: the thread ends (the start failed, or a stop came) or goes on (the machine is about
    to run), and only then are they left or terminated. At the stop the RAM scanner ends at once, and no query starts
-   another.
+   another. A close before the vCPUs ran ends the warm workers not taken as the close says (the intro stopped while
+   paused before its first run: `{ ending: true }`).
+   **What a start transferred is gone for its retry:** the start message's ports and canvas are the device worker's
+   from its init (`BootOptions.handed`), so a failed resume boots instead only before that; after it the start fails
+   (`not-resumed`, frontend.md "Suspend") and the first attempt's workers end with the machine worker.
 2. **A worker's failure reaches its owner after start too**: `onerror` and `messageerror` lead to the same path as a
    posted error, not only to the start's promise (a promise settled once ignores a later reject).
 3. **Network fetches have a deadline** (`AbortSignal.timeout`) where a hang would hold a start, a drain or a lock.

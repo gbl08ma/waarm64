@@ -43,16 +43,6 @@ export class Problems {
     const startNormally: Action = { label: t('snapshots:problems.startNormally'), run: restart };
     const loadAgain: Action = { label: t('snapshots:problems.loadAgain'), run: () => openPicker('snapshot') };
     const { show, copy, save } = d.log;
-    this.table = {
-      'missing-core': [this.retry],
-      'missing-image': [this.retry],
-      'disk-in-use': [this.retry],
-      'disk-mismatch': [d.resetDisk],
-      memory: [this.retry],
-      panic: [show, copy, save],
-      snapshot: [startNormally, loadAgain],
-      emulator: [show, copy, save],
-    };
     const bootInstead: Action = {
       label: t('machine:problems.bootInstead'),
       run: () =>
@@ -66,6 +56,18 @@ export class Problems {
           }),
     };
     this.suspended = [{ label: t('machine:problems.resume'), run: restart }, bootInstead];
+    this.table = {
+      'missing-core': [this.retry],
+      'missing-image': [this.retry],
+      'disk-in-use': [this.retry],
+      'disk-mismatch': [d.resetDisk],
+      memory: [this.retry],
+      panic: [show, copy, save],
+      snapshot: [startNormally, loadAgain],
+      // A resume that failed (the suspended machine kept): as after a suspend.
+      'not-resumed': this.suspended,
+      emulator: [show, copy, save],
+    };
   }
 
   /**

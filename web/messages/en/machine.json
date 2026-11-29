@@ -441,11 +441,15 @@
   },
   "worker.notResumed": {
     "message": "Couldn't resume the suspended machine",
-    "note": "Note in the message bar (under the toolbar) when a start found a suspended machine that couldn't be resumed (the page boots the machine instead): the headline; what happened is the cause under it (machine:worker.notResumed.cause); why is the detail under it."
+    "note": "Note in the message bar (under the toolbar) when a start found a suspended machine that couldn't be resumed (the page boots the machine instead): the headline; what happened is the cause under it (machine:worker.notResumed.cause); why is the detail under it. Also the headline of the error when a resume failed and the suspended machine was kept (machine:worker-errors.resumeFailed.cause under it; Resume and Boot instead follow)."
   },
   "worker.notResumed.cause": {
     "message": "Its suspended memory was discarded, and the machine is booting from its disk instead.",
     "note": "Error details: the cause under the headline machine:worker.notResumed, on the line under it in the same place; what happened."
+  },
+  "worker-errors.resumeFailed.cause": {
+    "message": "Its suspended memory is kept. You can try to resume it again, or boot the machine from its disk instead.",
+    "note": "Error details: the cause under the headline machine:worker.notResumed when a resume failed after the machine's devices had started (the buttons Resume and Boot instead follow); what failed is the detail under it."
   },
   "worker-start.phase.resuming": {
     "message": "Resuming the suspended machine",

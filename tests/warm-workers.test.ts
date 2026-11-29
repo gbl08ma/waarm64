@@ -299,3 +299,19 @@ test('no RAM scanner starts once the machine stops (review finding 7)', () =>
     assert.equal(FakeWorker.made.length, 1, 'none started in the stop window');
     assert.ok(!FakeWorker.made[0].terminated, 'left to the machine worker\'s end');
   }));
+
+test("a machine closed before its vCPUs ran ends its warm workers as the close says (review finding 2)", async () => {
+  // The introduction stopped while paused before its first run: its close is `{ ending: true }` (the page terminates
+  // its worker next), and the warm workers not taken are left to that end (#330).
+  const ends: unknown[] = [];
+  const warm: WarmWorkers = {
+    take: () => {
+      throw new Error('take in Node');
+    },
+    end: (c) => void ends.push(c),
+  };
+  const kernel = readFileSync(new URL('baremetal/smp.bin', import.meta.url));
+  const vm = await bootVm(wasm, { ramSize: 16 << 20, kernel, kernelOffset: 0, cmdline: '', ncpus: 2, parallel: true, realtime: true, idleLimitMs: 30_000, jit: 1, warm });
+  await vm.close({ ending: true });
+  assert.deepEqual(ends, [{ ending: true }]);
+});
