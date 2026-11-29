@@ -101,11 +101,19 @@ function emulatorError(err: unknown): Error {
 /**
  * A resume that failed and kept its suspended copy (web/app/worker-start.ts `failedResume`): what failed, under the
  * words that say the suspended machine is kept. For what may pass, Resume tries again and Boot instead drops it (problem
- * `not-resumed`); for what never passes (`never`: a copy found unusable once the devices had the start's ports, a disk
- * written over another image), Boot instead only (`not-resumable`).
+ * `not-resumed`); for what never passes (`never`: a copy found unusable once the devices had the start's ports), Boot
+ * instead only (`not-resumable`); for a disk written over another image, the disk's reset (`disk-mismatch`).
  */
 export const notResumed = (err: unknown, machine: Machine, at: Reached) => {
-  const never = unusable(err) || among(err, (e) => e.problem === 'overlay-mismatch');
+  // A disk whose changes were made over another image: a boot opens that overlay with the same identity and fails the
+  // same way, so the remedy is the disk's (Reset disk…, or Disks…), not Boot instead.
+  if (among(err, (e) => e.problem === 'overlay-mismatch'))
+    return failure(
+      'disk-mismatch',
+      msg('machine:worker.notResumed'),
+      new MsgError('machine:worker-errors.diskMismatch.resume.cause', undefined, { cause: err }),
+    );
+  const never = unusable(err);
   return failure(
     never ? 'not-resumable' : 'not-resumed',
     msg('machine:worker.notResumed'),

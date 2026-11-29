@@ -277,3 +277,31 @@ test('Devices.open releases the overlays it opened when a disk fails to open or 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("review/device-errors-suspend-start finding 7: an init that can't be posted ends the device worker, the ports not handed", async () => {
+  // A DataCloneError (a spec that can't be cloned, a port already detached) transfers nothing: the start's ports and
+  // canvas are still the machine worker's (a resume that can never pass may boot instead), and the worker is ended.
+  class Refusing extends FakeDeviceWorker {
+    override postMessage(m: ToDeviceWorker) {
+      if (m.type === 'init') throw new DOMException('could not be cloned', 'DataCloneError');
+      super.postMessage(m);
+    }
+  }
+  const fake = new Refusing();
+  const g = globalThis as Record<string, unknown>;
+  const scope = class {};
+  g.WorkerGlobalScope = scope;
+  g.self = new scope();
+  let handed = false;
+  try {
+    const warm: WarmWorkers = { take: () => fake as unknown as Worker, end: () => {} };
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+    const init: DevicesInit = { memory, shared: [0], ram: 4096, ramSize: 0, signal: 0, specs: [{ type: 'rng' }], deterministic: false };
+    await assert.rejects(deviceHost(init, BELL, false, undefined, warm, undefined, () => (handed = true)), /could not be cloned/);
+  } finally {
+    delete g.WorkerGlobalScope;
+    delete g.self;
+  }
+  assert.ok(!handed, 'nothing was transferred: the ports are not the device worker\'s');
+  assert.ok(fake.terminated, 'the device worker is ended');
+});

@@ -29,3 +29,9 @@ export async function saveSettled(ms = SAVE_STOP_MS) {
   await Promise.race([inFlight, new Promise((r) => (timer = setTimeout(r, ms)))]);
   clearTimeout(timer);
 }
+
+/**
+ * The suspended copy's drop under way (web/app/worker-start.ts `replaced`): a stop waits for it before the worker says
+ * it stopped, and a suspend before it writes its own copy (a drop landing after that write would delete it).
+ */
+export const dropping = { settled: Promise.resolve() };

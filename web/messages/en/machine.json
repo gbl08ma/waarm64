@@ -453,7 +453,7 @@
   },
   "worker-errors.resumeNever.cause": {
     "message": "It can't be resumed in this browser. Its suspended memory is kept until you boot the machine from its disk instead.",
-    "note": "Error details: the cause under the headline machine:worker.notResumed when a resume failed for what can never pass (the suspended file refused once the machine's devices had started, or its disk's changes made over another image): the only button that follows is Boot instead (machine:problems.bootInstead); why is the detail under it."
+    "note": "Error details: the cause under the headline machine:worker.notResumed when a resume failed for what can never pass (the suspended file refused once the machine's devices had started): the only button that follows is Boot instead (machine:problems.bootInstead); why is the detail under it."
   },
   "worker-start.phase.resuming": {
     "message": "Resuming the suspended machine",
@@ -574,6 +574,10 @@
   "worker-errors.diskMismatch.cause": {
     "message": "The changes kept for its disk were made over a different image than the one served now. To start over from this image, reset the disk, which deletes those changes.",
     "note": "Error details: the cause under the headline machine:worker-errors.diskMismatch, on the line under it in the same place; why and what to do."
+  },
+  "worker-errors.diskMismatch.resume.cause": {
+    "message": "The changes kept for its disk were made over a different image than the one served now, so it can't be resumed or booted from its disk. To start over from this image, reset the disk, which deletes those changes and the suspended memory.",
+    "note": "Error details: the cause under the headline machine:worker.notResumed when a resume of the suspended machine found that its disk's changes were made over another image (a boot from the disk would fail the same way); why and what to do. The button that follows is Reset disk… (disks:disk-actions.resetDisk), or Disks… for a stored machine (disks:disk-actions.disks); after the reset the next start boots the machine, the suspended memory discarded."
   },
   "worker-errors.memory": {
     "message": "Couldn't reserve memory for the machine",

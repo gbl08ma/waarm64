@@ -14,7 +14,7 @@ import { startPool, type SavePool } from '../snapshot-pool.ts';
 import type { Machine } from './machine.ts';
 import { header, type Session } from './worker-header.ts';
 import { post, progress, state, throttled } from './worker-post.ts';
-import { begin, snapshotting } from './worker-saving.ts';
+import { begin, dropping, snapshotting } from './worker-saving.ts';
 import type { SaveTimes } from './protocol.ts';
 
 /**
@@ -352,6 +352,8 @@ export async function suspend(r: Running | undefined, id: number) {
   let closing = false;
   let pool: ReturnType<typeof poolFor> | undefined;
   try {
+    // The last copy's drop, which runs beside a resumed machine, lands first: landing after this copy, it deletes it.
+    await dropping.settled;
     const lz = await r.codec();
     pool = poolFor(r);
     // A restored machine's balloon gives the hinted memory back (web/balloon.ts `restore`); a failed suspend here.

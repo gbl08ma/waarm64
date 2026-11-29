@@ -778,8 +778,8 @@ The file's format, what the core saves and the page's toolbar and header fields:
 A snapshot in the machine's `suspend` slot, without the overlays' blocks (they're in OPFS) and with the ramdisks'.
 It resumes only while every pin matches (the worker compares each overlay's generation, `overlayMeta`, and the stored
 disks' under them, the header's `bases`: §5.1 "Unrestorable"); a start boots instead with a note otherwise. A copy is
-dropped only once it can never be resumed (those pins, another core, a damaged file) or a boot was asked for, and then
-only as the machine that replaces it is about to run; a resume that fails for what may pass (memory, I/O, the file
+dropped only once it can never be resumed (those pins, another core, a damaged file), a boot was asked for or a
+snapshot was loaded onto the machine, and then only as the machine that replaces it is about to run; a resume that fails for what may pass (memory, I/O, the file
 not read) keeps it, and so does one that can never pass once its devices had the start's ports (until Boot instead:
 frontend.md "Suspend"). Switching an overlay, New empty, a merge, editing the machine or a boot all make it stale
 with no code of their own.

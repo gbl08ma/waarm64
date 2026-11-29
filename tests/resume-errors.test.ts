@@ -9,6 +9,20 @@ import { msg, msgOf, MsgError } from '../web/msg.ts';
 import { t } from '../web/i18n.ts';
 import { CATALOGS } from '../web/messages/en/index.ts';
 import { corrupt, SnapshotError } from '../web/snapshot-file.ts';
+import { register } from 'node:module';
+import type { Running } from '../web/app/worker-snapshot.ts';
+import type { StartMessage } from '../web/app/worker-devices.ts';
+
+// The machine worker's modules import Vite's virtual modules (the core's size): a stub, for the dynamic imports below.
+register(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      `export async function resolve(s, c, next) {
+        if (s.startsWith('virtual:')) return { url: 'data:text/javascript,export default 0', shortCircuit: true };
+        return next(s, c);
+      }`,
+    ),
+);
 
 test('a resume boots instead only for a copy that can never be resumed', () => {
   assert.ok(unusable(new SnapshotError('snapshots:vm.otherVersion', { format: 1 }, 'other-version')), 'another core');
@@ -52,7 +66,6 @@ test("review/names-jithost-suspend finding 7: a failed resume's words name only 
   const cases: [string, unknown, string][] = [
     ['a merge into its stored disk under way', Object.assign(new Error('merging'), { problem: 'disk-merging' }), 'not-resumed'],
     ['a copy found unusable once the devices had the ports', new SnapshotError('snapshots:vm.otherHardware', {}, 'other-machine'), 'not-resumable'],
-    ['its disk written over another image', Object.assign(new Error('mismatch'), { problem: 'overlay-mismatch' }), 'not-resumable'],
     ['the RAM not had now', new RangeError('WebAssembly.Memory.grow(): Unable to grow instance memory'), 'not-resumed'],
   ];
   for (const [what, err, problem] of cases) {
@@ -61,4 +74,58 @@ test("review/names-jithost-suspend finding 7: a failed resume's words name only 
     assert.equal((e as { problem?: string }).problem, problem, what);
   }
   assert.ok(named(notResumed(cases[0][1], MACHINES.buildroot, at)).length, 'the check reads the buttons the words name');
+});
+
+test("review/device-errors-suspend-start finding 3: a resume over a disk whose changes are another image's offers the disk's reset, not Boot instead", () => {
+  // A boot instead opens the same overlay with the same identity (both make the disk's spec from the start message:
+  // web/app/worker-header.ts `fromHeader`, web/app/worker-start.ts `devicesOf`), so it fails the same way.
+  const e = notResumed(Object.assign(new Error('mismatch'), { problem: 'overlay-mismatch' }), MACHINES.buildroot, { restoring: false, ramMiB: 256 });
+  assert.equal((e as { problem?: string }).problem, 'disk-mismatch', 'the remedy is the disk\'s (Reset disk…, or Disks…)');
+  assert.equal(msgOf(e)?.key, 'machine:worker.notResumed');
+  assert.equal(msgOf(e.cause)?.key, 'machine:worker-errors.diskMismatch.resume.cause');
+  assert.deepEqual(named(e), [], 'its words name no button it doesn\'t offer');
+});
+
+test('review/device-errors-suspend-start finding 2: a start from a snapshot replaces the suspended copy, as a boot does', async () => {
+  const { replaces } = await import('../web/app/worker-start.ts');
+  const m = (o: Partial<StartMessage>) => ({ resume: undefined, ...o }) as StartMessage;
+  assert.ok(replaces(m({ snapshot: new File([], 's.waarm64') }), 'machines/1', undefined), 'a snapshot loaded onto the machine runs on its disks');
+  assert.ok(replaces(m({ resume: false }), 'machines/1', undefined), 'Boot instead');
+  assert.ok(replaces(m({}), 'machines/1', new Blob([])), 'a resume');
+  assert.ok(!replaces(m({}), 'machines/1', undefined), 'a boot with no copy: nothing to drop');
+  assert.ok(!replaces(m({ snapshot: new File([], 's.waarm64') }), undefined, undefined), 'no home: no copy');
+});
+
+test("review/device-errors-suspend-start finding 6: a suspend waits for the last copy's drop before it writes its own", async () => {
+  // The drop runs beside the resumed machine (web/app/worker-start.ts `replaced`); one landing after a new copy was
+  // written would delete it.
+  const { dropping } = await import('../web/app/worker-saving.ts');
+  const { suspend } = await import('../web/app/worker-snapshot.ts');
+  const g = globalThis as Record<string, unknown>;
+  const had = g.self;
+  const posted: unknown[] = [];
+  g.self = { postMessage: (m: unknown) => posted.push(m) };
+  let land!: () => void;
+  const was = dropping.settled;
+  dropping.settled = new Promise<void>((r) => (land = r));
+  let began = false;
+  const r = {
+    home: 'machines/1',
+    codec: () => {
+      began = true;
+      return Promise.reject(new Error('the test ends the suspend here'));
+    },
+    vm: { resume() {}, release() {} },
+  } as unknown as Running;
+  try {
+    const done = suspend(r, 1);
+    for (let i = 0; i < 5; i++) await new Promise((res) => setImmediate(res));
+    assert.ok(!began, 'nothing written while the last drop is under way');
+    land();
+    await done;
+    assert.ok(began, 'the suspend goes on once it landed');
+  } finally {
+    dropping.settled = was;
+    g.self = had;
+  }
 });

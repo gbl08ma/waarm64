@@ -16,6 +16,7 @@ import { Ending, type CloseOptions } from '../worker-end.ts';
 import { msg, MsgError } from '../msg.ts';
 import { VENUS_RESERVE } from '../ram.ts';
 import { dropSuspend, loadFlash, overlayMeta, suspended } from '../overlay.ts';
+import { dropping } from './worker-saving.ts';
 import { showFramebuffer } from '../display.ts';
 import type { DisplayFromPage, DisplayToPage, ScreenPng } from '../gpu-present.ts';
 import { readHeader, type SnapshotHeader } from '../snapshot-file.ts';
@@ -326,14 +327,12 @@ export function failedResume(err: unknown, resume: boolean, machine: Machine, ra
   throw notResumed(err, machine, { restoring: false, ramMiB });
 }
 
-/** The suspended copy's drop under way (`replaced`): a stop waits for it before the worker says it stopped. */
-export const dropping = { settled: Promise.resolve() };
-
 /**
  * Whether the booted machine runs (no stop came, `stopped`): the suspended copy it replaces (in `home`) is void as it is
  * about to write its disk, not before. The check and the drop's start have no await between them and the run (the
  * caller's next step): a stop until the check keeps the copy, and one after it stops a machine that ran, so no stop
- * ends a start whose copy was dropped but whose machine never ran. The drop goes on beside the run (`dropping`): the
+ * ends a start whose copy was dropped but whose machine never ran. The drop goes on beside the run (`dropping`, in
+ * web/app/worker-saving.ts): the
  * machine's first write moves its disk's generation on first, so a copy whose drop didn't land is stale (docs/machines.md §5.3).
  */
 export function replaced(home: string | undefined, stopped: () => boolean) {
@@ -342,9 +341,13 @@ export function replaced(home: string | undefined, stopped: () => boolean) {
   return true;
 }
 
-/** Whether a start replaces a suspended copy: one it resumes, or one it boots in place of (Boot instead). */
+/**
+ * Whether a start replaces a suspended copy: one it resumes, one it boots in place of (Boot instead), or any a snapshot
+ * loaded onto the machine runs in place of (it runs on the machine's disks, so the copy would be stale, or resume RAM
+ * the user replaced).
+ */
 export const replaces = (m: StartMessage, home: string | undefined, resume: Blob | undefined) =>
-  !!home && !m.snapshot && (!!resume || m.resume === false);
+  !!home && (!!m.snapshot || !!resume || m.resume === false);
 
 /** What a start fetched for `bootVm`: the kernel and initrd, the firmware's files and variable store. */
 type Parts = { kernel: Uint8Array; initrd?: Uint8Array; firmware: BootOptions['firmware'] };

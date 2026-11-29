@@ -282,14 +282,20 @@ export async function deviceHost(
       }
     };
   });
-  handed?.(); // the specs' ports and canvas are the device worker's from here (`BootOptions.handed`)
   // A restore's state is the device worker's from here: its bytes (a 3D renderer's contents, ~100 MB on a desktop)
-  // moved, not copied (a copy took ~80 ms of the start; bench/boot/REPORT.md "SNAPZ loop 7").
-  worker.postMessage({ type: 'init', ...init, bell: bellAddr } satisfies ToDeviceWorker, [
-    ...specPorts(init.specs),
-    ...(init.xhci?.port ? [init.xhci.port] : []),
-    ...stateBuffers(init.state ?? []),
-  ]);
+  // moved, not copied (a copy took ~80 ms of the start; bench/boot/REPORT.md "SNAPZ loop 7"). An init that can't be
+  // cloned (a DataCloneError) transfers nothing: the ports are still this thread's, and the worker is ended.
+  try {
+    worker.postMessage({ type: 'init', ...init, bell: bellAddr } satisfies ToDeviceWorker, [
+      ...specPorts(init.specs),
+      ...(init.xhci?.port ? [init.xhci.port] : []),
+      ...stateBuffers(init.state ?? []),
+    ]);
+  } catch (e) {
+    endWithOwner(worker, ending ?? false);
+    throw e;
+  }
+  handed?.(); // the specs' ports and canvas are the device worker's from here (`BootOptions.handed`)
   // before anything blocks on it; a worker that failed to start is ended (its overlays were closed by `Devices.open`;
   // the memory goes with it), as its start's `ending` says: a failed start is often its thread's end, which a
   // terminate just before strands in Chromium (https://github.com/gbl08ma/waarm64/issues/330)

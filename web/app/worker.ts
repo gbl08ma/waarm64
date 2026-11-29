@@ -30,7 +30,7 @@ import { answerLoaded, post, postLoaded, state } from './worker-post.ts';
 import { flashLoaded, keepFlash } from './worker-flash.ts';
 import { limitJit, status, watchKeyboard } from './worker-status.ts';
 import { checkSnapshot, saveSnapshot, spareBuffer, suspend, TAIL, type Running } from './worker-snapshot.ts';
-import { saveSettled } from './worker-saving.ts';
+import { dropping, saveSettled } from './worker-saving.ts';
 import {
   loadPhases,
   bootOptions,
@@ -44,7 +44,6 @@ import {
   showScreen,
   starting,
   failedResume,
-  dropping,
   replaced,
   replaces,
   suspendedCopy,

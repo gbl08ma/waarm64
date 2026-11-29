@@ -1382,12 +1382,12 @@ From the machine worker, as `problem`:
 | `missing-core` | the wasm answers 404 (or the server doesn't answer) | Retry (the message says `npm start` builds it) |
 | `missing-image` | the kernel, initrd or disk (a `HEAD`) answers 404 | Retry (the message names the file and the machine's `prepare` command) |
 | `disk-in-use` | the overlay's files are locked (`NoModificationAllowedError`, or web/overlay.ts's `overlay-in-use` problem, which crosses from the device worker with its fields): another tab runs the machine | Retry, once that tab is closed |
-| `disk-mismatch` | the overlay's `base` names another image (web/overlay.ts's `overlay-mismatch`) | Reset disk… (a transient machine); Disks… (a stored one: its Disks tab, where New empty starts over) |
+| `disk-mismatch` | the overlay's `base` names another image (web/overlay.ts's `overlay-mismatch`), a resume's too (a boot opens that overlay the same way: below, "Suspend") | Reset disk… (a transient machine); Disks… (a stored one: its Disks tab, where New empty starts over) |
 | `memory` | reserving the guest's RAM throws a `RangeError` | Retry |
 | `panic` | the guest's `Kernel panic - not syncing` line | Show serial log, Copy serial log, Save serial log |
 | `snapshot` | a snapshot was refused (`SnapshotError`: another machine, another disk, damaged or truncated, devices this page can't make; below, "Snapshots") | Start, Load snapshot… |
 | `not-resumed` | a resume failed for what may pass (its RAM not had now, the file not read, its devices didn't open or restore: below, "Suspend"); the suspended copy is kept, and what failed is the detail | Resume, Boot instead (as after a suspend) |
-| `not-resumable` | a resume failed for what never passes once its devices had the start's ports (the file refused, a disk's changes made over another image); the copy is kept until a boot replaces it | Boot instead |
+| `not-resumable` | a resume failed for what never passes once its devices had the start's ports (the file refused); the copy is kept until a boot replaces it | Boot instead |
 | `emulator` | anything else (an exception, an unimplemented exit) | the same three |
 
 Retry and Restart start a new machine worker. Retry after a snapshot's restore failed (its commit, its start before
@@ -1589,9 +1589,12 @@ are Start and Boot instead). A failure before that leaves the machine running.
   "[Its suspended memory is kept. You can try to resume it again, or boot the machine from its disk instead.](ui:machine:worker-errors.resumeFailed.cause)",
   what failed under it (in words that name Resume, not Retry: "[The browser refused 256 MiB for the machine's RAM. Close other tabs, then Resume.](ui:machine:worker-errors.memory.resume.cause)";
   a merge into one of its stored disks under way says that Resume after it boots instead, the merge having moved the
-  disk on), and Resume and Boot instead. A failure that can never pass after the hand-over (the file refused there, a
-  disk's changes made over another image) is `not-resumable`: "[It can't be resumed in this browser. Its suspended memory is kept until you boot the machine from its disk instead.](ui:machine:worker-errors.resumeNever.cause)",
-  the file's own reason under it, and Boot instead only. A `suspend` file there that can't be read (an I/O error,
+  disk on), and Resume and Boot instead. A failure that can never pass after the hand-over (the file refused there) is
+  `not-resumable`: "[It can't be resumed in this browser. Its suspended memory is kept until you boot the machine from its disk instead.](ui:machine:worker-errors.resumeNever.cause)",
+  the file's own reason under it, and Boot instead only. A disk whose changes were made over another image (an
+  overlay's `overlay-mismatch`) can't be booted either (a boot opens the overlay with the same identity: both make the
+  disk's spec from the start message), so it is `disk-mismatch`: "[The changes kept for its disk were made over a different image than the one served now, so it can't be resumed or booted from its disk. To start over from this image, reset the disk, which deletes those changes and the suspended memory.](ui:machine:worker-errors.diskMismatch.resume.cause)",
+  and the disk's Reset disk… (Disks… for a stored machine), after which the copy is stale and the next start boots. A `suspend` file there that can't be read (an I/O error,
   another context holding it: anything but NotFoundError) is `not-resumed` too, never taken for no copy (the boot
   would move the disk on and leave the copy stale). Retry after a failed Boot instead boots again (`Runner.again`), not
   resuming the copy it discards. The first attempt's device worker (and its sound sink on the page's ring) ends with the
@@ -1600,9 +1603,11 @@ are Start and Boot instead). A failure before that leaves the machine running.
   generation, and the worker compares them (`overlayMeta`) before resuming: a switched overlay, a reset, a merge or a boot since moved
   them on, and the machine boots instead with a note ("[Its disk has changed since it was suspended.](ui:machine:worker-start.diskChanged)").
 - **The copy is dropped (`dropSuspend`) only as the machine that replaces it is about to run:** a resumed one, a boot
-  instead, a boot the page asked for (`start.resume` false: Boot instead), each after the page's answer to `loaded`
+  instead, a boot the page asked for (`start.resume` false: Boot instead), a snapshot loaded onto the machine (it runs
+  on the machine's disks: Load snapshot…, a template's first start), each after the page's answer to `loaded`
   and the last check for a stop, which starts the drop and the first run with no `await` between (`replaced`): the
-  drop goes on beside the run, and a stop waits for it before `stopped`. A stop, a switch or a closed tab until that
+  drop goes on beside the run, and a stop waits for it before `stopped`, a Suspend before it writes its own copy (a drop
+  landing after that write would delete it). A stop, a switch or a closed tab until that
   check keeps it (the disk was never written); one after it stops a machine that ran. (Awaiting the drop before the
   run let a stop during it end a start that never ran with its copy gone.) A copy whose drop didn't land is stale once
   the machine writes, its generation moved on before its first change. A stop is that start's end: nothing is posted

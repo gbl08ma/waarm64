@@ -46,7 +46,8 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
    another. A close before the vCPUs ran ends the warm workers not taken as the close says (the intro stopped while
    paused before its first run: `{ ending: true }`).
    **What a start transferred is gone for its retry:** the start message's ports and canvas are the device worker's
-   from its init (`BootOptions.handed`), so a resume whose copy can never be resumed boots instead only before that;
+   from its init (`BootOptions.handed`, once its `postMessage` returned: an init that can't be cloned transfers nothing,
+   and its worker is ended), so a resume whose copy can never be resumed boots instead only before that;
    after it, or for a failure that may pass, the start fails (`not-resumed`, or `not-resumable` with Boot instead only:
    frontend.md "Suspend") and the first
    attempt's workers end with the machine worker. A boot instead follows its failed resume at once (no `await` between
