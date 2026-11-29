@@ -46,8 +46,10 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
    another. A close before the vCPUs ran ends the warm workers not taken as the close says (the intro stopped while
    paused before its first run: `{ ending: true }`).
    **What a start transferred is gone for its retry:** the start message's ports and canvas are the device worker's
-   from its init (`BootOptions.handed`), so a failed resume boots instead only before that; after it the start fails
-   (`not-resumed`, frontend.md "Suspend") and the first attempt's workers end with the machine worker.
+   from its init (`BootOptions.handed`), so a resume whose copy can never be resumed boots instead only before that;
+   after it, or for a failure that may pass, the start fails (`not-resumed`, frontend.md "Suspend") and the first
+   attempt's workers end with the machine worker. A boot instead follows its failed resume at once (no `await` between
+   them), so a stop meanwhile ends it as any start's: nothing is posted after `stopped`.
 2. **A worker's failure reaches its owner after start too**: `onerror` and `messageerror` lead to the same path as a
    posted error, not only to the start's promise (a promise settled once ignores a later reject).
 3. **Network fetches have a deadline** (`AbortSignal.timeout`) where a hang would hold a start, a drain or a lock.

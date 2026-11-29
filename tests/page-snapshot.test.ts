@@ -115,6 +115,30 @@ async function drop(page: Page, path: string) {
   });
 }
 
+/** Gives the Buildroot machine's suspended copy an older core's version (older files aren't read: docs/platform.md "The snapshot file"); the version this core has. */
+async function makeOlder(page: Page) {
+  const version = await coreStateVersion();
+  await page.evaluate(async (older) => {
+    const { crc32 } = await import('/web/snapshot-file.ts' as string);
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('waarm64-buildroot');
+    const file = await (await dir.getFileHandle('suspend')).getFile();
+    const len = new DataView(await file.slice(12, 16).arrayBuffer()).getUint32(0, true);
+    const header = JSON.parse(await file.slice(16, 16 + len).text());
+    header.coreVersion = older;
+    const json = new TextEncoder().encode(JSON.stringify(header));
+    const top = new Uint8Array(20 + json.length);
+    top.set(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+    new DataView(top.buffer).setUint32(12, json.length, true);
+    top.set(json, 16);
+    new DataView(top.buffer).setUint32(16 + json.length, crc32(json), true);
+    const rest = file.slice(20 + len);
+    const out = await (await dir.getFileHandle('suspend')).createWritable();
+    await out.write(new Blob([top, rest]));
+    await out.close();
+  }, version - 1);
+  return version;
+}
+
 /** A snapshot with nothing in it but a header: what the page and the worker check before they touch anything. */
 async function headerOnly(name: string, header: Record<string, unknown>) {
   const parts: Uint8Array[] = [];
@@ -402,25 +426,7 @@ test('Suspend keeps the machine in the browser: opening the page again resumes i
   await onSerial(page, 'SUSVAR=four\n');
   assert.equal(await susvar(), 'four');
   await suspend();
-  const version = await coreStateVersion();
-  await page.evaluate(async (older) => {
-    const { crc32 } = await import('/web/snapshot-file.ts' as string);
-    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('waarm64-buildroot');
-    const file = await (await dir.getFileHandle('suspend')).getFile();
-    const len = new DataView(await file.slice(12, 16).arrayBuffer()).getUint32(0, true);
-    const header = JSON.parse(await file.slice(16, 16 + len).text());
-    header.coreVersion = older;
-    const json = new TextEncoder().encode(JSON.stringify(header));
-    const top = new Uint8Array(20 + json.length);
-    top.set(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
-    new DataView(top.buffer).setUint32(12, json.length, true);
-    top.set(json, 16);
-    new DataView(top.buffer).setUint32(16 + json.length, crc32(json), true);
-    const rest = file.slice(20 + len);
-    const out = await (await dir.getFileHandle('suspend')).createWritable();
-    await out.write(new Blob([top, rest]));
-    await out.close();
-  }, version - 1);
+  const version = await makeOlder(page);
   await page.reload();
   // The note, while the machine boots (its detail says why).
   const why = words('snapshots:snapshot.otherVersion', { format: version - 1, reads: version }).source;
@@ -429,6 +435,133 @@ test('Suspend keeps the machine in the browser: opening the page again resumes i
   assert.equal(await suspendFile(), undefined, 'the older suspended machine was dropped');
   assert.equal(await susvar(), '');
   // A snapshot file is still what leaves the browser: a suspended machine's file is not offered anywhere.
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+/** Runs `f` in each new machine worker of `page` (web/app/run/runner.ts's `../worker.ts`) once it exists, before its start reaches the RAM. */
+const inMachineWorker = (page: Page, f: () => void, times = 1) => {
+  const hook = (w: import('playwright-core').Worker) => {
+    if (!/\/web\/app\/worker\.ts/.test(w.url())) return;
+    if (--times <= 0) page.off('worker', hook);
+    void w.evaluate(f).catch(() => undefined);
+  };
+  page.on('worker', hook);
+};
+
+test('a suspended machine is kept through a resume that fails for want of memory, and through a stop before the resumed machine runs; a stop while it is dropped is the last word', { skip, timeout: 8 * 60_000 }, async () => {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await answerAsks(page);
+  await page.goto(`${base}/web/app/?autostart=1&${PAGE_QUERY}machine=buildroot&ncpus=2&view=terminal`);
+  await running(page);
+  const suspendFile = async () => (await opfs(page))['waarm64-buildroot']?.suspend;
+  let asks = 0;
+  const susvar = async () => {
+    const tag = `ask${++asks}`;
+    await onSerial(page, `echo ${tag}=[$SUSVAR]\n`);
+    await shows(page, new RegExp(`${tag}=\\[[^\\]$]*\\]`));
+    return (await terminal(page)).match(new RegExp(`${tag}=\\[([^\\]$]*)\\]`))![1];
+  };
+  const suspend = async () => {
+    await page.locator('#suspend').click();
+    await page.waitForFunction(() => document.body.dataset.state === 'suspended', null, { timeout: 60_000 });
+    assert.ok((await suspendFile())! > 100_000, 'the suspended machine is beside the overlay');
+  };
+  const resumed = async () => {
+    await running(page);
+    assert.match((await message(page))!, words('machine:worker.resumed', {}, { start: true }));
+    assert.equal(await susvar(), 'one');
+  };
+  await onSerial(page, 'SUSVAR=one\n');
+  assert.equal(await susvar(), 'one');
+
+  // The resume's RAM can't be had (the browser's memory short at that moment: V8's RangeError from `grow`). Nothing says
+  // the file can't be resumed: the start fails with the copy kept (review/resume-snapcopy-x11 finding 1: it was dropped
+  // and the machine booted instead), and Resume, with the memory there, resumes it.
+  await suspend();
+  inMachineWorker(page, () => {
+    const grow = WebAssembly.Memory.prototype.grow;
+    let once = false;
+    WebAssembly.Memory.prototype.grow = function (delta: number) {
+      if (!once && delta >= 2048) {
+        once = true;
+        throw new RangeError('WebAssembly.Memory.grow(): Unable to grow instance memory');
+      }
+      return grow.call(this, delta);
+    };
+  });
+  await page.locator('#restart').click();
+  await page.waitForFunction(() => ['running', 'booting', 'failed', 'crashed'].includes(document.body.dataset.state!), null, { timeout: BOOT_MS, polling: 50 });
+  const bar = `${await message(page)}\n${await details(page)}`;
+  assert.equal(await stateOf(page), 'failed', bar);
+  assert.match(bar, words('machine:worker.notResumed'));
+  assert.match(bar, words('machine:worker-errors.resumeFailed.cause'));
+  assert.match(bar, words('machine:worker-errors.memory.resume.cause', { ram: 256 }));
+  assert.ok((await suspendFile())! > 100_000, 'the suspended copy is kept');
+  await page.locator('#message').getByRole('button', { name: t('machine:problems.resume') }).click();
+  await resumed();
+
+  // Powered off while the page records the resume (its answer to `loaded` held): the machine never ran, so its copy is
+  // kept, and the next start resumes it (finding 2: it was dropped as soon as the VM was made).
+  await suspend();
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    const w = window as unknown as { __held?: boolean; __post?: typeof post };
+    w.__post = post;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      if ((m as { type?: string } | null)?.type === 'recorded') return void (w.__held = true);
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    };
+  });
+  await page.locator('#restart').click();
+  await page.waitForFunction(() => (window as unknown as { __held?: boolean }).__held === true, null, { timeout: BOOT_MS, polling: 50 });
+  await page.locator('#power-off').click();
+  await page.waitForFunction(() => document.body.dataset.state === 'off', null, { timeout: 60_000, polling: 50 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __post: typeof Worker.prototype.postMessage };
+    Worker.prototype.postMessage = w.__post;
+  });
+  assert.ok((await suspendFile())! > 100_000, 'the suspended copy is kept');
+  await page.locator('#restart').click();
+  await resumed();
+
+  // A copy an older core wrote can't be resumed: it is dropped and the machine boots. A stop while it is dropped ends
+  // the start there: nothing is said after `stopped` (finding 7: the start went on, `loading` and a warm device worker).
+  await suspend();
+  await makeOlder(page);
+  const said: string[] = [];
+  inMachineWorker(page, () => {
+    const scope = self as unknown as { onmessage: (e: { data: unknown }) => void; postMessage: (m: unknown, o?: unknown) => void };
+    const post = scope.postMessage.bind(scope);
+    scope.postMessage = (m, o) => {
+      const x = m as { type: string; state?: string };
+      console.log(`waarm64-said ${x.type}${x.state ? ` ${x.state}` : ''}`);
+      post(m, o);
+    };
+    const remove = FileSystemDirectoryHandle.prototype.removeEntry;
+    let once = false;
+    FileSystemDirectoryHandle.prototype.removeEntry = async function (name: string, o?: FileSystemRemoveOptions) {
+      if (name === 'suspend' && !once) {
+        once = true;
+        console.log('waarm64-said (stop)');
+        scope.onmessage({ data: { type: 'stop' } });
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      return remove.call(this, name, o);
+    };
+  });
+  page.on('worker', (w) => w.on('console', (c) => c.text().startsWith('waarm64-said ') && said.push(c.text().slice(13))));
+  await page.locator('#restart').click();
+  const t0 = performance.now();
+  while (!said.includes('stopped') && performance.now() - t0 < BOOT_MS) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 5000)); // past the drop's delay, and what a start going on would say
+  assert.ok(said.includes('(stop)'), `the copy was dropped: ${said.join(', ')}`);
+  const at = said.indexOf('stopped');
+  assert.ok(at >= 0, `the worker stopped: ${said.join(', ')}`);
+  assert.deepEqual(said.slice(at + 1).filter((s) => s.startsWith('state')), [], `nothing said after stopped: ${said.join(', ')}`);
   assert.deepEqual(errors, []);
   await context.close();
 });

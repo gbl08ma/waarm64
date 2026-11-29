@@ -27,7 +27,7 @@ import { agentBinary } from './guest-agent.ts';
 import { splitMsg, withParams, type Machine } from './machine.ts';
 import type { CpuFeature } from './shape.ts';
 import { device, layout, venusOn, type Slot, type StartMessage } from './worker-devices.ts';
-import { failure } from './worker-errors.ts';
+import { failure, notResumed, unusable } from './worker-errors.ts';
 import { checkDisks, CORE, download } from './worker-fetch.ts';
 import { fromHeader } from './worker-header.ts';
 import { post } from './worker-post.ts';
@@ -300,15 +300,38 @@ export const warming = {
 
 /**
  * A suspended machine kept beside the disk (docs/frontend.md "Suspend") is resumed, unless the page says boot; either
- * way it is dropped before a machine runs on the disk, which is what keeps a suspended machine and its disk together.
+ * way it is dropped just before a machine runs on the disk (web/app/worker.ts `start`), which is what keeps a suspended
+ * machine and its disk together.
  */
 export async function suspendedCopy(m: StartMessage, home: string | undefined): Promise<Blob | undefined> {
-  if (!home || m.snapshot) return undefined;
-  // A suspension that can't be dropped doesn't stop the boot the page asked for.
-  if (m.resume !== false) return suspended(home).catch(() => undefined);
-  await dropSuspend(home).catch(() => undefined);
-  return undefined;
+  if (!home || m.snapshot || m.resume === false) return undefined;
+  return suspended(home).catch(() => undefined);
 }
+
+/**
+ * A resume's failure (`resume`: a resume not stopped): one whose copy can never be resumed (`unusable`), before the
+ * device worker has the start's ports (transferred: `handOver`), is returned to boot instead (web/app/worker.ts `start`);
+ * any other fails the start, the copy kept (the RAM not had now, an I/O error, a device that didn't open).
+ */
+export function failedResume(err: unknown, resume: boolean, machine: Machine, ramMiB: number) {
+  if (!resume) throw err;
+  if (!handOver.done && unusable(err)) return err;
+  throw notResumed(err, machine, { restoring: false, ramMiB });
+}
+
+/**
+ * Whether the booted machine runs (no stop came, `stopped`): the suspended copy it replaces (in `home`) is void as it is
+ * about to write its disk, not before (a stop until now keeps it; one not dropped resumes only while its pins match).
+ */
+export async function replaced(home: string | undefined, stopped: () => boolean) {
+  if (stopped()) return false;
+  if (home) await dropSuspend(home).catch(() => undefined);
+  return !stopped();
+}
+
+/** Whether a start replaces a suspended copy: one it resumes, or one it boots in place of (Boot instead). */
+export const replaces = (m: StartMessage, home: string | undefined, resume: Blob | undefined) =>
+  !!home && !m.snapshot && (!!resume || m.resume === false);
 
 /** What a start fetched for `bootVm`: the kernel and initrd, the firmware's files and variable store. */
 type Parts = { kernel: Uint8Array; initrd?: Uint8Array; firmware: BootOptions['firmware'] };

@@ -15,8 +15,11 @@ function among(err: unknown, test: (e: Error & { problem?: string }) => boolean)
   return false;
 }
 
-/** What the start had reached when it failed: `restoring`, `bootVm` had the snapshot; the RAM it asked for, MiB. */
-export type Reached = { restoring: boolean; ramMiB: number };
+/**
+ * What the start had reached when it failed: `restoring`, `bootVm` had the snapshot; the RAM it asked for, MiB;
+ * `resuming`, a resume whose suspended copy is kept (`notResumed`: its causes name Resume, not Retry).
+ */
+export type Reached = { restoring: boolean; ramMiB: number; resuming?: boolean };
 
 /** Whether a restore's failure came once its fill had emptied an overlay of the disk's own changes (web/snapshot.ts). */
 const emptiedBy = (err: unknown) => !!(err as { emptied?: unknown } | null | undefined)?.emptied;
@@ -41,7 +44,7 @@ function refused(err: Error, machine: Machine, restoring: boolean): Error {
 }
 
 /** An overlay another tab holds (web/overlay.ts `problem`, or the browser's lock on its files), a stored disk a merge holds, or an overlay written over another image. */
-function overlayProblem(err: unknown, machine: Machine): [Problem, Error] | undefined {
+function overlayProblem(err: unknown, machine: Machine, resuming = false): [Problem, Error] | undefined {
   // A merge into one of its stored disks under way (web/stored.ts `holdAgainstMerges`): Retry once it's done.
   if (among(err, (e) => e.problem === 'disk-merging'))
     return [
@@ -58,7 +61,11 @@ function overlayProblem(err: unknown, machine: Machine): [Problem, Error] | unde
       new MsgError(
         'machine:worker-errors.diskInUse',
         { machine: machine.title },
-        { cause: new MsgError('machine:worker-errors.diskInUse.cause', undefined, { cause: err }) },
+        {
+          cause: resuming
+            ? new MsgError('machine:worker-errors.diskInUse.resume.cause', undefined, { cause: err })
+            : new MsgError('machine:worker-errors.diskInUse.cause', undefined, { cause: err }),
+        },
       ),
     ];
   if (among(err, (e) => e.problem === 'overlay-mismatch'))
@@ -90,8 +97,20 @@ export const notResumed = (err: unknown, machine: Machine, at: Reached) =>
   failure(
     'not-resumed',
     msg('machine:worker.notResumed'),
-    new MsgError('machine:worker-errors.resumeFailed.cause', undefined, { cause: explain(err, machine, at)[1] }),
+    new MsgError('machine:worker-errors.resumeFailed.cause', undefined, {
+      cause: explain(err, machine, { ...at, resuming: true })[1],
+    }),
   );
+
+/**
+ * Whether a resume failed for what never passes, so its suspended copy can only be dropped: the file (another core's,
+ * damaged, another machine's or shape's: a `SnapshotError` or a `snapshot` problem) or its disks moved on since
+ * (docs/machines.md §5.3). Anything else (the RAM not had now, the file not read) keeps it: `notResumed`.
+ */
+export const unusable = (err: unknown) =>
+  err instanceof SnapshotError ||
+  (err as { problem?: unknown } | null | undefined)?.problem === 'snapshot' ||
+  msgOf(err)?.key === 'machine:worker-start.diskChanged';
 
 /** An error from starting or running a machine as `[problem, error]` for the page: the error says it, its cause is the details. */
 export function explain(err: unknown, machine: Machine, at: Reached): [Problem, Error] {
@@ -108,7 +127,7 @@ export function explain(err: unknown, machine: Machine, at: Reached): [Problem, 
   // resume's, `not-resumed`, has an overlay in use among them).
   const problem = (err as { problem?: Problem } | null | undefined)?.problem;
   if (problem && msgOf(err)) return [problem, err as Error];
-  const overlay = overlayProblem(err, machine);
+  const overlay = overlayProblem(err, machine, at.resuming);
   if (overlay) return overlay;
   // An error that says what went wrong in the catalog's words (a refused file, a full storage): those words are its
   // details, not its stack (which goes to the console).
@@ -120,7 +139,9 @@ export function explain(err: unknown, machine: Machine, at: Reached): [Problem, 
     return [
       'memory',
       new MsgError('machine:worker-errors.memory', undefined, {
-        cause: new MsgError('machine:worker-errors.memory.cause', { ram: at.ramMiB }, { cause: err }),
+        cause: at.resuming
+          ? new MsgError('machine:worker-errors.memory.resume.cause', { ram: at.ramMiB }, { cause: err })
+          : new MsgError('machine:worker-errors.memory.cause', { ram: at.ramMiB }, { cause: err }),
       }),
     ];
   return ['emulator', emulatorError(err)];

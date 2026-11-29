@@ -13,7 +13,6 @@
 import { bootVm, type Memories, type Restore, type Vm } from '../vm.ts';
 import { compileCore, Exit, PSCI_SYSTEM_OFF } from '../core.ts';
 import { msg, MsgError } from '../msg.ts';
-import { dropSuspend } from '../overlay.ts';
 import { lzCodec } from '../lz.ts';
 import type { SnapshotHeader } from '../snapshot-file.ts';
 import type { RestorePhases } from '../snapshot.ts';
@@ -23,7 +22,7 @@ import { MACHINES, readiness, type Machine } from './machine.ts';
 import { Signal } from './memory.ts';
 import type { ToWorker } from './protocol.ts';
 import { finishSpecs, lateCaps, startCaps, type StartMessage } from './worker-devices.ts';
-import { explain, notResumed } from './worker-errors.ts';
+import { explain } from './worker-errors.ts';
 import { sessionOf, type Session } from './worker-header.ts';
 import { asked } from './worker-profile.ts';
 import { stopRam } from './worker-ram.ts';
@@ -43,8 +42,10 @@ import {
   releasing,
   planOf,
   showScreen,
-  handOver,
   starting,
+  failedResume,
+  replaced,
+  replaces,
   suspendedCopy,
   warming,
   type Plan,
@@ -211,10 +212,10 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   state('loading');
   const resume = await suspendedCopy(m, home);
   const snapshot: Blob | undefined = m.snapshot ?? resume;
+  const discards = replaces(m, home, resume); // the suspended copy, dropped once the machine is about to run
   warming.begin(!snapshot, starting);
-  /** A suspended machine that can't be resumed is dropped, and the machine boots (saying why, as a note: no problem). */
-  const bootInstead = async (err: unknown) => {
-    if (home) await dropSuspend(home).catch(() => undefined); // the boot goes on, as when it was dropped
+  /** A suspended machine that can never be resumed boots instead, at once (a stop meanwhile ends it), saying why as a note. */
+  const bootInstead = (err: unknown) => {
     restoring = false;
     return start(
       { ...m, resume: false },
@@ -241,8 +242,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
       const r = await fromSnapshot(m, machine, snapshot, !!resume);
       ({ plan, restore, specs, header, phases: restored, release, memories } = r);
     } catch (err) {
-      if (resume && !stopped()) return bootInstead(err);
-      throw err;
+      return bootInstead(failedResume(err, !!resume && !stopped(), machine, ramMiB));
     }
     restoring = !resume;
   }
@@ -259,10 +259,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
     try {
       return { devices, v: (vm = await booting) };
     } catch (err) {
-      if (resume && !stopped() && !handOver.done) return { instead: err };
-      // Once the device worker has the start message's ports and canvas (transferred), no boot can be made from them
-      // here: the start fails, its suspended copy kept for Resume or Boot instead (the page's next start sends new ones).
-      throw resume && !stopped() ? notResumed(err, machine, { restoring: false, ramMiB }) : err;
+      return { instead: failedResume(err, !!resume && !stopped(), machine, ramMiB) };
     }
   });
   restore = undefined; // the boot's: this start awaits the machine's run, and kept it for the machine's life
@@ -274,19 +271,17 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   // wait for the page's answer: the page records a restore's disks as the machine's first, so the guest writes nothing
   // before that record, and a record refused (the storage full) leaves the restore whole to undo (docs/machines.md §5.2).
   if (restored && !stopped()) await postLoaded(loadPhases(t0, prepared, restored));
-  if (stopped()) return; // stopped while the page answered `loaded`: `stop` closes it
+  if (!(await replaced(discards ? home : undefined, stopped))) return; // stopped meanwhile: `stop` closes it
   starting.settle(false); // the machine runs: what the start ended goes now
   const marker = m.config.dev.guestReadyOnly ? undefined : machine.ready; // `?ready=guest`: only the guest's signs
   return run({ ...machine, ready: marker }, plan, ioOf(plan, m, machine, devices), !!snapshot);
 }
 
 /**
- * The booted machine before it runs: a resumed one's suspended copy is dropped, a restore's variable store is kept again, the framebuffer is shown; and its state posted
+ * The booted machine before it runs: a restore's variable store is kept again, the framebuffer is shown; and its state posted
  * (booting, with the boot's `note`; or running where it was, the terminal as it was).
  */
 async function booted(v: Vm, m: StartMessage, o: { header?: SnapshotHeader; resume: boolean; note: unknown }) {
-  // The resumed machine is about to write its disk: its suspended copy is void from here.
-  if (o.resume && home) await dropSuspend(home);
   if (o.header) await keepFlash(v, home); // the restore deleted the copy beside the overlay: the bank the machine has goes back
   showScreen(v, m);
   if (!o.header) return state('booting', { error: o.note });

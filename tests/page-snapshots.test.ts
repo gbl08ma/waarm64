@@ -192,7 +192,7 @@ test('kept snapshots: an older one restored forks the newer state, the ramdisk c
     assert.equal(await page.evaluate(() => document.body.dataset.state), 'failed', bar);
     assert.match(bar, words('machine:worker.notResumed'));
     assert.match(bar, words('machine:worker-errors.resumeFailed.cause'));
-    assert.match(bar, words('machine:worker-errors.diskInUse.cause'));
+    assert.match(bar, words('machine:worker-errors.diskInUse.resume.cause'));
     assert.doesNotMatch(bar, /DataCloneError|detached/);
     await holder.evaluate(() => (window as unknown as { __free: () => void }).__free());
     await holder.close();

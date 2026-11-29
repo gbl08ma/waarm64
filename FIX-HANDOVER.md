@@ -70,12 +70,12 @@ quoted exactly).
 
 ## State (2026-11-29)
 
-Loops 1-16 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332; loops 8, 11, 14
-and 16 fixed review findings): each loop's commit and its issue's comment hold the detail. Static reviews:
+Loops 1-17 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332; loops 8, 11, 14,
+16 and 17 fixed review findings): each loop's commit and its issue's comment hold the detail. Static reviews:
 `review/names` (after loop 3), `review/jit-check` (4-6, done and deleted), `review/worker-end-checker` (7-9),
 `review/sound-ending-console` (10-12), `review/resume-snapcopy-x11` (13-15); remaining findings are rows below, and a
 branch is deleted when its rows are done. #334 (JIT-stress's spin variants barely run compiled code) is a Measurement,
-outside the track's scope. Next review after loop 18. Next: loop 17, row 1.
+outside the track's scope. Next review after loop 18. Loop 17: `review/resume-snapcopy-x11` findings 1, 2, 7 confirmed and fixed (ci.sh, ci-machines.sh, ci-debian.sh). Next: loop 18, row 1.
 
 ## The queue (the first is next)
 
@@ -84,50 +84,49 @@ area so that rows of one area share a CI topic script and can share a push tier.
 (small, same code). Each row names its issues only: their text is on GitHub.
 
 **Bugs, Medium**
-1. `review/resume-snapcopy-x11` findings 1, 2 and 7 (a resume's transient failure, before the hand-over, discarding the suspended copy; the copy dropped before the resumed machine first runs; `loading` posted after `stopped`): each its confirming test first (ci-machines.sh).
-2. `review/names` findings 1-5 and 8 (the names servers' runs, rounds and evictions: a `RUN_MAX` cut's stale requests, `deadline()` after `stop()`, one answer syncing with one partner, a failed first round counted as synced, no run when every answer goes, the accept window's eviction skipping `let_go`): each its confirming test first (ci-net.sh).
-3. `review/names` findings 6, 7 and 9 (the two lookup kinds told apart by bit 255, a `fetch` ask replayable for an hour, `ts_tunnel`'s draws outside the seeded stream).
-4. #273 the device worker's `onerror` after ready routed into failed (host-code), with `review/worker-end-checker` finding 4 (no `onmessageerror`; calls in flight hang) and `review/sound-ending-console` finding 3 (a save answer unread hangs the snapshot; the sink's wake loop's rejection reaches nobody).
-5. #154 with #268: a desktop demo's lost RENEW (Starting the desktop forever; a template saved before its agent
+1. `review/names` findings 1-5 and 8 (the names servers' runs, rounds and evictions: a `RUN_MAX` cut's stale requests, `deadline()` after `stop()`, one answer syncing with one partner, a failed first round counted as synced, no run when every answer goes, the accept window's eviction skipping `let_go`): each its confirming test first (ci-net.sh).
+2. `review/names` findings 6, 7 and 9 (the two lookup kinds told apart by bit 255, a `fetch` ask replayable for an hour, `ts_tunnel`'s draws outside the seeded stream).
+3. #273 the device worker's `onerror` after ready routed into failed (host-code), with `review/worker-end-checker` finding 4 (no `onmessageerror`; calls in flight hang) and `review/sound-ending-console` finding 3 (a save answer unread hangs the snapshot; the sink's wake loop's rejection reaches nobody).
+4. #154 with #268: a desktop demo's lost RENEW (Starting the desktop forever; a template saved before its agent
    renewed it).
-6. `review/sound-ending-console` findings 4-6, 9 and 10 (the sound path's lifecycle: no backend `close`, RAM written while paused, a credited take after a snapshot's drain, `resume()` during a pending pause, gaps placed at a hand-over) (ci-audio.sh).
-7. `review/sound-ending-console` findings 7, 8 and 11 (the tests' console reader: a late end marker from an earlier command, a command swallowing the end line, bash's job notices in an answer).
-8. #320 the page's own disk, Import changes and transient restores still filling in place.
-9. #299 Alpine's package pins breaking when the live repository drops them.
-10. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes.
-11. #164 the audit of thrown `MsgError`s that are only a cause.
-12. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
+5. `review/sound-ending-console` findings 4-6, 9 and 10 (the sound path's lifecycle: no backend `close`, RAM written while paused, a credited take after a snapshot's drain, `resume()` during a pending pause, gaps placed at a hand-over) (ci-audio.sh).
+6. `review/sound-ending-console` findings 7, 8 and 11 (the tests' console reader: a late end marker from an earlier command, a command swallowing the end line, bash's job notices in an answer).
+7. #320 the page's own disk, Import changes and transient restores still filling in place.
+8. #299 Alpine's package pins breaking when the live repository drops them.
+9. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes.
+10. #164 the audit of thrown `MsgError`s that are only a cause.
+11. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
 
 **Bugs, Low: the tests**
-13. `review/resume-snapcopy-x11` findings 3-5 (the agent's X11 harness: two processes racing for a display, `free()` removing a fresh lock, `start_with`'s directory before its guard, the stale-lock rule untested) and 6 (a native snapshot run's input points after a cut budget).
-14. #333 the tests' Chromium runs leaving empty `org.chromium.Chromium.*url_fetcher*` directories in `/tmp`.
+12. `review/resume-snapcopy-x11` findings 3-5 (the agent's X11 harness: two processes racing for a display, `free()` removing a fresh lock, `start_with`'s directory before its guard, the stale-lock rule untested) and 6 (a native snapshot run's input points after a cut budget).
+13. #333 the tests' Chromium runs leaving empty `org.chromium.Chromium.*url_fetcher*` directories in `/tmp`.
 
 **Bugs, Low: the CPU and platform** (ci-jit.sh where the JIT is touched)
-15. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
-16. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
-17. #201 a guest suspend aborted after the devices' suspend.
+14. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
+15. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
+16. #201 a guest suspend aborted after the devices' suspend.
 
 **Bugs, Low: devices, firmware, USB, clipboard, shares**
-18. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
-19. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
-20. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
-21. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
+17. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
+18. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
+19. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
+20. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
 
 **Bugs, Low: machines and disks** (ci-machines.sh)
-22. #32 overlays identifying their base by path and size only.
-23. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
-24. #178 growing a disk's leftovers.
-25. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
-26. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
+21. #32 overlays identifying their base by path and size only.
+22. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
+23. #178 growing a disk's leftovers.
+24. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
+25. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
 
 **Bugs, Low: the network** (ci-net.sh)
-27. #218 `isPrivateRoom` on a public ID shaped like a private one.
-28. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
-29. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
+26. #218 `isPrivateRoom` on a public ID shaped like a private one.
+27. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
+28. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
 
 **Bugs, Low: the page and graphics**
-30. #200 Back from a connection's page.
-31. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
+29. #200 Back from a connection's page.
+30. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
 
 **Not queued** (the kickoff's scope): the `vulkan` issues (VK4), `needs-human` and `upstream` ones (#35, #40, #42,
 #45, #47, #50, #172, #234, #303–#313, #321, #322), the cloud-only #36 and #280, Firefox's #168.
