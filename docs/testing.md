@@ -542,9 +542,19 @@ at 0x40a0_0000; with no host the guest moves on after 10 ms of the counter). The
 runs on the oracles and the deterministic runners too); `tests/spin.test.ts` runs it in parallel under the JIT, and
 JIT-stress and JIT-check (`scripts/ci-jit.sh`), each with the default chunk and with 2^30-step chunks (`vm_set_chunk`), where only a
 setter ends a chunk early: the medians over the 32 shape runs (12 shapes at 3 ELs and MMU settings, the aliases MMU-on only) must be under 1 ms (the worst under 50 ms; typical: a few
-to ~100 µs), the timer's under the JIT with the default chunk, the pauses' median under 5 ms (typical ~0.1 ms). A run
-that misses a bound runs once more: a loaded host (`scripts/ci.sh`'s files side by side) once put every shape's round
-trip near 2 ms, while a missing poll misses in every run.
+to ~100 µs), the timer's under the JIT with the default chunk, the pauses' median under 5 ms (typical ~0.1 ms). **It runs
+alone** (`WAARM64_SPIN_TESTS=1`; it skips without it): scripts/ci.sh and the fast lane run it in a step of its own after
+their concurrent files, scripts/ci-jit.sh in its spin step. Its bounds hold only while both vCPU threads have a core:
+an IPI's two legs are busy-waits (CPU 0 in its wait loop, CPU 1 in its shape), and on a host with more runnable threads
+than cores each leg waits for its thread's next turn on one. Among ci.sh's concurrent files the round trips clustered
+at 2.1 ms (#138: 1 ci.sh run in 6 missed the median's bound): two legs of ~1.0 ms each (CPU 1 stamping the ping's
+arrival split them), the rotation a thread that wakes every millisecond imposes on the core it shares (Node's 1 ms
+timers; this file's own host poll among them), the 4 ms tick otherwise. A C pair of busy-waiting threads shows the
+same with no emulator: 8 pairs on 8 cores, each process with a thread sleeping 1 ms at a time, took 3,677 of 320,000
+round trips at 1.0-1.1 ms, 1 without the sleepers. A TLBI IS stays fast there: its DSB sleeps off the core. 8 copies
+of the file at once: 32 of 40 runs missed a bound twice, a third of the round trips at 1.9-2.4 ms; alone, 0 of 40 and
+none past 1.9 ms (FIX loop 4). The JIT variants run once more when they miss a bound: JIT-check's `alias` shape takes
+54-85 ms round trips in ~1 run in 7, alone, cause unknown (#327); the plain JIT runs once.
 The copies' blocks and f1's run 16 times a lap, so CPU 0 waits 200 and 400 laps (compiled by then; the loop calling
 f1 may stay interpreted, which also stops at the lap's end), and CPU 1 records where it took each ping (ELR): with a
 poll only at the lap's check (a forward by-VA link or a host call's return that didn't poll), all 8 land there; the

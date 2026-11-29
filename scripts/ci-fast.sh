@@ -83,6 +83,11 @@ env -u WAARM64_DISTROS -u WAARM64_LONG_TESTS WAARM64_PARALLEL_RUNS=1 WAARM64_JIT
 rust_rc=0; wait "$rust_pid" || rust_rc=$?
 step "crates (ran beside the JS tests): $( ((rust_rc)) && echo FAILED || echo ok)"
 cat "$logs/rust.log"
+# Alone, after both (as in scripts/ci.sh: #138); it skips among the files above.
+if [[ " ${TESTS[*]} " == *" tests/spin.test.ts "* ]]; then
+  step 'spin tests (alone)'
+  WAARM64_SPIN_TESTS=1 "${node[@]}" --test --test-reporter=spec tests/spin.test.ts || js=1
+fi
 
 "${node[@]}" tools/ci-select.ts --record target/ci/fast-timings.json "$js" "$rust_rc" "$SECONDS" "${CHANGED[@]}" || true
 before=(scripts/ci.sh "${PUSH[@]/#/scripts/}")

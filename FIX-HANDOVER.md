@@ -74,7 +74,7 @@ Loop 1 closed #290 (docs only). Loop 2 closed #284 (a server forgot a late answe
 asker's first round; every draw of the crate's tests now on the seeded stream) and #285 (hours 24 to 36 against the
 first 12); its commit passed `scripts/ci.sh` and `scripts/ci-net.sh`. Loop 3 didn't reproduce #286 (0 stalls in 11
 whole-file runs inside ci.sh's JS step and 1600 runs of the section; left open) and made its next stall keep
-Playwright's protocol log; its commit passed `scripts/ci.sh`. Next: loop 4, row 1.
+Playwright's protocol log; its commit passed `scripts/ci.sh`. Loop 4 closed #138 (the spin test's 2.1 ms cluster: two ~1 ms legs, the host's time slicing among ci.sh's concurrent files; the file now runs alone after them) and filed #327 (JIT-check's `alias` shape, 54-85 ms alone ~1 run in 7, still behind the variants' rerun; the queue's first row); its commit passed `scripts/ci.sh` and `scripts/ci-jit.sh`. Next: loop 5, row 1.
 
 ## The queue (the first is next)
 
@@ -83,7 +83,7 @@ area so that rows of one area share a CI topic script and can share a push tier.
 (small, same code). Each row names its issues only: their text is on GitHub.
 
 **Flakes**
-1. #138 the spin test's IPI round trip clusters at ~2 ms under load.
+1. #327 the spin test's `alias` shape under JIT-check, 54-85 ms round trips alone (ci-jit.sh).
 2. #202 a restored machine's sound SPI never taken again, with #55 sound missing a buffer through a restore.
 3. #287 net-tailcat's upload answer empty once.
 4. #289 `ci.sh`'s JS step peaking near its memory cap (find what holds the memory; the cap stays).

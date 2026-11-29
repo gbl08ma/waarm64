@@ -89,5 +89,9 @@ if [[ -s target/ci/timings.json.new ]]; then mv target/ci/timings.json.new targe
 step 'native guest-image tests (ran beside the JS tests)'
 native_rc=0; wait "$native_pid" || native_rc=$?
 cat "$native_log"
-if (( js || native_rc )); then printf '\nCI FAILED: js tests %d, native guest-image tests %d\n' "$js" "$native_rc"; exit 1; fi
+# Alone, after both: its bounds in µs hold only while its two spinning vCPU threads have a core each; among the files
+# above its IPI round trips clustered at 2.1 ms (#138, tests/spin.test.ts). It skips in the step above.
+step 'spin tests (alone)'
+spin=0; WAARM64_SPIN_TESTS=1 node --disable-warning=ExperimentalWarning --test --test-reporter=spec tests/spin.test.ts || spin=$?
+if (( js || native_rc || spin )); then printf '\nCI FAILED: js tests %d, native guest-image tests %d, spin tests %d\n' "$js" "$native_rc" "$spin"; exit 1; fi
 printf '\nCI OK (%d s)\n' "$SECONDS"

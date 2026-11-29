@@ -26,7 +26,7 @@ node --disable-warning=ExperimentalWarning --test --test-name-pattern='JIT-stres
 # Alone: its spinning vCPUs and their bounds in µs shouldn't share the cores with the parallel boots above (beside
 # them, both missed their bounds once, PERF loop 33).
 step 'spin tests'
-node --disable-warning=ExperimentalWarning --test --test-name-pattern='JIT-stress|JIT-check|the block interpreter' \
+WAARM64_SPIN_TESTS=1 node --disable-warning=ExperimentalWarning --test --test-name-pattern='JIT-stress|JIT-check|the block interpreter' \
   tests/spin.test.ts
 step 'polled code against the interpreter'
 CARGO_TARGET_DIR=target/polled scripts/build-wasm.sh -q --features polled

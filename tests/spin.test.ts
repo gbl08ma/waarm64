@@ -7,6 +7,12 @@
 // chunk (the timer's bound is the chunk's steps, as before the stop word), and with chunks of 2^30 steps
 // (`vm_set_chunk`), where only the stop word's setters end one early, so a missing setter shows as milliseconds (a
 // `vm_run_cpu` call's 100M steps) instead of microseconds. A missing poll hangs the shape: the run fails at `MAX_MS`.
+// Alone (`WAARM64_SPIN_TESTS=1`: scripts/ci.sh's and the fast lane's step after their concurrent files, and
+// scripts/ci-jit.sh's): the bounds hold only while both vCPU threads have a core. An IPI's two legs are busy-waits
+// (spin.c's CPU 0 in its WAIT loop, CPU 1 in its shape), so on a host with more runnable threads than cores each leg
+// waits for its thread's next turn on a core: ~1 ms where a thread that wakes each millisecond shares it (Node's 1 ms
+// timers, this file's own poll among them), the 4 ms tick otherwise. Among ci.sh's concurrent files the round trips
+// clustered at 2.1 ms (#138; docs/testing.md "Spin tests"); a TLBI IS stayed fast, its DSB sleeping off the core.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -90,18 +96,21 @@ function check({ lines, pauses }: { lines: Line[]; pauses: number[] }, jit: 1 | 
   assert.ok(median(pauses) <= PAUSE_MS, `pause: median ${median(pauses).toFixed(2)} ms (bound ${PAUSE_MS})\n${all}`);
 }
 
+/** Outside its step alone, every test skips (above). */
+const crowdSkip = process.env.WAARM64_SPIN_TESTS !== '1' && 'SKIPPED: runs alone, after the concurrent files (WAARM64_SPIN_TESTS=1: scripts/ci.sh, ci-fast.sh, ci-jit.sh)';
+
 // The block interpreter alone (`VmConfig.jit` 4: the dispatcher never compiles) in scripts/ci-jit.sh too: interpreted
 // code reads no stop word, so the dispatcher interprets at most a default chunk's steps between its looks at it.
 for (const [mode, jit] of [['JIT', 1], ['JIT-stress', 2], ['JIT-check', 3], ['the block interpreter', 4]] as const) {
   for (const long of [false, true]) {
-    test(`spin: a looping vCPU takes its IRQs, answers TLBI IS and pauses (${mode}${long ? ', 2^30-step chunks' : ''})`, { skip: jit !== 1 && jitVariantSkip }, async (t) => {
-      // Once more when it misses a bound: a loaded host (scripts/ci.sh's files side by side) once put the IPI round trips'
-      // median at 2 ms, every shape alike; a missing poll misses them in every run.
+    test(`spin: a looping vCPU takes its IRQs, answers TLBI IS and pauses (${mode}${long ? ', 2^30-step chunks' : ''})`, { skip: crowdSkip || (jit !== 1 && jitVariantSkip) }, async (t) => {
+      // The variants run once more when they miss a bound: JIT-check's `alias` shape takes 54-85 ms round trips in ~1
+      // run in 7, alone, cause unknown (#327); a missing poll misses in every run. The plain JIT runs once.
       try {
         check(await run(jit, long), jit, long);
       } catch (e) {
-        if (!(e instanceof assert.AssertionError)) throw e;
-        t.diagnostic(`missed a bound, run again: ${e.message.split('\n')[0]}`);
+        if (jit === 1 || !(e instanceof assert.AssertionError)) throw e;
+        t.diagnostic(`missed a bound, run again (#327): ${e.message.split('\n')[0]}`);
         check(await run(jit, long), jit, long);
       }
     });
