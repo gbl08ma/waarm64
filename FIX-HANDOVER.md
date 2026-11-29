@@ -91,7 +91,7 @@ area so that rows of one area share a CI topic script and can share a push tier.
 4. `review/sound-ending-console` findings 7, 8 and 11 (the tests' console reader: a late end marker from an earlier command, a command swallowing the end line, bash's job notices in an answer).
 5. #320 the page's own disk, Import changes and transient restores still filling in place.
 6. #299 Alpine's package pins breaking when the live repository drops them.
-7. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes.
+7. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes; and the intro's guest worker swallowing a failed `vm.pause()` (`web/app/intro/guest-worker.ts`: shown paused while the guest runs on; loop 22's report).
 8. #164 the audit of thrown `MsgError`s that are only a cause.
 9. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
 
