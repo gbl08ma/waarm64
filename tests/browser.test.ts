@@ -2,6 +2,7 @@
 // browser has (workers with a device worker, sync XHR range reads, OPFS, the
 // canvas, DOM input, cross-origin isolation). Guest semantics are covered more
 // cheaply natively and in Node (docs/testing.md).
+import { endProtocolLog, keepProtocolLog } from './pw-protocol-log.ts'; // first: before playwright-core reads DEBUG
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -31,7 +32,7 @@ before(async () => {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });
   context = await browser.newContext();
 });
-after(async () => { await browser?.close(); close?.(); });
+after(async () => { await browser?.close(); close?.(); endProtocolLog(); });
 
 async function result(path: string, global: string) {
   const page = await browser.newPage();
@@ -584,6 +585,10 @@ const settled = (page: Page, ms = 30_000, from?: string) =>
 // its notes saying the last step reached; a page's close that doesn't return goes on in a new context (`close`).
 test("the page says what's wrong: no cross-origin isolation, a missing script, core or image (then Retry), too little memory", { skip: !existsSync(IMAGES) && 'SKIPPED: run images/build.sh', timeout: 180_000 }, async (tc) => {
   const step = (what: string) => tc.diagnostic(`${new Date().toISOString()} ${what}`);
+  // A stall keeps Playwright's protocol log (tests/pw-protocol-log.ts): the command without a reply is in its tail.
+  // (The signal aborts at every test's end: `passed` tells a failure or a timeout from a pass.)
+  let passed = false;
+  tc.signal.addEventListener('abort', () => passed || step(`failed or cancelled: the protocol log kept at ${keepProtocolLog('#286: the page test failed or was cancelled')}`));
   step('no cross-origin isolation');
   let ctx = await browser.newContext();
   // A page's close that doesn't return (#286: the third stall, 2026-11-28, was a running machine's `page.close` after
@@ -596,7 +601,7 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
     const closed = await Promise.race([page.close().then(() => true), late]);
     clearTimeout(timer);
     if (closed) return;
-    step('the page did not close in 20 s: on in a new context (#286)');
+    step(`the page did not close in 20 s: on in a new context (#286); the protocol log kept at ${keepProtocolLog('#286: a page did not close in 20 s')}`);
     void ctx.close().catch(() => {});
     ctx = await browser.newContext();
   };
@@ -695,6 +700,7 @@ test("the page says what's wrong: no cross-origin isolation, a missing script, c
   assert.equal((await settled(page, 30_000, 'failed')).state, 'running');
   await close(page);
   await ctx.close();
+  passed = true;
 });
 
 // A panic, the serial log, the disk in use by another tab, the disk reset, the remembered view (M8 loop 4).

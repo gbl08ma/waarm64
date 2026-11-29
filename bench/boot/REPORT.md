@@ -10614,3 +10614,35 @@ Even at normal compiled code's 1.5 ns, a block of 5.4 steps would save ~49 ns a 
 block interpreter; what's left for lukewarm code is its own coldness, loop 114's.
 
 Memory: none (nothing built; the patch is in the results only). The tree is unchanged: no CI (docs and results only).
+
+## FIX loop 3: #286 in ci.sh's own setting, and the section repeated in one browser (2026-11-29)
+
+[#286](https://github.com/gbl08ma/waarm64/issues/286): tests/browser.test.ts "the page says what's wrong…" stalled
+three times in `scripts/ci.sh` (2026-11-18 to 11-28) in a Playwright call that never returned, around the core's 404
+section (its Retry's running page's `close`, then the next section's first calls). PERF loop 107 ran the one test
+189 times without a stall. This loop tried what it hadn't. Dev VM, Chromium 155.0.8059.84 headless, playwright-core
+1.64.1. Data: `results/fix3/` (`round.sh`, `drive.sh`, `preload.mjs`: the rounds; `loop.ts`, `loops.sh`: the
+section repeated; `rounds.txt`, `loops.txt`, `summary.json`).
+
+| arm | runs | stalls or closes past 20 s |
+| --- | --- | --- |
+| ci.sh's JS step whole (every file, the shared dev server) beside the native image tests, 11 GiB cap | 1 round, 1 whole file | 0 |
+| the same with a second whole browser.test.ts beside, 13 GiB cap | 5 rounds, 10 whole files | 0 |
+| the core's 404 section (newPage, route, goto, Retry, running, close) in one long-lived browser, 4 copies at once | 1600 | 0 |
+
+Each round took 629-725 s (the page test 29-52 s); in the loops a close took at most 39 ms, a `newPage` 203 ms. With
+loop 107's 189: 0 stalls in ~1800 runs of the section. **Not reproduced.**
+
+A candidate upstream: Chromium acknowledges `Target.closeTarget` and then loses it when a navigation commit swaps
+the main frame right after the close ([playwright#42068](https://github.com/microsoft/playwright/issues/42068),
+#42366; Chromium 536385539, its fix reverted, a new one aimed at 158); `close()` then waits for good, while
+`close({ runBeforeUnload: true })` and `context.close()` still work. It needs a cross-document navigation in flight
+at the close, and the app's page makes only same-document ones (`history.replaceState`) after load, so it fits the
+third stall only if something navigates there that the protocol log would show. Not filed: unconfirmed here.
+
+What's left for the next stall: the test file now keeps Playwright's protocol log
+(tests/pw-protocol-log.ts, `target/ci/pw-protocol-<pid>.log`) when the test fails, is cancelled or a close passes
+20 s, and deletes it otherwise; its notes give the path. Checked by planting both (the close's bound at 1 ms, the
+test's timeout at 5 s): the log kept and named; a pass leaves none. #286 left open.
+
+Memory: none. CI: `ci.sh` (see the commit).

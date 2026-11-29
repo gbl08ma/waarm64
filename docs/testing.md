@@ -1052,6 +1052,15 @@ run's whole timeout without a word of where (`tests/browser.test.ts`, 2026-11-18
 waiting on Chromium; not reproduced alone). Its timings reporter writes only at the end, so ci.sh writes
 `target/ci/timings.json.new` and keeps the last good file when a step is cancelled.
 
+A Playwright call that never returns names itself in the protocol log: tests/browser.test.ts imports
+`tests/pw-protocol-log.ts` before playwright-core, which writes every CDP command and event of the file's browser to
+`target/ci/pw-protocol-<pid>.log` and deletes it at the file's end unless a test kept it (`keepProtocolLog`). "The
+page says what's wrong" keeps it when it fails, is cancelled or a page's close passes 20 s, and its notes give the
+path; the command without a reply is near its end. (That test stalled three times in ci.sh around the core's 404
+section, #286; not reproduced in ~1800 runs of the section, ci.sh's JS step whole beside it included:
+bench/boot/REPORT.md "FIX loop 3". Chromium can lose a `Target.closeTarget` it acknowledged when a navigation commits
+during the close, playwright#42068; `close({ runBeforeUnload: true })` or the context's close still close the page.)
+
 A page's promise that never settles can be the browser's: Chromium (155) drops a call in flight on a Storage Bucket it
 collects (docs/remote-disks.md; #279's cache test hung in 5 of 160 runs on it, at whichever step reached a dropped
 bucket's `getDirectory()` first). To find which call it is, wrap the page's storage methods in an init script that
