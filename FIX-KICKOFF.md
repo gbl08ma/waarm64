@@ -1,7 +1,7 @@
 # FIX: the bug and flake backlog — kickoff
 
 Drafted 2026-11-29 from the user's request ("a loop similar to PERF's, over the issues tagged as bugs or test
-flakes"); **awaiting the user's confirmation** before loop 1. How it's worked and the queue: [FIX-HANDOVER.md](FIX-HANDOVER.md).
+flakes"); confirmed by the user 2026-11-29. How it's worked and the queue: [FIX-HANDOVER.md](FIX-HANDOVER.md).
 
 ## Goal
 

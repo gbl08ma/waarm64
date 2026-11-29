@@ -1,6 +1,8 @@
 # FIX: the bug and flake backlog — handover
 
-This file is all a new session needs to carry on the track: how it's worked, where it stands, what's next. The brief
+This file is all a new session needs to carry on the track: how it's worked, where it stands, what's next. A session
+given this file as its prompt is the track's supervisor: read CLAUDE.md, the kickoff and this file, then start the
+next loop of the queue. The brief
 and its scope: [FIX-KICKOFF.md](FIX-KICKOFF.md). What a loop did is in its commit and its issue's closing comment
 (and, for a loop that measured something worth keeping, a REPORT entry "FIX loop N" in the area's `bench/*/REPORT.md`).
 
@@ -68,7 +70,7 @@ quoted exactly).
 
 ## State (2026-11-29)
 
-Not started: the kickoff awaits the user's confirmation. No loop run.
+The kickoff confirmed by the user; no loop run yet. Next: loop 1, row 1.
 
 ## The queue (the first is next)
 
