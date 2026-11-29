@@ -8,7 +8,7 @@
 //! member makes one, and the tag is the AEAD's associated data, so one can't be moved to another
 //! address or hour. It's a hint, not a proof: the WireGuard handshake decides. The seal uses the
 //! WireGuard node key itself, with a label of its own (rooms.md "Decisions": no second key). Both kinds look
-//! alike to a relay: 32 bytes (the ephemeral key, or random bytes whose first 12 are the nonce),
+//! alike to a relay: 32 bytes (an ephemeral public key either way: the bare kind's first 12 are its nonce),
 //! then the ciphertext, then a MAC under a key from the room's ID over the tag and those bytes,
 //! which the target checks before anything costly (an outsider's junk under its tag costs one
 //! BLAKE2s and uses up no budget); then it tries the seal first.
@@ -189,17 +189,19 @@ impl Lookup {
                 [&eph[..], &ct].concat()
             }
             None => {
-                let nonce = Nonce::from_slice(&rnd[..12]);
+                // The head is a public key as the keyed kind's is (review/names finding 6: 32 random bytes had bit 255
+                // set in half, which a curve point's never has), its first 12 bytes the nonce.
+                let head = x25519(rnd, X25519_BASEPOINT_BYTES);
                 let ct = ChaCha20Poly1305::new(&room.lookup.into())
                     .encrypt(
-                        nonce,
+                        Nonce::from_slice(&head[..12]),
                         Payload {
                             msg: &self.plain(),
                             aad,
                         },
                     )
                     .unwrap();
-                [&rnd[..], &ct].concat()
+                [&head[..], &ct].concat()
             }
         };
         let m = mac(room, tag, &b);
@@ -284,5 +286,36 @@ mod tests {
         // Bare: any member could.
         let b = l.seal(&room, None, &tag);
         assert!(Lookup::open(&room, &op, &oq, &tag, &b).is_some());
+    }
+
+    /// review/names finding 6: the keyed kind's head is an X25519 public key (bit 255 always clear, a point's
+    /// u-coordinate), the bare kind's was 32 random bytes (bit 255 set in half): a relay told them apart.
+    #[test]
+    fn both_kinds_heads_are_alike() {
+        let room = Room::derive("r");
+        let (_, tq) = pair(7);
+        let tag = room.tag_for(&room.addr(&tq), 490_000);
+        let l = Lookup {
+            key: [1; 32],
+            region: 2,
+            time: 1_764_000_000,
+            nonce: [3; 16],
+        };
+        let high = |to: Option<&[u8; 32]>| {
+            (0..64)
+                .filter(|_| l.seal(&room, to, &tag)[31] & 0x80 != 0)
+                .count()
+        };
+        assert_eq!((high(Some(&tq)), high(None)), (0, 0), "bit 255 set");
+        // The bare kind's head is a public key too, as the keyed kind's: any point is one (no other tell).
+        for _ in 0..16 {
+            let b = l.seal(&room, None, &tag);
+            assert!(
+                curve25519_dalek::MontgomeryPoint(b[..32].try_into().unwrap())
+                    .to_edwards(0)
+                    .is_some(),
+                "a bare head off the curve"
+            );
+        }
     }
 }

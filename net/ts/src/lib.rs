@@ -28,8 +28,9 @@ mod wasm;
 /// one run in a few dozen and passed when run again). Every draw a room's run makes comes from it (its nodes' names
 /// clients' keys, Nostr authors, nonces, DERP's, the names servers' jitter): a draw left on the system's randomness
 /// made one test's run differ from the next, alone (FIX loop 2: `twenty_servers_converge` took 40, 50 or 80 s by its
-/// names clients' keys). `WAARM64_TS_SEED` (any text, added to the name) draws another stream: a sweep of it finds
-/// the draws a test's bounds can't take.
+/// names clients' keys). WireGuard's are the exception (`ts_tunnel`'s handshake ephemerals and session ids, from
+/// `rand`; review/names finding 9): they change no control flow, only a handshake's bytes. `WAARM64_TS_SEED` (any
+/// text, added to the name) draws another stream: a sweep of it finds the draws a test's bounds can't take.
 #[cfg(not(test))]
 pub(crate) fn fill(b: &mut [u8]) -> Result<(), getrandom::Error> {
     getrandom::fill(b)

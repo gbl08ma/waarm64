@@ -4152,6 +4152,9 @@ struct Scripted {
     t0: Instant,
     now: Instant,
     forgot: Vec<[u8; 32]>,
+    logs: Vec<String>,
+    /// Each turn of the victim's clock takes this long at least (a slow machine's verification), else 1 ms.
+    turn: Duration,
 }
 
 impl Scripted {
@@ -4175,6 +4178,8 @@ impl Scripted {
             t0,
             now: t0,
             forgot: Vec::new(),
+            logs: Vec::new(),
+            turn: Duration::from_millis(1),
         }
     }
 
@@ -4229,6 +4234,7 @@ impl Scripted {
                         }
                     }
                     Cmd::Forget(k) => self.forgot.push(k),
+                    Cmd::Log(l) => self.logs.push(l),
                     _ => {}
                 }
             }
@@ -4260,8 +4266,8 @@ impl Scripted {
                 .into_iter()
                 .flatten()
                 .min();
-                let step = now + Duration::from_millis(100);
-                self.now = next.map_or(step, |d| d.clamp(now + Duration::from_millis(1), step));
+                let step = now + Duration::from_millis(100).max(self.turn);
+                self.now = next.map_or(step, |d| d.clamp(now + self.turn, step));
                 let (now, unix) = (self.now, self.unix());
                 self.v.tick(now, unix);
                 if on(self, Seen::Tick) {
@@ -4554,4 +4560,352 @@ fn a_place_in_the_window_let_go_keeps_an_askers_session() {
     };
     assert!(!forgot(&mut s, asker), "the asker's session kept");
     assert!(forgot(&mut s, stranger), "a stranger's let go");
+}
+
+// ---- review/names and review/names-jithost-suspend: runs that fail, cut rounds, askers' lives, asks (FIX loop 21) ----
+
+/// Sixteenths that all differ from an empty registry's.
+fn all_differ() -> [super::wire::Fp; 16] {
+    let mut all = [super::wire::Fp::default(); 16];
+    for (k, f) in all.iter_mut().enumerate() {
+        *f = super::wire::Fp {
+            hash: [k as u8 + 1; 8],
+            count: 1000,
+        };
+    }
+    all
+}
+
+/// A listing of `LIST_MAX` ids no other listing has (`n` counts them).
+fn fresh_listing(n: &mut u32) -> SyncAnswer {
+    SyncAnswer::Listing(
+        (0..super::server::LIST_MAX)
+            .map(|_| {
+                *n += 1;
+                let mut id = [0u8; 8];
+                id[..4].copy_from_slice(&n.to_be_bytes());
+                (id, [1; 8])
+            })
+            .collect(),
+    )
+}
+
+/// review/names-jithost-suspend finding 3: a request of a run that timed out cleared its descent but not its listed
+/// `get`s, so every timeout let out the next ones: a silent partner's run went on to `RUN_MAX`, whose cut then
+/// counted it as a good round (synced, with nothing fetched).
+#[test]
+fn a_run_whose_request_failed_ends_failed() {
+    let mut p = Scripted::new(70);
+    let all = all_differ();
+    let (mut runs, mut n) = (0, 0);
+    let (mut first_get, mut last_get, mut again) = (None::<Instant>, None::<Instant>, None);
+    p.run(Duration::from_secs(300), &mut |p, s| {
+        match s {
+            Seen::Publish(spread) => {
+                if runs > 0 {
+                    again = Some((p.now, p.v.synced));
+                    return true;
+                }
+                if spread == 0 {
+                    p.serve();
+                }
+            }
+            Seen::Msg(Msg::Sync { range, .. }, xid) => {
+                let a = if range.depth == 0 {
+                    runs += 1;
+                    SyncAnswer::Children(all)
+                } else {
+                    fresh_listing(&mut n)
+                };
+                p.answer(Duration::ZERO, xid, Msg::SyncAnswer(a));
+            }
+            // The partner goes silent: its `get`s are never answered.
+            Seen::Msg(Msg::Get { .. }, _) => {
+                first_get.get_or_insert(p.now);
+                last_get = Some(p.now);
+            }
+            _ => {}
+        }
+        false
+    });
+    let first = first_get.expect("gets sent");
+    let last = last_get.unwrap() - first;
+    assert!(
+        last < Duration::from_secs(15),
+        "gets sent {last:?} after the first, past its timeout"
+    );
+    let (at, synced) = again.expect("asked again");
+    assert!(
+        at - first <= Duration::from_secs(35),
+        "asked again {:?} after the first get",
+        at - first
+    );
+    assert!(!synced, "a round whose only run failed counted as synced");
+}
+
+/// review/names-jithost-suspend finding 4: a run cut by `RUN_MAX` while verification still had jobs queued: the next
+/// question's choice reset the round's verdict before the jobs drained, so the cut round counted as a failed one (and
+/// its quick retry restarted the next round's run).
+#[test]
+fn a_run_cut_with_verification_queued_counts_as_synced() {
+    let mut p = Scripted::new(71);
+    // Each turn of verification takes 100 ms (24 units: six junk entries), so the queue is full at the cut.
+    p.turn = Duration::from_millis(100);
+    let all = all_differ();
+    let template = p.last.clone();
+    let (mut runs, mut n, mut cut_jobs) = (0, 0, None);
+    p.run(RUN_MAX + Duration::from_secs(40), &mut |p, s| {
+        match s {
+            Seen::Publish(0) => p.serve(),
+            Seen::Msg(Msg::Sync { range, .. }, xid) => {
+                if range.depth == 0 {
+                    runs += 1;
+                }
+                if runs > 1 {
+                    return false; // the next run's partner is silent
+                }
+                let a = if range.depth < 2 {
+                    SyncAnswer::Children(all)
+                } else {
+                    fresh_listing(&mut n)
+                };
+                p.answer(Duration::ZERO, xid, Msg::SyncAnswer(a));
+            }
+            Seen::Msg(Msg::Get { id, .. }, xid) if runs == 1 => {
+                // A junk item of the name asked (its entry's signature doesn't hold: refused at four units).
+                let mut name = [0u8; 32];
+                name[..id.len()].copy_from_slice(id);
+                let mut e = template.clone();
+                e.entry.name = name;
+                let item = Item {
+                    id: name,
+                    entries: vec![e],
+                    zone: None,
+                };
+                p.answer(Duration::ZERO, xid, Msg::Items(vec![item]));
+            }
+            Seen::Tick
+                if cut_jobs.is_none() && p.now >= p.t0 + RUN_MAX + Duration::from_secs(2) =>
+            {
+                cut_jobs = Some(p.v.jobs_len());
+            }
+            _ => {}
+        }
+        false
+    });
+    eprintln!(
+        "{runs} runs, {} syncs; {:?} jobs queued 2 s past the cut; synced {}",
+        p.v.stats.syncs, cut_jobs, p.v.synced
+    );
+    assert!(cut_jobs.is_some_and(|j| j > 0), "jobs queued at the cut");
+    let failed: Vec<&String> = (p.logs.iter())
+        .filter(|l| l.contains("runs all failed"))
+        .collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(p.v.synced, "the cut round counts as synced");
+    assert_eq!(runs, 2, "the cut run and the next round's, not restarted");
+}
+
+/// review/names-jithost-suspend finding 5: an asker held `ASKER_LIFE` was forgotten even while it was a server
+/// running its sync on this one: its session closed under its run.
+#[test]
+fn an_askers_life_doesnt_end_while_it_syncs_with_us() {
+    use super::server::peer_hash;
+    let mut b = Bitcoin::new(ROOM, 72);
+    let (key, item) = b.title(1, "busy", t(20), &[t(5)], [9; 32]);
+    let (okey, oitem) = b.title(2, "other", t(20), &[t(5)], [8; 32]);
+    let mut s = Server::new(ROOM, cfg(vec![Title { key, item }]), T);
+    let me = [0x10; 32];
+    let t0 = Instant::now();
+    s.start(me, t0);
+    s.synced = true;
+    while s.poll().is_some() {}
+    let syncing = [0x33; 32];
+    let q = Question {
+        key: syncing,
+        region: 0,
+        time: T,
+        nonce: [1; 16],
+        spread: 0,
+    };
+    s.input(Input::Question { q, region: 0 }, t0, T);
+    while s.poll().is_some() {}
+    assert_eq!(s.askers(), 1);
+    let osk = k256::schnorr::SigningKey::from_bytes(&okey).unwrap();
+    let proof = super::wire::Proof {
+        entry: oitem.entries.last().unwrap().clone(),
+        sig: super::entry::sign(&osk, &peer_hash(s.names(), &me, &syncing)),
+    };
+    let mut proof = Some(Box::new(proof));
+    let mut forgot = Vec::new();
+    let mut x = Transfers::default();
+    // Its sync on us: a request every 10 s, past the asker's 10 minutes.
+    for k in 0..64u32 {
+        let now = t0 + Duration::from_secs(10 * k as u64);
+        let unix = T + 10 * k as u64;
+        let m = Msg::Sync {
+            range: if k == 0 {
+                Range::ALL
+            } else {
+                Range::ALL.child((k % 16) as u8)
+            },
+            fp: Default::default(),
+            proof: proof.take(),
+        };
+        for d in datagrams(k + 1, &m.encode(0)) {
+            s.input(
+                Input::Datagram {
+                    from: syncing,
+                    data: d,
+                },
+                now,
+                unix,
+            );
+        }
+        s.tick(now, unix);
+        while let Some(c) = s.poll() {
+            match c {
+                Cmd::Forget(k) => forgot.push(k),
+                Cmd::Send { to, data } if to == syncing => {
+                    x.input([0; 32], &data, now);
+                }
+                _ => {}
+            }
+        }
+        for (_, d) in std::mem::take(&mut x.out) {
+            s.input(
+                Input::Datagram {
+                    from: syncing,
+                    data: d,
+                },
+                now,
+                unix,
+            );
+        }
+    }
+    assert!(
+        !forgot.contains(&syncing),
+        "the server syncing with us was forgotten at its asker's life"
+    );
+}
+
+/// review/names-jithost-suspend finding 11: `stop()` kept what belonged to the session: the first rounds failed so far
+/// (the next names client's server had fewer tries before it counted as synced with nothing).
+#[test]
+fn a_restarted_server_has_its_failed_rounds_again() {
+    let mut p = Scripted::new(73);
+    let fail = |p: &mut Scripted, rounds: usize| {
+        let mut cut = 0;
+        p.run(Duration::from_secs(30), &mut |p, s| {
+            match s {
+                Seen::Publish(0) => p.serve(),
+                Seen::Msg(Msg::Sync { range, .. }, _) if range.depth == 0 => {
+                    cut += 1;
+                    p.gone();
+                }
+                Seen::Tick => return cut >= rounds,
+                _ => {}
+            }
+            false
+        });
+        cut
+    };
+    let c = fail(&mut p, 2);
+    assert_eq!(c, 2, "{:?}", p.logs);
+    assert!(!p.v.synced, "two failed first rounds");
+    p.v.stop();
+    p.now += Duration::from_secs(60);
+    let now = p.now;
+    // The next names client: a new session with the partner too.
+    p.x = Transfers::default();
+    p.v.start(p.vk, now);
+    assert_eq!(fail(&mut p, 2), 2);
+    assert!(
+        !p.v.synced,
+        "synced after two failed first rounds of the new session"
+    );
+}
+
+/// review/names-jithost-suspend finding 11: a put taken in the old session was verified in the next, and its answer
+/// went to the old session's key.
+#[test]
+fn a_put_of_the_old_session_isnt_answered_in_the_next() {
+    let mut b = Bitcoin::new(ROOM, 74);
+    let (key, item) = b.title(1, "mine", t(20), &[t(5)], [9; 32]);
+    let (_, put) = b.title(2, "theirs", t(20), &[t(5)], [8; 32]);
+    let mut s = Server::new(ROOM, cfg(vec![Title { key, item }]), T);
+    let now = Instant::now();
+    s.start([0x10; 32], now);
+    s.synced = true;
+    while s.poll().is_some() {}
+    let putter = [0x66; 32];
+    for d in datagrams(1, &Msg::Put(put).encode(0)) {
+        s.input(
+            Input::Datagram {
+                from: putter,
+                data: d,
+            },
+            now,
+            T,
+        );
+    }
+    assert!(s.busy(), "the put waits for its turn");
+    // What the transport took before it failed (the put's acknowledgement).
+    while s.poll().is_some() {}
+    s.stop();
+    s.start([0x11; 32], now + Duration::from_secs(60));
+    let mut sent = 0;
+    for k in 0..100 {
+        s.tick(
+            now + Duration::from_secs(60) + Duration::from_millis(k),
+            T + 60,
+        );
+        sent += std::iter::from_fn(|| s.poll())
+            .filter(|c| matches!(c, Cmd::Send { to, .. } if *to == putter))
+            .count();
+    }
+    assert_eq!(sent, 0, "the old session's put answered in the new one");
+}
+
+/// review/names finding 7: a `fetch` ask, republished by whoever saw it within the hour its time allows, made the
+/// server it names call the asker back and send the run again, each copy.
+#[test]
+fn a_fetch_ask_is_answered_once() {
+    use super::wire::{AskMode, NameAsk};
+    let mut b = Bitcoin::new(ROOM, 75);
+    let (key, item) = b.title(1, "mine", t(20), &[t(5)], [9; 32]);
+    let id = item.id;
+    let mut s = Server::new(ROOM, cfg(vec![Title { key, item }]), T);
+    let me = [0x10; 32];
+    let now = Instant::now();
+    s.start(me, now);
+    s.synced = true;
+    while s.poll().is_some() {}
+    let ask = NameAsk {
+        key: [0x77; 32],
+        region: 0,
+        time: T,
+        nonce: [5; 16],
+        id,
+        mode: AskMode::Fetch,
+        spread: 0,
+        shown: me[..8].try_into().unwrap(),
+    };
+    let mut calls = 0;
+    for k in 0..3u64 {
+        let at = now + Duration::from_secs(20 * k);
+        s.input(
+            Input::Ask {
+                ask,
+                region: Some(0),
+                via: [k as u8; 16],
+            },
+            at,
+            T + 20 * k,
+        );
+        calls += std::iter::from_fn(|| s.poll())
+            .filter(|c| matches!(c, Cmd::CallBack { .. }))
+            .count();
+    }
+    assert_eq!(calls, 1, "one call back for one ask and its copies");
 }

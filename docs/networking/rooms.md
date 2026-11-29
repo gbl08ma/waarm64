@@ -175,7 +175,7 @@ The user's, or taken with them, 2026-10-18 to 2026-11-18; they bind. Registered 
   nothing versioning the field; accepted while rooms are pre-release), the time and a random nonce, sealed with ChaCha20-Poly1305 to the
   target's own key when the dialer knows it (an X25519 box from an ephemeral key; a name the resolver answered, or
   `known` keys) and with the room's lookup key otherwise; both mix in the lookup key, the tag is the associated
-  data, and both look alike (122 bytes: 32 of an ephemeral key or of random bytes, then the ciphertext, then a 16-byte
+  data, and both look alike (122 bytes: 32 of an ephemeral public key either way, the bare kind's first 12 its nonce, then the ciphertext, then a 16-byte
   MAC over the tag and those bytes under a key of the room's, `lookup::authentic`; the target checks the MAC, then
   tries the seal first). Again after 1 s and 3 s; at 6 s the waiting packets get ICMPv6 address unreachable (type 1, code 3, from the
   room's `::53`), as does anything to that address for 5 s more. At most 64 lookups wait at once (past that, the

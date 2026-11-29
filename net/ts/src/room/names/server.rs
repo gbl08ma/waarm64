@@ -107,8 +107,9 @@ pub const REPLIES_PER_SECOND: usize = 2;
 /// this often at most.
 pub const REPLIES_PER_TAG: usize = 16;
 const REPLIES_PER_TAG_WINDOW: Duration = Duration::from_secs(60);
-/// Asks replied to lately, by nonce and asker key: an ask's rounds share a nonce, and a server in the first round's
-/// share is in the next's too.
+/// Asks replied to (or `fetch`es called back) lately, by nonce and asker key: an ask's rounds share a nonce, and a
+/// server in the first round's share is in the next's too; a copy of one republished later isn't answered again while
+/// it is remembered (~3 minutes at the budgets' most, 6 a second; the hour on a quiet server).
 const REPLIED_KEPT: usize = 1024;
 /// Answers to questions naming one key, a minute (an honest asker asks a question a second at most, and rarely).
 pub const ANSWERS_PER_KEY: usize = 4;
@@ -894,6 +895,12 @@ impl Server {
         // The old session's call backs, to askers of the old key, don't fire on the next one.
         self.deferred.clear();
         (self.round_over, self.round_ok) = (false, false);
+        // The next session's first rounds are its own (review/names-jithost-suspend finding 11: it inherited the failed
+        // ones, the quick ones and the wait of nobody serving), and the puts its peers made are theirs to make again: their
+        // answers would go to keys the next names client doesn't know. What sync brought is verified and kept.
+        (self.failed_rounds, self.quick, self.round_brought) = (0, 0, 0);
+        self.nobody = None;
+        self.puts.clear();
         self.out.stop();
     }
 
@@ -989,7 +996,8 @@ impl Server {
         [
             ask,
             over,
-            self.next_round,
+            // The next question waits for an open one to close (review/names-jithost-suspend finding 4).
+            self.next_round.filter(|_| self.ask.is_none()),
             self.xf.deadline(),
             self.reqs.values().map(|(_, t)| *t).min(),
             (self.askers.values())
@@ -1099,7 +1107,10 @@ impl Server {
         for (_, key, region) in due {
             self.cmds.push_back(Cmd::CallBack { key, region });
         }
-        if self.next_round.is_some_and(|t| t <= now) && self.ask.is_none() {
+        // Nor while the last round's end waits for its verification: the next choice would take that round's verdict
+        // (review/names-jithost-suspend finding 4: a run cut with jobs queued counted as a failed round, and its quick
+        // retry restarted the next round's run).
+        if self.next_round.is_some_and(|t| t <= now) && self.ask.is_none() && !self.round_over {
             self.next_round = None;
             self.start_question(now);
         }
@@ -1114,6 +1125,20 @@ impl Server {
             .collect();
         for (k, id) in late {
             self.failed(k, id);
+        }
+        // An asker's life ends as `asker_room`'s eviction does, never under a run on us or an answer to our open
+        // question: such a one starts a new life (review/names-jithost-suspend finding 5: a server syncing with us
+        // at its tenth minute had its session closed under its run).
+        let protected: Vec<[u8; 32]> = (self.askers.iter())
+            .filter(|(k, a)| {
+                now >= a.since + ASKER_LIFE
+                    && now < a.active + ASKER_IDLE
+                    && (self.syncing(k, now) || self.answers_us(k))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in protected {
+            self.askers.get_mut(&k).unwrap().since = now;
         }
         let idle: Vec<[u8; 32]> = self
             .askers
@@ -1415,14 +1440,10 @@ impl Server {
             // Nor an answer to our open question (their questions crossed), nor a server running its sync on us
             // (review/names findings 5 and 8: servers stay askers for minutes, members come and go, so the longest held
             // was often a server syncing with this one).
-            let syncing = |k: &[u8; 32]| {
-                (self.synced_with.get(k))
-                    .is_some_and(|t| now.saturating_duration_since(*t) < SYNCING_FOR)
-            };
-            let answer =
-                |k: &[u8; 32]| self.ask.as_ref().is_some_and(|a| a.answers.contains_key(k));
             let old = (self.askers.iter())
-                .filter(|(k, _)| !self.runs.contains_key(*k) && !answer(k) && !syncing(k))
+                .filter(|(k, _)| {
+                    !self.runs.contains_key(*k) && !self.answers_us(k) && !self.syncing(k, now)
+                })
                 .min_by_key(|(_, a)| a.since)
                 .map(|(k, _)| *k);
             let Some(old) = old else {
@@ -1432,6 +1453,16 @@ impl Server {
             self.cmds.push_back(Cmd::Forget(old));
         }
         true
+    }
+
+    /// Whether `k` runs its sync on us (a `sync` of its within [`SYNCING_FOR`]).
+    fn syncing(&self, k: &[u8; 32], now: Instant) -> bool {
+        (self.synced_with.get(k)).is_some_and(|t| now.saturating_duration_since(*t) < SYNCING_FOR)
+    }
+
+    /// Whether `k` answered our open question (their questions crossed).
+    fn answers_us(&self, k: &[u8; 32]) -> bool {
+        self.ask.as_ref().is_some_and(|a| a.answers.contains_key(k))
     }
 
     fn hold_asker(&mut self, key: [u8; 32], now: Instant) {
@@ -1491,6 +1522,11 @@ impl Server {
                     return;
                 }
                 let Some(region) = region else { return };
+                // Once a nonce and asker key, as a reply is (review/names finding 7: a copy republished within the hour
+                // its time allows made us call back and send the run again, each time).
+                if self.replied.contains(&(a.nonce, a.key)) {
+                    return;
+                }
                 // A call back, as a question's answer is: from the answers' budget, a key's few a minute.
                 if !room_in(&mut self.answers, ANSWERS_PER_SECOND, now)
                     || !self.key_allows(&a.key, now)
@@ -1500,6 +1536,7 @@ impl Server {
                     return;
                 }
                 self.answers.push_back(now);
+                self.note_replied(&a);
                 self.stats.fetched += 1;
                 self.hold_asker(a.key, now);
                 let params = self.params.clone();
@@ -1591,13 +1628,7 @@ impl Server {
         if self.replied.contains(&(a.nonce, a.key)) || !self.reply_budget(&a.key, now) {
             return;
         }
-        self.replied.insert((a.nonce, a.key));
-        self.replied_order.push_back((a.nonce, a.key));
-        if self.replied_order.len() > REPLIED_KEPT
-            && let Some(old) = self.replied_order.pop_front()
-        {
-            self.replied.remove(&old);
-        }
+        self.note_replied(a);
         let params = self.params.clone();
         let (item, since) = match self.settled(&a.id, unix) {
             Some(h) => (
@@ -1629,6 +1660,17 @@ impl Server {
                 return;
             }
             self.send_reply(a, via, since, item);
+        }
+    }
+
+    /// Ask `a` answered (a reply, or a `fetch`'s call back): its copies aren't, while it is remembered.
+    fn note_replied(&mut self, a: &NameAsk) {
+        self.replied.insert((a.nonce, a.key));
+        self.replied_order.push_back((a.nonce, a.key));
+        if self.replied_order.len() > REPLIED_KEPT
+            && let Some(old) = self.replied_order.pop_front()
+        {
+            self.replied.remove(&old);
         }
     }
 
@@ -1958,7 +2000,8 @@ impl Server {
     }
 
     fn on_sync_answer(&mut self, from: [u8; 32], range: Range, a: SyncAnswer) {
-        let Some(run) = self.runs.get_mut(&from) else {
+        // A failed run descends no further.
+        let Some(run) = self.runs.get_mut(&from).filter(|r| !r.failed) else {
             return;
         };
         match a {
@@ -2048,8 +2091,9 @@ impl Server {
     fn end_run(&mut self, partner: [u8; 32], why: &str) {
         self.log(format!("a sync partner refused: {why}"));
         self.drop_run_reqs(partner);
-        if self.runs.remove(&partner).is_some() {
-            self.round_ok = true;
+        if let Some(run) = self.runs.remove(&partner) {
+            // A breach, or its time: what it brought counts, unless a request of it failed.
+            self.round_ok |= !run.failed;
             if self.runs.is_empty() {
                 self.round_over = true;
             }
@@ -2166,8 +2210,11 @@ impl Server {
             && matches!(r, Req::Sync(_) | Req::Get(true, _))
         {
             if let Some(run) = self.runs.get_mut(&k) {
-                // A partner that doesn't answer: the round with it ends, failed.
+                // A partner that doesn't answer: the run with it ends, failed, once the requests in flight are answered
+                // or time out (review/names-jithost-suspend finding 3: its listed `get`s went on, a few at each
+                // timeout, until the run's time cut it and counted it whole).
                 run.stack.clear();
+                run.gets.clear();
                 run.failed = true;
             }
             self.run_done(k, self.now);

@@ -303,7 +303,8 @@ session when it carries an asker or a run) **or from the servers a member's `fet
 So a server never learns which node asked (not its key, address or name; not its IP address, which only DERP sees),
 and the node's own key carries none of it. A server's names client runs while the room does (again a minute after it
 fails; a stopped server has no deadline meanwhile, so the worker doesn't tick it while the next names client
-connects); a member's (`member.rs`, room.rs `MemberHost`) starts at the guest's first query for a name that isn't a key
+connects, and the next session starts its first rounds afresh, without the old one's puts; what sync brought is
+kept); a member's (`member.rs`, room.rs `MemberHost`) starts at the guest's first query for a name that isn't a key
 and closes after 10 minutes without one. A first lookup asks through the relays at once; "who serves?" and a contest's
 `fetch` wait until its home region is up, so the servers' call backs reach it.
 
@@ -330,9 +331,10 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   its live names (the lowest), has its top `spread` bits zero, once it has synced, within a budget of its own (4 a
   second, apart from the node's call backs and trials, so a flood of questions can't keep the node's own lookups out).
   The hash is over the owner key, not the names client's: an owner key costs a registration, a names client's key
-  nothing. It holds 32 askers at once (one let go after 60 s without a request, or 10 minutes after it came; with every
-  place taken the longest-held makes room, never a sync partner: not its own runs' partners, an answer to its open
-question, or a server whose `sync` came within 15 s, `SYNCING_FOR`). The asker sends `spread` 6 (1/64), then 3 after
+  nothing. It holds 32 askers at once (one let go after 60 s without a request, or 10 minutes after it came, unless it
+  is a sync partner then, which starts a new 10 minutes; with every place taken the longest-held makes room, never a
+  sync partner: not its own runs' partners, an answer to its open question, or a server whose `sync` came within 15 s,
+  `SYNCING_FOR`). The asker sends `spread` 6 (1/64), then 3 after
   0.4 s, then 0 (everyone) after 1 s, and stops at the first round that brings an answer. Measured on the bus (200
   questions, a name a server): one server answers in the third round (176 of 200); twenty in the second (137); 500 in
   the first every time, by 7.6 servers.
@@ -453,8 +455,10 @@ question, or a server whose `sync` came within 15 s, `SYNCING_FOR`). The asker s
   depth 63 or a listing past 64 names it ends; 8,192 `sync`s; as many `get`s as the bound holds names; **4 minutes**
   (`RUN_MAX`), after which the next round starts at once (a breach waits for the round's 5 minutes). A run's requests
   still in flight when it ends go with it (their answers or timeouts never reach the next run with that partner). A
-  request that times out ends its run, failed. A server answers "who serves?" only once its first round is over and
-  verified, or nobody answered it; **a first round whose every run failed** (its partners gone or silent) **or whose
+  request that times out ends its run, failed: nothing more is sent, and the run is over once the requests still in
+  flight are answered or time out (a failed run cut by its time counts as failed too). The next round's question waits
+  for the last round's end, which waits for what it brought to be verified. A server answers "who serves?" only once
+  its first round is over and verified, or nobody answered it; **a first round whose every run failed** (its partners gone or silent) **or whose
   answers all went before the choice doesn't count**: it asks again in 1.5 to 3 s, three times (`FAILED_ROUNDS`), and
   then counts as synced. A changed name is told in
   `have` to this round's servers and those synced with in the last 10 minutes.
@@ -468,7 +472,8 @@ question, or a server whose `sync` came within 15 s, `SYNCING_FOR`). The asker s
   copy came (another after 1 s: `REPLY_SECOND_WAIT`). Replies have **budgets of their own**: 2 a second
   (`REPLIES_PER_SECOND`), 16 a minute under one reply tag (`REPLIES_PER_TAG`), once a nonce and asker key, apart from
   answers and call backs. A `fetch` naming its names key is a call back from the answers' budget, then `items` with
-  the owning chain's whole run (transfer 0). An ask counts the name as asked for.
+  the owning chain's whole run (transfer 0), once a nonce and asker key too (a copy republished within the hour its
+  time allows isn't answered again while the last 1,024 answered asks remember it: ~3 minutes at the budgets' most). An ask counts the name as asked for.
 - **`put`** from anyone (an owner's publisher, a member holding a better chain), checked and settled: answered `taken`
   when the owning chain's last entry and zone are the put's, else `better` with the server's item (a zone refused, by
   the 10 minutes or not beating the one held, is `better` too). Puts wait in their own queue (4 a peer, 64 in all),
@@ -849,7 +854,9 @@ the pretend services of `tests/net/ots-calendar.ts` (`mine(n, time)` puts a bloc
   first lookup with no DERP packet, a contest through sessions, names under the room's name), `agent.rs`'s ops, and
   `the_module_runs_on_production_parameters`. Every draw a test makes (keys, nonces, jitter) comes from a stream seeded
   by its name (`net/ts/src/lib.rs` `fill`), so a failure reproduces alone; `WAARM64_TS_SEED=<any text>` draws another,
-  and a sweep of it (a test a seed, a few thousand seeds) finds the draws a test's bounds can't take.
+  and a sweep of it (a test a seed, a few thousand seeds) finds the draws a test's bounds can't take. WireGuard's own
+  draws (`ts_tunnel`'s handshake ephemerals and session ids, from `rand`) aren't on the stream: they change no
+  control flow (which side calls back goes by node keys, which are), so a room test's handshakes differ in bytes only.
 - **Node** (each named to `node --test`): `tests/room-names.test.ts` (the pretend calendars and explorer, which module
   runs on which parameters, the `self` event's name, the records in IndexedDB in Chromium, swept by room and connection,
   none for an ephemeral connection's own key), `tests/names-agent.test.ts`
@@ -1009,6 +1016,13 @@ Negentropy) is the repair primitive: no parameter to guess, a few round trips.
   and go), and the accept window's eviction forgot keys directly: each cut another server's run (findings 5 and 8).
   With the fixes of findings 1, 2, 4, 5 and 8, `twenty_servers_converge` over 2,100 seeds converged as before: 708,
   1,181 and 211 seeds in 30, 40 and 50 s before, 708, 1,168 and 224 after, none later.
+- **A failed run went on**: a timeout cleared the descent but not the listed `get`s, so each timeout let out the next
+  few, and a silent partner's run lasted to its time cut, which counted it whole (a first round synced with nothing);
+  a cut with verification still queued had its verdict taken by the next question's choice, a failed round, whose
+  quick retry restarted the next run; an asker's 10 minutes closed a syncing server's session under its run; a
+  restarted server kept its failed first rounds (review/names-jithost-suspend findings 3, 4, 5 and 11).
+- **The bare lookup's head was 32 random bytes**, bit 255 set in half of them, where the keyed kind's X25519 key never
+  has it: a relay told the two apart. It is an X25519 public key too (review/names finding 6).
 - **Draws a test left on the system's randomness** (the names clients' keys, Nostr authors, nonces) made one test's run
   differ from the next, alone: the test's seeded stream (`WAARM64_TS_SEED`) now draws them all in the tests.
 - **Transfer ids restarted per peer** let a peer forgotten on one side and met again drop new transfers as done.
