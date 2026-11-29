@@ -178,8 +178,12 @@ reading of the code and the REPORTs, nothing run: a bound to check, its count fi
 Re-ranked after loop 111 by its fresh attribution of the pages session (bench/boot/REPORT.md "PERF loop 111"; the
 shares since are today's, not loop 54's): rows 41, 43, 44 and 42 in that order, rows 41 and 44 sharing one diagnostic core.
 
-**The queue is empty after loop 112** (rows 41-44 closed by their counts): for the supervisor to refill
-(the table's columns: # | Entry | Kind | Notes).
+Refilled after loop 112 (rows 41-44 closed by their counts) from loop 111's attribution: the block interpreter is the
+largest share outside compiled code.
+
+| # | Entry | Kind | Notes |
+|---|---|---|---|
+| 45 | **Next**: Why the pages session's interpreted steps aren't compiled: the interpreted steps (and the dispatches after them) by the block's state when it ran | count | loop 111: the interpreter 18.0% of busy for 3.51% of the steps at 10.6 ns a step against 1.3 compiled, 82% of the 152 M dispatches after it; loop 72 split the steps at members (8.3%) from those at a key with no function (~2 G of 3.85 G) but not further. Count each interpreted step's block by state: below the threshold for good, past it and waiting in the compile queue (and for how long), compiled but not reachable from here (the table behind, a member entered from outside, another regime's key), never compilable (and why), resumed after a helper's mid-block exit; check the REPORTs first (loops 54, 65-69, 72, 74, 89) for any part already counted. A bound a state; propose the build for a state past ~1% (the compile policy was swept in loops 64-69: say what a build would change that those sweeps didn't) |
 
 Not queued: Vulkan's (the VK4 track's, several on NVIDIA), `needs-human` ones (#5, #73-#75, #132, #185), #13 (only if
 FP16 is advertised), #6 (only if a debugged program's speed matters), the page's and demos' (#144, #157, #163, #191,
