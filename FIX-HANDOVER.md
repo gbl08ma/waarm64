@@ -89,41 +89,43 @@ area so that rows of one area share a CI topic script and can share a push tier.
 4. #289 `ci.sh`'s JS step peaking near its memory cap (find what holds the memory; the cap stays).
 
 **Bugs, Medium**
-5. #273 the device worker's `onerror` after ready routed into failed (host-code).
-6. #154 with #268: a desktop demo's lost RENEW (Starting the desktop forever; a template saved before its agent
+5. `review/names` findings 1-5 and 8 (the names servers' runs, rounds and evictions: a `RUN_MAX` cut's stale requests, `deadline()` after `stop()`, one answer syncing with one partner, a failed first round counted as synced, no run when every answer goes, the accept window's eviction skipping `let_go`): each its confirming test first (ci-net.sh).
+6. `review/names` findings 6, 7 and 9 (the two lookup kinds told apart by bit 255, a `fetch` ask replayable for an hour, `ts_tunnel`'s draws outside the seeded stream).
+7. #273 the device worker's `onerror` after ready routed into failed (host-code).
+8. #154 with #268: a desktop demo's lost RENEW (Starting the desktop forever; a template saved before its agent
    renewed it).
-7. #320 the page's own disk, Import changes and transient restores still filling in place.
-8. #299 Alpine's package pins breaking when the live repository drops them.
-9. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes.
-10. #164 the audit of thrown `MsgError`s that are only a cause.
-11. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
+9. #320 the page's own disk, Import changes and transient restores still filling in place.
+10. #299 Alpine's package pins breaking when the live repository drops them.
+11. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes.
+12. #164 the audit of thrown `MsgError`s that are only a cause.
+13. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
 
 **Bugs, Low: the CPU and platform** (ci-jit.sh where the JIT is touched)
-12. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
-13. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
-14. #201 a guest suspend aborted after the devices' suspend.
+14. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
+15. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
+16. #201 a guest suspend aborted after the devices' suspend.
 
 **Bugs, Low: devices, firmware, USB, clipboard, shares**
-15. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
-16. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
-17. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
-18. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
+17. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
+18. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
+19. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
+20. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
 
 **Bugs, Low: machines and disks** (ci-machines.sh)
-19. #32 overlays identifying their base by path and size only.
-20. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
-21. #178 growing a disk's leftovers.
-22. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
-23. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
+21. #32 overlays identifying their base by path and size only.
+22. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
+23. #178 growing a disk's leftovers.
+24. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
+25. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
 
 **Bugs, Low: the network** (ci-net.sh)
-24. #218 `isPrivateRoom` on a public ID shaped like a private one.
-25. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
-26. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
+26. #218 `isPrivateRoom` on a public ID shaped like a private one.
+27. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
+28. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
 
 **Bugs, Low: the page and graphics**
-27. #200 Back from a connection's page.
-28. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
+29. #200 Back from a connection's page.
+30. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
 
 **Not queued** (the kickoff's scope): the `vulkan` issues (VK4), `needs-human` and `upstream` ones (#35, #40, #42,
 #45, #47, #50, #172, #234, #303–#313, #321, #322), the cloud-only #36 and #280, Firefox's #168.
