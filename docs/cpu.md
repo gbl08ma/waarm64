@@ -740,6 +740,17 @@ line) made `ldst_fp::exec`'s result `initializes((0, 1))`, and the loop reads th
   Buildroot at 60, and runs the hot guests at ~1,700-2,600. On the M4 the guest accesses' `ldar`/`stlr` in
   `run` took 0.24% of its cycle samples (with the instruction after); x86_64, where a sequentially consistent store
   is an `xchg`, costs the block interpreter ~3-4% (see "Memory model").
+- **Its speed on a browser's code** (`bench/interp/REPORT.md` "PERF loop 114", Firefox's pages session on the Mac):
+  18.0% of busy time at 10.6 ns an interpreted step, against ~1.9 in `dec_mips` with the same handlers. `hot` is 14.6%
+  (9.6 ns a dispatch, 0.90 dispatches a step: the memory handlers 4.7%, the others ~6.3%, the dispatch head ~1.1%, the
+  chain step ~1.0-1.3%), its entry and exit with `jit::interpret`'s own ~1.8% (190 M calls), decoding 1.44% (11.25 M
+  decodes at ~257 ns, 58% of them re-decodes after the arenas started over: loop 38's 8M a table bought nothing in
+  time), blocks out of their slot 0.85%. No part but the handlers passes ~1%. The 4-5× a dispatch is how cold the
+  blocks are when they run: half the steps are at blocks last entered more than 16 K steps before, a quarter past
+  256 K, so the micro-ops, the slots, the TLB entries and the indirect branch's target are out of the host's L1 and
+  predictors; a micro-benchmark's loop re-enters its blocks within tens of steps. Per-op changes measured on the
+  micro-benchmarks don't reach it; only making that code cheap to run some other way would (a compile tier at
+  ≤~1 µs a block: [jit.md](jit.md) "Compile policy").
 
 ### Tried and not kept
 

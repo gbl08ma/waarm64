@@ -298,7 +298,8 @@ the interpreter's own code.
   after ~300 dispatches: lukewarm code can't be compiled at today's cost, whatever the threshold. The rest is under
   the floor each: waiting in the pending batch 2.6% of the steps (a mean 46 ms by wall time, ≤0.55% of busy time),
   members with no function 2.3% (≤0.54%), resumes inside a block not at its start 2.5% (≤0.46%), the compile worker's
-  delay 0.4% (≤0.07%), the lock skipped at a first miss 0.3%.
+  delay 0.4% (≤0.07%), the lock skipped at a first miss 0.3%. What those steps cost is the interpreter running cold
+  blocks ([cpu.md](cpu.md) "The block interpreter", its speed on a browser's code: PERF loop 114).
 - **A block reports every 16 dispatches (`interp::block::REPORT`) until it has run `warm`, then once at the threshold** (at most 255 at a
   time, a slot's quota; queued blocks every 16 for `BATCH_STEPS`): what a forward region's members need is the
   count up to `warm`, and the batch the crossing. At the floor of 500 it halves the cache's lock acquisitions,

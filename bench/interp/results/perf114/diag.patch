@@ -1,0 +1,651 @@
+diff --git a/core/src/interp/block.rs b/core/src/interp/block.rs
+index e9b1488c..a5bf67a7 100644
+--- a/core/src/interp/block.rs
++++ b/core/src/interp/block.rs
+@@ -28,6 +28,73 @@ use crate::mmu::{Bus, Entry, Flat, Mmu, Slots, TLB_ENTRIES, Use};
+ use core::mem::take;
+ use std::collections::HashMap;
+ 
++/// DIAG (PERF loop 114): the slots of [`Cache::dg`] (`crate::tally::G` on).
++#[cfg(feature = "diag")]
++pub mod dg {
++    pub const ICALL: usize = 0; // jit::interpret calls
++    pub const HOT_LEAN: usize = 1;
++    pub const HOT_RICH: usize = 2;
++    pub const R_STOP: usize = 3;
++    pub const R_SLOW: usize = 4;
++    pub const R_NEXT: usize = 5;
++    pub const R_SWITCH: usize = 6;
++    pub const ENTRY_BLOCKS: usize = 7; // the block interpret starts at
++    pub const CH_SAME: usize = 8; // blocks hot chained into, same page
++    pub const CH_OTHER: usize = 9; // through the instruction TLB
++    pub const CH_COMPILED: usize = 10; // hot stopped before a compiled block
++    pub const CH_SLOTMISS: usize = 11; // hot: the next block not in its slot (NEXT)
++    pub const CH_QUOTA: usize = 12; // hot: the next block due to report (STOP)
++    pub const CH_NOKEY: usize = 13; // hot: no instruction-TLB key (NEXT)
++    pub const CH_REST: usize = 14; // hot: the steps ran out (STOP)
++    pub const IN_JC: usize = 15; // interpret's NEXT path: compiled (stop before it)
++    pub const IN_NOCOUNT: usize = 16; // interpret's NEXT path: count refused (not in the map, or its quota)
++    pub const IN_ENTER: usize = 17; // interpret's NEXT path: the block entered (after count/get)
++    pub const IN_NOKEY: usize = 18;
++    pub const IN_SLOWEND: usize = 19; // the slow path ended the run (exit, steps, no chain)
++    pub const CO_CALLS: usize = 20; // count_out
++    pub const CO_BACK: usize = 21; // count_out put the block back
++    pub const CO_NOMAP: usize = 22;
++    pub const CO_REFUSED: usize = 23; // in the map, empty or its quota used
++    pub const MISS_CALLS: usize = 24; // Cache::miss
++    pub const MISS_MAP: usize = 25; // Cache::miss found it in the map (slot_in)
++    pub const MISS_EMPTY: usize = 26;
++    pub const DECODED: usize = 27;
++    pub const DECODED_EMPTY: usize = 28;
++    pub const REDECODED: usize = 29; // decoded before (the bit set: an approximate set of 2^26 bits)
++    pub const DEC_UOPS: usize = 30; // micro-ops (with constants) decoded
++    pub const CLEARS: usize = 31;
++    pub const CLEARED_KEYS: usize = 32;
++    pub const IC_KEYS: usize = 33;
++    pub const IC_PAGES: usize = 34;
++    pub const EVICT: usize = 35; // slot_in replaced another block
++    pub const EN_SLOT: usize = 36; // the dispatcher's enter: counted in its slot
++    pub const EN_OUT: usize = 37; // counted by count_out (put back)
++    pub const EN_MISS: usize = 38; // to Jit::miss
++    pub const JM_NEW: usize = 39; // Jit::miss decoded it now
++    pub const JM_KNOWN: usize = 40; // Jit::miss: decoded before
++    pub const JM_EMPTY: usize = 41;
++    pub const STRETCHES: usize = 42; // the slow path's runs
++    pub const STRETCH_UOPS: usize = 43;
++    pub const HOT_STEPS: usize = 44; // steps of the prefixes hot entered (chained)
++    pub const ENTRY_STEPS: usize = 45; // steps of interpret's first and NEXT-path blocks
++    pub const EN_JC: usize = 46; // the dispatcher's enter: a jump-cache hit
++    pub const GET_SLOT: usize = 47; // interpret's get: in its slot
++    pub const SLOT_MAPHIT_STEPS: usize = 48; // steps of blocks entered right after a slot_in from the map
++    pub const DECODE_STEPS: usize = 49; // steps of blocks entered at their first run after a decode
++}
++
++/// DIAG (PERF loop 114): the reuse bucket of an entry at `now` of a block last entered at `last` (0: first).
++#[cfg(feature = "diag")]
++#[inline(always)]
++fn rbucket(last: u64, now: u64) -> usize {
++    if last == 0 {
++        0
++    } else {
++        let d = now.saturating_sub(last);
++        (1 + (64 - d.leading_zeros()) as usize).min(31)
++    }
++}
++
+ /// Micro-op kinds. Field use is listed per kind; `x` holds flags packed as
+ /// noted, `imm` a pre-computed immediate.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -1721,6 +1788,10 @@ pub fn hot<B: Fast, const RICH: bool>(
+             // SAFETY: u < end, in the arena.
+             let o = unsafe { &*u };
+             let (d, n, w) = (o.d as u32, o.n as u32, o.w);
++            #[cfg(feature = "diag")]
++            {
++                dec.dk[o.k as usize & 63] += 1;
++            }
+             match o.kind() {
+                 K::Generic => break 'run SLOW,
+                 // Never in the lean copy's blocks ([`Cache::rich`]): the slow path's if so.
+@@ -2494,8 +2565,14 @@ pub fn hot<B: Fast, const RICH: bool>(
+         // The block's prefix ran: on to the next, as `jit::interpret` goes.
+         (pc, u) = (next, end);
+         if rest == 0 {
++            #[cfg(feature = "diag")]
++            {
++                dec.dg[dg::CH_REST] += 1;
++            }
+             break 'run STOP;
+         }
++        #[cfg(feature = "diag")]
++        let same = (next ^ bpc) < 0x1000 && next & 3 == 0;
+         let k = if (next ^ bpc) < 0x1000 && next & 3 == 0 {
+             key & !0xfff | next & 0xffc | key & 3
+         } else if next & 3 == 0
+@@ -2503,21 +2580,47 @@ pub fn hot<B: Fast, const RICH: bool>(
+         {
+             k
+         } else {
++            #[cfg(feature = "diag")]
++            {
++                dec.dg[dg::CH_NOKEY] += 1;
++            }
+             break 'run NEXT;
+         };
+         if compiled(k) {
++            #[cfg(feature = "diag")]
++            {
++                dec.dg[dg::CH_COMPILED] += 1;
++            }
+             r.next = k;
+             break 'run STOP;
+         }
+         let s = &mut dec.slots[slot(k)];
+         if s.key != k {
++            #[cfg(feature = "diag")]
++            {
++                dec.dg[dg::CH_SLOTMISS] += 1;
++            }
+             break 'run NEXT;
+         }
+         if s.hits >= s.quota {
++            #[cfg(feature = "diag")]
++            {
++                dec.dg[dg::CH_QUOTA] += 1;
++            }
+             break 'run STOP;
+         }
+         s.hits += 1;
+         let n = (s.len as u64).min(rest);
++        #[cfg(feature = "diag")]
++        {
++            let now = dec.dnow;
++            let b = rbucket(s.dl, now);
++            s.dl = now;
++            dec.dr[b] += 1;
++            dec.drs[b] += n;
++            dec.dg[if same { dg::CH_SAME } else { dg::CH_OTHER }] += 1;
++            dec.dg[dg::HOT_STEPS] += n;
++        }
+         let other = s.rich != RICH;
+         // SAFETY: a slotted block's micro-ops are in the arena.
+         u = unsafe { arena.add(s.start as usize) };
+@@ -3218,6 +3321,9 @@ struct Slot {
+     hits: u8,
+     /// Whether [`hot`]'s rich copy runs it ([`Known::rich`]).
+     rich: bool,
++    /// DIAG (PERF loop 114): the table's steps at its last entry (0: none since it was decoded).
++    #[cfg(feature = "diag")]
++    dl: u64,
+ }
+ 
+ /// A decoded block in [`Cache`]'s map: where its micro-ops are (start << 6 |
+@@ -3231,6 +3337,8 @@ struct Known {
+     next: u16,
+     hits: u8,
+     quota: u8,
++    #[cfg(feature = "diag")]
++    dl: u64,
+ }
+ 
+ impl Known {
+@@ -3241,6 +3349,8 @@ impl Known {
+             next,
+             hits: 0,
+             quota: 0,
++            #[cfg(feature = "diag")]
++            dl: 0,
+         }
+     }
+ 
+@@ -3267,6 +3377,8 @@ const EMPTY: Slot = Slot {
+     quota: 0,
+     hits: 0,
+     rich: false,
++    #[cfg(feature = "diag")]
++    dl: 0,
+ };
+ 
+ /// A table's decoded blocks, by JIT block key (`jit::Table`): a direct-mapped
+@@ -3304,6 +3416,22 @@ pub struct Cache {
+     /// ones, reused from block to block (no allocation a decode).
+     wide: Vec<Wide>,
+     packed: Vec<Uop>,
++    /// DIAG (PERF loop 114): counts ([`dg`]), dispatches by kind, entries and their steps by reuse bucket, the
++    /// table's steps now (set by `jit::interpret`), and the keys decoded before (a set of bits, hashed).
++    #[cfg(feature = "diag")]
++    pub dg: [u64; 64],
++    #[cfg(feature = "diag")]
++    pub dk: [u64; 64],
++    #[cfg(feature = "diag")]
++    pub dr: [u64; 32],
++    #[cfg(feature = "diag")]
++    pub drs: [u64; 32],
++    #[cfg(feature = "diag")]
++    pub dnow: u64,
++    #[cfg(feature = "diag")]
++    dseen: Vec<u64>,
++    #[cfg(feature = "diag")]
++    din: u64,
+ }
+ 
+ #[inline(always)]
+@@ -3334,7 +3462,48 @@ impl Cache {
+             rescues: 0,
+             wide: Vec::with_capacity(crate::jit::block::CAP),
+             packed: Vec::with_capacity(2 * crate::jit::block::CAP),
++            #[cfg(feature = "diag")]
++            dg: [0; 64],
++            #[cfg(feature = "diag")]
++            dk: [0; 64],
++            #[cfg(feature = "diag")]
++            dr: [0; 32],
++            #[cfg(feature = "diag")]
++            drs: [0; 32],
++            #[cfg(feature = "diag")]
++            dnow: 1,
++            #[cfg(feature = "diag")]
++            dseen: Vec::new(),
++            #[cfg(feature = "diag")]
++            din: u64::MAX,
++        }
++    }
++
++    /// DIAG (PERF loop 114): whether block `key` was the last put in its slot (and forgets it).
++    #[cfg(feature = "diag")]
++    pub fn dtake_in(&mut self, key: u64) -> bool {
++        core::mem::replace(&mut self.din, u64::MAX) == key
++    }
++
++    /// DIAG (PERF loop 114): an entry of block `key` (in its slot) for `n` steps at `dnow`.
++    #[cfg(feature = "diag")]
++    pub fn dreuse(&mut self, key: u64, n: u64) -> usize {
++        let now = self.dnow;
++        let s = &mut self.slots[slot(key)];
++        if s.key != key {
++            return 99;
+         }
++        let b = rbucket(s.dl, now);
++        s.dl = now;
++        self.dr[b] += 1;
++        self.drs[b] += n;
++        b
++    }
++
++    /// DIAG (PERF loop 114): whether block `key` is in its slot.
++    #[cfg(feature = "diag")]
++    pub fn dslotted(&self, key: u64) -> bool {
++        self.slots[slot(key)].key == key
+     }
+ 
+     /// The block at `key` (a JIT block key: its PA and regime bits), decoded
+@@ -3360,6 +3529,25 @@ impl Cache {
+ 
+     #[inline(never)]
+     fn miss(&mut self, key: u64, mem: &Mem) -> Option<(u32, u32)> {
++        #[cfg(feature = "diag")]
++        {
++            self.dg[dg::MISS_CALLS] += 1;
++            match self.map.get(&key) {
++                Some(e) if e.len() == 0 => self.dg[dg::MISS_EMPTY] += 1,
++                Some(_) => self.dg[dg::MISS_MAP] += 1,
++                None => {
++                    if self.dseen.is_empty() {
++                        self.dseen = vec![0; 1 << 20];
++                    }
++                    let h = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 38) as usize;
++                    let (w, b) = (h >> 6, 1u64 << (h & 63));
++                    if self.dseen[w] & b != 0 {
++                        self.dg[dg::REDECODED] += 1;
++                    }
++                    self.dseen[w] |= b;
++                }
++            }
++        }
+         match self.map.get(&key) {
+             Some(e) if e.len() == 0 => return None,
+             Some(_) => {}
+@@ -3397,6 +3585,11 @@ impl Cache {
+                 self.pages_full = self.pages_full.max(self.pages.capacity());
+                 let low = (key & 0xfff) as u16;
+                 let next = self.pages.insert(key >> 12, low).unwrap_or(low);
++                #[cfg(feature = "diag")]
++                {
++                    self.dg[if len == 0 { dg::DECODED_EMPTY } else { dg::DECODED }] += 1;
++                    self.dg[dg::DEC_UOPS] += uops.len() as u64;
++                }
+                 if len == 0 {
+                     self.map.insert(key, Known::new(0, 0, next, false));
+                     self.packed = uops;
+@@ -3435,7 +3628,22 @@ impl Cache {
+         let hits = core::mem::take(&mut e.hits);
+         let quota = core::mem::take(&mut e.quota);
+         let (start, len, rich) = (e.start(), e.len(), e.rich());
++        #[cfg(feature = "diag")]
++        let dl = e.dl;
++        #[cfg(feature = "diag")]
++        {
++            self.din = key;
++        }
+         let old = self.slots[slot(key)];
++        #[cfg(feature = "diag")]
++        {
++            if old.key != u64::MAX && old.key != key {
++                self.dg[dg::EVICT] += 1;
++            }
++            if let Some(e) = self.map.get_mut(&old.key) {
++                e.dl = old.dl;
++            }
++        }
+         if (old.hits != 0 || old.quota != 0)
+             && let Some(e) = self.map.get_mut(&old.key)
+         {
+@@ -3449,6 +3657,8 @@ impl Cache {
+             quota,
+             hits,
+             rich,
++            #[cfg(feature = "diag")]
++            dl,
+         };
+         if self.used.len() < SLOTS / 16 {
+             self.used.push(slot(key) as u32);
+@@ -3485,6 +3695,15 @@ impl Cache {
+     /// quota it had left, it counts on without reporting.
+     #[inline(never)]
+     fn count_out(&mut self, key: u64) -> bool {
++        #[cfg(feature = "diag")]
++        {
++            self.dg[dg::CO_CALLS] += 1;
++            self.dg[match self.map.get(&key) {
++                Some(e) if e.len() != 0 && e.hits < e.quota => dg::CO_BACK,
++                Some(_) => dg::CO_REFUSED,
++                None => dg::CO_NOMAP,
++            }] += 1;
++        }
+         match self.map.get(&key) {
+             Some(e) if e.len() != 0 && e.hits < e.quota => {}
+             _ => return false,
+@@ -3557,8 +3776,16 @@ impl Cache {
+         let Some(mut low) = self.pages.remove(&page) else {
+             return;
+         };
++        #[cfg(feature = "diag")]
++        {
++            self.dg[dg::IC_PAGES] += 1;
++        }
+         loop {
+             let key = page << 12 | low as u64;
++            #[cfg(feature = "diag")]
++            {
++                self.dg[dg::IC_KEYS] += 1;
++            }
+             let next = self.map.remove(&key).expect("a page's key").next;
+             let s = &mut self.slots[slot(key)];
+             if s.key == key {
+@@ -3600,6 +3827,11 @@ impl Cache {
+ 
+     /// Drops every block.
+     pub fn clear(&mut self) {
++        #[cfg(feature = "diag")]
++        {
++            self.dg[dg::CLEARS] += 1;
++            self.dg[dg::CLEARED_KEYS] += self.map.len() as u64;
++        }
+         if self.used.len() < SLOTS / 16 {
+             for &i in &self.used {
+                 self.slots[i as usize] = EMPTY;
+diff --git a/core/src/jit/mod.rs b/core/src/jit/mod.rs
+index 76ee43b0..3bd631a4 100644
+--- a/core/src/jit/mod.rs
++++ b/core/src/jit/mod.rs
+@@ -2103,11 +2103,26 @@ impl Jit {
+     fn enter(&mut self, key: u64, va: u64, mem: &Mem) -> Result<(u32, u32), u32> {
+         let j = self.table.jc[jc_index(key)];
+         if j.key == key {
++            #[cfg(feature = "diag")]
++            {
++                self.table.dec.dg[interp::block::dg::EN_JC] += 1;
++            }
+             return Ok((j.idx, j.len));
+         }
++        #[cfg(feature = "diag")]
++        let was = self.table.dec.dslotted(key);
+         if self.table.dec.count(key) {
++            #[cfg(feature = "diag")]
++            {
++                use interp::block::dg;
++                self.table.dec.dg[if was { dg::EN_SLOT } else { dg::EN_OUT }] += 1;
++            }
+             return Err(0);
+         }
++        #[cfg(feature = "diag")]
++        {
++            self.table.dec.dg[interp::block::dg::EN_MISS] += 1;
++        }
+         self.miss(key, va, mem)
+     }
+ 
+@@ -2130,9 +2145,18 @@ impl Jit {
+         // and its next dispatch asks again. The waits had come to sit behind
+         // a table emitting a module, a millisecond or more.
+         if self.table.dec.empty(key) {
++            #[cfg(feature = "diag")]
++            {
++                self.table.dec.dg[interp::block::dg::JM_EMPTY] += 1;
++            }
+             return Err(1);
+         }
+         let len = self.table.dec.decode(key, mem);
++        #[cfg(feature = "diag")]
++        {
++            use interp::block::dg;
++            self.table.dec.dg[if len.is_some() { dg::JM_NEW } else { dg::JM_KNOWN }] += 1;
++        }
+         if len.is_none()
+             && let Some(&(idx, n)) = self.table.known.get(&key)
+         {
+@@ -2495,6 +2519,16 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+     let vr = unsafe { &mut *v };
+     let jit = vr.jit.cache.as_deref_mut().expect("a JIT vCPU");
+     (vr.jit.jc, vr.jit.hot) = jit.table.ptrs();
++    // DIAG (PERF loop 114): the decoded blocks' tallies, as of the last call.
++    #[cfg(feature = "diag")]
++    {
++        use crate::tally::{G, KD, RB, RS};
++        let d = &jit.table.dec;
++        vr.diag[G..G + 64].copy_from_slice(&d.dg);
++        vr.diag[KD..KD + 64].copy_from_slice(&d.dk);
++        vr.diag[RB..RB + 32].copy_from_slice(&d.dr);
++        vr.diag[RS..RS + 32].copy_from_slice(&d.drs);
++    }
+     // Polled code (parallel SMP) runs on past `n` to a poll, and stops early
+     // when the stop word drops under the steps done (docs/jit.md "Preemption").
+     let polled = jit.table.cfg.polled;
+@@ -2687,19 +2721,57 @@ fn interpret<B: Regime>(
+ ) -> Option<(u64, Option<Exit>)> {
+     use interp::block::{NEXT, SLOW, STOP, SWITCH};
+     let pc = cpu.pc;
++    #[cfg(feature = "diag")]
++    {
++        use interp::block::dg;
++        t.dec.dg[dg::ICALL] += 1;
++        if t.dec.dslotted(key) {
++            t.dec.dg[dg::GET_SLOT] += 1;
++        }
++    }
+     let b = t.dec.get(key, mem)?;
++    #[cfg(feature = "diag")]
++    let n0 = b.len().min(left as usize) as u64;
+     let mut r = interp::block::Run::new(left);
+     r.enter(b, key, pc);
++    #[cfg(feature = "diag")]
++    {
++        use interp::block::dg;
++        t.dec.dnow = t.clock + 1;
++        let fresh = t.dec.dtake_in(key);
++        let bk = t.dec.dreuse(key, n0);
++        t.dec.dg[dg::ENTRY_BLOCKS] += 1;
++        t.dec.dg[dg::ENTRY_STEPS] += n0;
++        if fresh {
++            t.dec.dg[if bk == 0 { dg::DECODE_STEPS } else { dg::SLOT_MAPHIT_STEPS }] += n0;
++        }
++    }
+     // `hot`'s rich copy for the blocks that have a micro-op only it runs (FP
+     // and AdvSIMD), the lean one for the rest: chosen at each block's start.
+     let mut rich = t.dec.rich(key);
+     let res = loop {
++        #[cfg(feature = "diag")]
++        {
++            use interp::block::dg;
++            t.dec.dnow = t.clock + r.done + 1;
++            t.dec.dg[if rich { dg::HOT_RICH } else { dg::HOT_LEAN }] += 1;
++        }
+         let jc = &t.jc;
+         let s = if rich {
+             interp::block::hot::<_, true>(cpu, m, &mut t.dec, |k| jc[jc_index(k)].key == k, &mut r)
+         } else {
+             interp::block::hot::<_, false>(cpu, m, &mut t.dec, |k| jc[jc_index(k)].key == k, &mut r)
+         };
++        #[cfg(feature = "diag")]
++        {
++            use interp::block::dg;
++            t.dec.dg[match s {
++                STOP => dg::R_STOP,
++                SLOW => dg::R_SLOW,
++                NEXT => dg::R_NEXT,
++                _ => dg::R_SWITCH,
++            }] += 1;
++        }
+         match s {
+             STOP => {
+                 *next_key = r.next;
+@@ -2711,10 +2783,20 @@ fn interpret<B: Regime>(
+             }
+             SLOW => {
+                 let (n, u, last) = r.stretch();
++                #[cfg(feature = "diag")]
++                {
++                    use interp::block::dg;
++                    t.dec.dg[dg::STRETCHES] += 1;
++                    t.dec.dg[dg::STRETCH_UOPS] += n as u64;
++                }
+                 let before = r.retired();
+                 let a = t.dec.arena();
+                 let (k, e) = interp::block::run(cpu, m, &a[r.at(a)..], n, r.pc);
+                 if e.is_some() {
++                    #[cfg(feature = "diag")]
++                    {
++                        t.dec.dg[interp::block::dg::IN_SLOWEND] += 1;
++                    }
+                     break (before + k, e);
+                 }
+                 if !last {
+@@ -2724,6 +2806,10 @@ fn interpret<B: Regime>(
+                 // The block's prefix ran: the PC is the next instruction's
+                 // (or a generic one's branch).
+                 if r.done >= left || !u.chains() {
++                    #[cfg(feature = "diag")]
++                    {
++                        t.dec.dg[interp::block::dg::IN_SLOWEND] += 1;
++                    }
+                     break (r.done, None);
+                 }
+             }
+@@ -2736,20 +2822,48 @@ fn interpret<B: Regime>(
+         } else {
+             match m.key(cpu, next) {
+                 Some(k) => k,
+-                None => break (r.done, None),
++                None => {
++                    #[cfg(feature = "diag")]
++                    {
++                        t.dec.dg[interp::block::dg::IN_NOKEY] += 1;
++                    }
++                    break (r.done, None);
++                }
+             }
+         };
+         if t.jc[jc_index(k)].key == k {
++            #[cfg(feature = "diag")]
++            {
++                t.dec.dg[interp::block::dg::IN_JC] += 1;
++            }
+             *next_key = k;
+             break (r.done, None);
+         }
+         if !t.dec.count(k) {
++            #[cfg(feature = "diag")]
++            {
++                t.dec.dg[interp::block::dg::IN_NOCOUNT] += 1;
++            }
+             break (r.done, None);
+         }
+         let Some(b) = t.dec.get(k, mem) else {
+             break (r.done, None);
+         };
++        #[cfg(feature = "diag")]
++        let n0 = b.len().min((left - r.done) as usize) as u64;
+         r.enter(b, k, next);
++        #[cfg(feature = "diag")]
++        {
++            use interp::block::dg;
++            t.dec.dnow = t.clock + r.done + 1;
++            let fresh = t.dec.dtake_in(k);
++            let bk = t.dec.dreuse(k, n0);
++            t.dec.dg[dg::IN_ENTER] += 1;
++            t.dec.dg[dg::ENTRY_STEPS] += n0;
++            if fresh {
++                t.dec.dg[if bk == 0 { dg::DECODE_STEPS } else { dg::SLOT_MAPHIT_STEPS }] += n0;
++            }
++        }
+         rich = t.dec.rich(k);
+     };
+     t.stats.dec_steps += res.0 + res.1.is_some_and(Exit::retired) as u64;
+diff --git a/core/src/tally.rs b/core/src/tally.rs
+index 16a02593..53cd1506 100644
+--- a/core/src/tally.rs
++++ b/core/src/tally.rs
+@@ -9,7 +9,14 @@
+ //! IRQ), and round-robin's timer reprogramming ([`TIMER_SET`]).
+ 
+ /// Words in each table.
+-pub const N: usize = 80;
++pub const N: usize = 272;
++/// PERF loop 114 (temporary): the block interpreter's own work. `G + i` the counts of `interp::block::dg`, `KD + kind`
++/// `hot`'s dispatches by micro-op kind, `RB + bucket` block entries by the table's steps since the block's last entry
++/// (bucket 0: its first since it was put in its slot fresh; `b`: under `2^(b-1)`), `RS + bucket` their steps.
++pub const G: usize = 80;
++pub const KD: usize = 144;
++pub const RB: usize = 208;
++pub const RS: usize = 240;
+ 
+ /// A region's loop back-edge taken (a `br` to the head's `loop`).
+ pub const BACK_EDGE: u32 = 0;
+diff --git a/core/src/vm/parallel.rs b/core/src/vm/parallel.rs
+index b2ca9b63..894cfe84 100644
+--- a/core/src/vm/parallel.rs
++++ b/core/src/vm/parallel.rs
+@@ -1229,5 +1229,9 @@ impl Vm {
+         for (a, &x) in k.diag.iter().zip(&v.diag[..crate::tally::JIT_SLOTS]) {
+             a.store(x, Ordering::Relaxed);
+         }
++        #[cfg(feature = "diag")]
++        for i in crate::tally::G..crate::tally::N {
++            k.diag[i].store(v.diag[i], Ordering::Relaxed);
++        }
+     }
+ }
+diff --git a/web/counters.ts b/web/counters.ts
+index b5a8fd0e..bfb8b37a 100644
+--- a/web/counters.ts
++++ b/web/counters.ts
+@@ -185,6 +185,7 @@ export function stats(n: (i: number) => number) {
+       lockSkipped: n(Counter.JIT_LOCK_SKIPPED),
+       pruneNs: n(Counter.JIT_PRUNE_NS),
+       mapRescues: n(Counter.JIT_MAP_RESCUES),
++      diag: Array.from({ length: 272 }, (_, k) => n(Counter.LEN + k)),
+     },
+     par: {
+       dsbWaits: n(Counter.PAR_DSB_WAITS),
+diff --git a/web/vm.ts b/web/vm.ts
+index 152a702f..9634d5c5 100644
+--- a/web/vm.ts
++++ b/web/vm.ts
+@@ -777,7 +777,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+   const counters = blocks[0];
+   /** Counter `i` summed over the vCPUs' blocks (round-robin counts everything in block 0). */
+   const counter = (i: number) =>
+-    blocks.reduce((sum, b) => sum + Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN), i)), 0);
++    blocks.reduce((sum, b) => sum + Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN + 272), i)), 0);
+   const fbPa = Number(ex.vm_framebuffer(vm));
+   /** The round-robin exit's record (`run`), a view made again once the memory grew (its buffer is a new one). */
+   let exitAt: number | undefined;
+@@ -1082,7 +1082,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
+     deviceIo: () => io,
+     /** The same for each vCPU's own block (parallel mode; round-robin counts everything in vCPU 0's). */
+     cpuStats: () =>
+-      blocks.map((b) => stats((i) => Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN), i)))),
++      blocks.map((b) => stats((i) => Number(Atomics.load(new BigUint64Array(memory.buffer, b, Counter.LEN + 272), i)))),
+     /** The JIT's helper calls by instruction class, most frequent first (ABI 18; empty without a JIT). */
+     helperReport: () => helperReport(ex, memory, ex.vm_cpu(vm, 0)),
+     /**

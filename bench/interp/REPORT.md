@@ -2631,3 +2631,88 @@ failed with each planted bug: the sink not zeroed at `hot`'s return, `Uop::wide`
 through the sink (CMP writing SP), LDP's second register left out of `writes`, the sink and the zero slot one slot.
 (Movk in `writes` passed: `x` is the `Cpu`'s first field, so its unchecked index lands on the sink itself; not a
 rule a kind may rely on.) Steps don't move. `scripts/ci-fast.sh`, `ci.sh` and `ci-jit.sh` passed.
+
+## PERF loop 114: the block interpreter's own cost a step on the pages session, split (2026-11-29)
+
+Queue row 46: PERF loop 111 put the block interpreter at 18.0% of Firefox's pages session's busy time, 10.6 ns an
+interpreted step against 1.3 compiled, and loop 113 found 92% of those steps at blocks no compile policy pays for, so
+what's left is the interpreter's own speed. Split from loop 111's `--prof` logs (no run: `interp-split.mjs`, by the pc
+and inclusive under `jit::interpret`; `hot`'s ticks by offset placed on V8's code for it, `hot-regions.mjs`) and one
+diagnostic session for the counts (`diag.patch` on 65035483, ABI 74: `hot`'s dispatches by kind, its returns and
+chains, the slots, the map, the decodes and re-decodes, and each block entry by the table's steps since that block's
+last entry). M4, macOS 26.6.2, Chrome for Testing 158.0.8127.88, `pages.waarm64snap` (`bench/gpu/ab-mac.sh`, one
+session: 96.9 G steps, 3.40 G interpreted, 2,630 modules). **No part but `hot`'s handlers is past ~1% of busy time,
+and those are the same handlers that run at ~1.9 ns a step in `dec_mips`: on this code each costs ~4-5 times as much,
+because the blocks are cold when they run (half the steps at blocks last entered more than 16 K steps before).
+Nothing built.** Data: `results/perf114/` (README).
+
+**The split** (shares from loop 111's profile, its ~201 busy vCPU-seconds; counts from this session):
+
+| part | % of busy | count | a unit |
+|---|---|---|---|
+| the block interpreter, all of it | 18.0 | 3.40 G steps | 10.6 ns |
+| `hot`, both copies (lean 14.10, rich 0.48) | 14.58 | 3.05 G dispatches (0.90 a step) | 9.6 ns |
+| … the memory handlers (LdO/StO, LDP/STP, Ld/St, SIMD&FP) | 4.74 | 1.11 G | 8.6 ns |
+| … the other handlers (ALU, flags, branches) | ~6.3 | 1.95 G | ~6.5 ns |
+| … the dispatch head and the next micro-op | ~1.1 | 3.05 G | 0.7 ns |
+| … the chain step at a block's end (slot, jump cache, instruction TLB) | ~1.0-1.3 | 503 M chains (410 M in the page) | ~4.6 ns |
+| `hot`'s entry and exit, and `jit::interpret`'s own | ~0.9 + 0.90 | 190 M `hot` calls in 144 M runs | ~19 ns |
+| decoding (`Cache::miss` and its closure, from the dispatcher) | 1.44 | 11.25 M decodes | 257 ns |
+| blocks out of their slot (`count_out`, `slot_in`) | 0.85 | 43.1 M `count_out` calls | ~40 ns |
+| the slow path (`run`, `exec_at_op`, inclusive) | ~0.8 | 21.9 M stretches, 29.9 M micro-ops | loop 52's |
+
+The memory handlers' ticks are stable to the offsets' uncertainty; the small ALU handlers' are not (Chrome 158's
+release build prints no disassembly, and Node 26's code for `hot`, 16,432 bytes, is 48 longer than Chrome's 16,384: a
+kind's share among those moves by up to ~0.8 points with a 16-48-byte shift, the groups by ~0.3). Dispatches by kind:
+LdO 14.0%, AddI64 9.7%, MOV 9.1%, StO 4.8%, STP 4.7%, MovI 4.5%, LDP 4.5%, CBZ 4.3%, Ld 3.9%, SubsR 3.5%, the rest
+under 3% each (`counts/report.txt`).
+
+**Each part's bound**, the whole share its mechanism could remove:
+- *Decoding* ≤1.44%, plus its blocks' trips through `Jit::miss` (12.0 M of its 25.1 M calls are for blocks decoded
+  before, ~0.5%). 6.54 M of the 11.25 M decodes (58%) re-decode a key decoded before: the arenas started over 12 times
+  (each table three times, 9.18 M keys dropped; ICs 0.19 M). All re-decodes gone would be ~0.84% + ~0.28% at most;
+  PERF loop 38 measured the way there: 8M micro-ops a table cut the decodes 24% for 96 MiB more heap and nothing in
+  time. Closed.
+- *Slot misses*: 22.3 M `hot` returns for a next block out of its slot, 24.6 M evictions, 43.1 M `count_out` calls
+  (17.1 M put a block back; 20.0 M for keys not in the map, new or dropped): ≤0.85% + their ~0.2% of re-entries.
+  PERF loop 1's 4× slots were −0.8%, overlapping. Closed.
+- *Leaving `hot` and coming back*: 130 M STOPs (123 M before a compiled block: the round trip with compiled code,
+  which PERF loop 2's dispatcher inside `jit::interpret` didn't shorten), 27.4 M NEXT, 21.9 M SLOW, 10.8 M SWITCH; the
+  re-entries a call-free path could avoid are the last three, ~60 M × 19 ns ≈ 0.57%. Closed.
+- *The chain step* ≤~1.3% (it's where the next block's slot and jump-cache entry are loaded: 4 MiB a table each, both
+  cold for most chains); pre-linked successors were worth 1-1.5% at most on the small guests ("Tried and not kept").
+  Closed.
+- *The dispatch head* ~1.1% (V8's interrupt check, the field loads, the jump table's bounds check: loops 3 and 8).
+- *The handlers*, ~11%: their instructions are `dec_mips`'s.
+
+**The gap to the micro-benchmarks.** `dec_mips` runs the same `hot` at ~515 MIPS (~1.9 ns a step:
+`bench/interp/ab-mac.sh`), Alpine's boot through the block interpreter at ~259 (~3.9 ns a step, 16 cycles and 62
+instructions a step, PERF loop 70); the pages session's `hot` takes 9.6 ns a dispatch, 8.6 a step. The instructions
+a dispatch are the handler's either way: what differs is how cold the block is when it runs. Block entries by the
+table's steps (compiled and interpreted) since that block's last entry:
+
+| since the last entry | of the interpreted steps | cumulative |
+|---|---|---|
+| first entry since its decode | 1.7% | 1.7% |
+| in the same `jit::interpret` call (a loop) | 4.3% | 6.0% |
+| under 128 steps | 3.8% | 9.8% |
+| 128 to 2 K | 18.5% | 28.3% |
+| 2 K to 16 K | 21.6% | 49.9% |
+| 16 K to 256 K | 25.4% | 75.3% |
+| 256 K to 8 M | 18.1% | 93.3% |
+| past 8 M | 6.7% | 100% |
+
+A micro-benchmark's loop re-enters its blocks within tens of steps; here half the steps run at blocks last entered
+more than 16 K steps (~30 µs of the vCPU's other code) before, a quarter past 256 K. So a micro-op's load from the
+32 MiB arena, the block's slot, its guest data's TLB entry and the indirect branch's target are mostly not in the
+host's L1 or its predictors, which the profile shows as ticks on the handlers' first instructions (the indirect
+branch's landing: LdO's +0x10 alone 1.26% of busy) and on the instructions after loads. That's the 4-5× a dispatch,
+and it's the code's shape (lukewarm, run 17-271 times, loop 113), not something a handler's instruction count
+reaches: no per-op change measured on the micro-benchmarks (loops 3, 4, 70) touches it, and making these blocks warm
+means compiling them, which loop 113 found can't pay at today's ~14 µs a block.
+
+**Verdict:** no part past ~1% has a fix in proportion; row 46 closes as a finding (docs/cpu.md "The block
+interpreter", "Its speed"). No new row: what would take a fifth off is a tier that makes lukewarm code cheap to run
+without the interpreter's dispatch, loop 113's ≤~1 µs-a-block compile tier, a design and not a row.
+
+Memory: none (nothing built; the patch is in the results only). The tree is unchanged: no CI (docs and results only).

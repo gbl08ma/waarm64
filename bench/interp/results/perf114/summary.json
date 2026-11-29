@@ -1,0 +1,64 @@
+{
+ "busyVcpuSeconds": 201.0,
+ "steps": 3401248092,
+ "dispatches": 3054484587,
+ "memDispatches": 1107689988,
+ "chains": 502610406,
+ "hotCalls": 190328926,
+ "parts": {
+  "interpreter (loop 111)": {
+   "pctBusy": 18.0,
+   "count": 3401248092,
+   "unit": "steps",
+   "ns": 10.64
+  },
+  "hot, both copies": {
+   "pctBusy": 14.58,
+   "count": 3054484587,
+   "unit": "dispatches",
+   "ns": 9.59
+  },
+  "hot: memory handlers (LdO/StO, Ldp/Stp, Ld/St, Fp)": {
+   "pctBusy": 4.74,
+   "count": 1107689988,
+   "unit": "their dispatches",
+   "ns": 8.6
+  },
+  "hot: the other handlers (ALU, flags, branches), approximate": {
+   "pctBusy": 6.3,
+   "count": 1946794599,
+   "unit": "their dispatches",
+   "ns": 6.5
+  },
+  "hot: the dispatch head and the next micro-op": {
+   "pctBusy": 1.1,
+   "count": 3054484587,
+   "unit": "dispatches",
+   "ns": 0.72
+  },
+  "hot: the chain step at a block end": {
+   "pctBusy": 1.15,
+   "count": 502610406,
+   "unit": "chains",
+   "ns": 4.6
+  },
+  "hot entry and exit + jit::interpret own": {
+   "pctBusy": 1.8,
+   "count": 190328926,
+   "unit": "hot calls",
+   "ns": 19.01
+  },
+  "decoding (Cache::miss and its closure)": {
+   "pctBusy": 1.44,
+   "count": 11250831,
+   "unit": "decodes",
+   "ns": 257.26
+  },
+  "slots out of place (count_out, slot_in)": {
+   "pctBusy": 0.85,
+   "count": 43307655,
+   "unit": "calls",
+   "ns": 39.45
+  }
+ }
+}
