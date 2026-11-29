@@ -183,7 +183,7 @@ largest share outside compiled code.
 
 | # | Entry | Kind | Notes |
 |---|---|---|---|
-| | *The queue is empty after loop 113 (row 45 closed by its counts): refill it before the next loop.* | | |
+| 46 | **Next**: The block interpreter's own cost a step on the pages session (10.6 ns against 1.3 compiled, loop 111), split: decoding a block new to the slots, the block map's lookup and the slot's check, `hot`'s micro-ops by kind, leaving `hot` (the handlers, the exits), the hand-over to the dispatcher | count | loop 113: 92% of the interpreted steps are at blocks below the threshold, ~2.44 G at blocks that never reach it (mostly EL0, run 17-271 times), which no compile policy pays for: what's left is the interpreter's own speed, 18.0% of busy; a fifth off it is ~3.6%. Loop 111's `--prof` logs (bench/boot/results/perf111/prof/logs/) may split it by function without a run; the interpreter's last per-op work on the Mac was bench/interp/REPORT.md "PERF loop 52" and "PERF loop 70" (micro-benchmarks, `dec_mips`), not the pages session's lukewarm code: count how often a step's block was decoded afresh (slot misses, the budget, evictions) against run from its slot, and the cost of each; build for a part past ~1% |
 
 Not queued: Vulkan's (the VK4 track's, several on NVIDIA), `needs-human` ones (#5, #73-#75, #132, #185), #13 (only if
 FP16 is advertised), #6 (only if a debugged program's speed matters), the page's and demos' (#144, #157, #163, #191,
