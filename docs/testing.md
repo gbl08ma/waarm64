@@ -562,7 +562,14 @@ words under it; a check that waits can't poll, and CPU 0 waited until it won the
 sleeping in its DSB, out of the lock. Now each vCPU's table keeps copies of the checked blocks' words and checks a
 block that still matches without the lock (docs/jit.md "Preemption", the checker): 22 runs, 10 missed a bound before
 and 0 after, the `alias` shape's median round trip 6.1 ms before, 61 µs after (worst 271 ms, 72 µs). Every variant runs
-once, no rerun.
+once, no rerun. Under the plain JIT the first shape's timer (`el1-off loop`) came 9.5-17 ms late in 32 of 40 runs
+alone (once 55 ms in ci.sh; in one more run another shape's, 14 ms), the others' under ~1 ms (#328, FIX loop 6): both vCPU workers were out of the core
+~11 ms in their first event-loop turn, waiting for the compile worker's first module, which the worker had posted
+0.1 ms after it got it; the vCPUs' thread spent the time loading undici, Node's source of the `MessageEvent` its
+`port.onmessage` dispatches, at the worker's first message heard that way. The JIT's host listens with
+`on('message')` in Node now (docs/jit.md "The compile worker"): 40 runs, the first shape's timer 8 µs-1.2 ms, median
+~30 µs; the worst shape's 0.9-3.3 ms (the debug interpreter's ~0.9 ms, and in some runs `el1-off chain` up to
+~2 ms: in the core, not measured further).
 The copies' blocks and f1's run 16 times a lap, so CPU 0 waits 200 and 400 laps (compiled by then; the loop calling
 f1 may stay interpreted, which also stops at the lap's end), and CPU 1 records where it took each ping (ELR): with a
 poll only at the lap's check (a forward by-VA link or a host call's return that didn't poll), all 8 land there; the

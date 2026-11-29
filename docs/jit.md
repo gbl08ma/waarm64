@@ -713,7 +713,10 @@ its jump cache and hot words, its helper counts and its counters.
   only now and then (`yieldMs`): if it isn't there yet the host says so, the table parks on it
   (`Table::parked`: not asked again until the vCPU has been out of the core) and the run ends at
   the chunk's end with `BUDGET` short of the budget, on which the vCPU worker goes through its
-  event loop at once. Until then its blocks run in the block interpreter:
+  event loop at once. In Node the host listens with the port's `on('message')`, not `onmessage`: Node builds
+  `onmessage`'s `MessageEvent` from undici, which it loads at the first message a worker hears that way, ~10 ms of
+  the vCPU's thread out of the core at its first module with the guest's clock running on (#328, FIX loop 6;
+  `tests/jit-compile-worker.test.ts` checks no undici is loaded). Until then its blocks run in the block interpreter:
   a table dispatches only to indexes below its `limit` (the end of what it has installed), and
   fills its jump cache only with those; a tier-up's redirect (hot word and jump-cache entry) waits
   for its region in that table (`Table::redirect`). So no vCPU waits on V8 to compile, and none

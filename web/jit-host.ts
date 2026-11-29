@@ -52,15 +52,21 @@ export function jitHost(
   // its cache (four fifths of an install: bench/boot/REPORT.md "M8: the compile worker's modules, posted").
   const received = new Map<number, { module?: WebAssembly.Module; at: number }>();
   if (port) {
-    port.onmessage = (e: MessageEvent<CompiledJob>) => {
+    const heard = (job: CompiledJob) => {
       const now = performance.now();
-      received.set(e.data.seq, { module: e.data.module, at: now });
+      received.set(job.seq, { module: job.module, at: now });
       // A table that doesn't install (a vCPU asleep) keeps nothing alive for long.
       for (const [k, v] of received)
         if (now - v.at > RECEIVED_KEEP_MS || received.size > RECEIVED_MAX) received.delete(k);
         else break;
     };
-    (port as { unref?(): void }).unref?.(); // Node: listening doesn't keep the worker alive
+    // Node's own listener where there is one: Node builds a `MessageEvent` for `onmessage` from undici, which it loads
+    // at the first message a worker hears that way, ~10 ms on the vCPU's thread (its first module's, the guest's clock
+    // running on: #328).
+    const node = port as unknown as { on?(type: 'message', f: (job: CompiledJob) => void): void; unref?(): void };
+    if (node.on) node.on('message', heard);
+    else port.onmessage = (e: MessageEvent<CompiledJob>) => heard(e.data);
+    node.unref?.(); // Node: listening doesn't keep the worker alive
   }
   return {
     bind(core: WebAssembly.Instance) {

@@ -103,3 +103,33 @@ test('compile worker: the delay from emission to ready, and the time busy', () =
   assert.equal(compileStats(block).compiled, 3);
   assert.ok(s.busyMs > 0 && s.busyMs < 10_000);
 });
+
+// A vCPU worker hears the compiled modules through Node's own listener (web/jit-host.ts): Node builds the `MessageEvent`
+// of `onmessage` from undici, which it loads at the worker's first message heard that way, ~10 ms on the vCPU's thread
+// with the guest's clock running on (#328: the first shape's timer in tests/spin.test.ts, 10-12 ms late in most runs).
+test('jit host: a module heard in a Node worker loads no undici', async () => {
+  const { Worker, MessageChannel } = await import('node:worker_threads');
+  const w = new Worker(
+    `const { parentPort } = require('node:worker_threads');
+    parentPort.once('message', async ({ port, url }) => {
+      const { jitHost } = await import(url);
+      const h = jitHost(new WebAssembly.Memory({ initial: 1 }), () => 0, port);
+      h.bind({ exports: { __indirect_function_table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) } });
+      while (h.install(0, 0, 0, 1) === -2) await new Promise((r) => setImmediate(r));
+      parentPort.postMessage(process.moduleLoadList.filter((m) => m.includes('undici')));
+    });`,
+    { eval: true },
+  );
+  try {
+    const { port1, port2 } = new MessageChannel();
+    w.postMessage({ port: port1, url: new URL('../web/jit-host.ts', import.meta.url).href }, [port1]);
+    // (module (func (export "f0")))
+    const f0 = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 7, 6, 1, 2, 0x66, 0x30, 0, 0, 0x0a, 4, 1, 2, 0, 0x0b]);
+    port2.postMessage({ seq: 1, module: new WebAssembly.Module(f0) });
+    const loaded = await new Promise((resolve, reject) => w.once('message', resolve).once('error', reject));
+    assert.deepEqual(loaded, []);
+    port2.close();
+  } finally {
+    await w.terminate();
+  }
+});
