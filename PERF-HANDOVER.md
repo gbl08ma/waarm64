@@ -183,9 +183,9 @@ largest share outside compiled code.
 
 | # | Entry | Kind | Notes |
 |---|---|---|---|
-| — | The queue is empty (row 46 closed by loop 114). | | |
+| 47 | **Next** (the user, 2026-11-29): What compiled code costs a step when it runs rarely: the compile threshold dropped very low for a test run (e.g. 20 for EL0) on one pages session, the per-step cost of compiled lukewarm code counted apart from its compile cost | count | decides whether a cheap compile tier for lukewarm code (below) could pay: if cold compiled code costs ~6-8 ns a step against the interpreter's 10.6, no compiler speed makes it pay and the idea closes as a finding; near 2-3 ns, a fast tier is worth designing (with the compile cost a block it would need, and the wasm memory) |
 
-**Paused after loop 114 (2026-11-29), for the user.** The surveys, the issues and loops 111-114's counts leave no doable
+**Paused after loop 114 (2026-11-29), for the user; resumed for row 47 at the user's request.** The surveys, the issues and loops 111-114's counts leave no doable
 row past the floor. The one lead left is a design, not a row: a compile tier cheap enough for lukewarm code (loops
 113-114: ~2.44 G of the pages session's 3.38 G interpreted steps are at blocks that never reach the threshold, run
 17-271 times, cold in the host's caches at ~9.6 ns a dispatch; today's compile costs ~14 µs a block and pays back after
