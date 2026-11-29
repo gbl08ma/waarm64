@@ -722,8 +722,15 @@ its jump cache and hot words, its helper counts and its counters.
   for its region in that table (`Table::redirect`). So no vCPU waits on V8 to compile, and none
   waits on another's compile of the same bytes (each used to install them together, all four
   stopped for the one compile). The worker keeps a module until its epoch ends or for 30 s (V8's
-  cache holds one only while something does); a table that comes later compiles it itself, and one
-  that has waited a second for the worker (it died, say) does too (`OVERDUE_NS`, counted). Without
+  cache holds one only while something does), and each vCPU's host the modules it hasn't installed for 30 s or
+  the last 4,096 (`RECEIVED_KEEP_MS`, `RECEIVED_MAX`: a vCPU asleep in WFI keeps nothing alive for long); a table
+  that comes later compiles it itself, at once: the host answers a module it let go of (at or below the highest
+  number it pruned) by compiling the bytes, ~0.07-2.3 ms a module by size, a hit in V8's cache while the worker still
+  keeps it (bench/boot/REPORT.md "M8: the compile worker's modules, posted"). It used to answer "not here yet" for
+  those, and a vCPU waking after 30 s parked until the backstop, its new code interpreted for a second
+  (`review/jit-check` finding 4, FIX loop 16). Held past the worker's keep a module would be the only thing keeping
+  its code (~1.2-5.5 times its bytes in Node), so the host keeps no longer. One that has waited a second for the
+  worker (it died, say) is compiled here too (`OVERDUE_NS`, counted). Without
   a worker (`jit_compile` returns 0: round-robin, Node's deterministic runs, `?jit=nocw` on the
   page) a module is ready at once and a table installs it as before. The worker counts
   what it did in a shared block (web/counters.ts `CompileStat`, read by `compileStats()` on the VM): modules,
@@ -1104,10 +1111,11 @@ bytes emitted aren't browser memory:** every factor here is the renderer's, meas
   take compiled blocks too), are each still entered as that key (other tables' jump caches, direct calls compiled
   earlier), so the check passes only when all of them match. That is conservative, as the suffix of a region is: a
   rewrite of words only one of them runs fails the check of the other too. An entry the map had no room for keeps
-  its words until its region goes (`Cache::orphans`). A check that matches takes **no lock** (FIX loop 5, #327): each
+  its words until its region goes (`Cache::orphans`, listed once however often its region is filed again). A check that matches takes **no lock** (FIX loop 5, #327): each
   vCPU's `Jit` keeps what its checks found (`Jit::checked`: the key's words, or that it was dropped since, or
-  stale), dropped when the cache's `drops`, `ivals` or `refiled` move (`refiled`: words added to a key a vCPU
-  had copied, its absence included); only a first check takes the cache's lock and its own check, so a polled loop
+  stale), dropped when the cache's `drops` or `refiled` move (`refiled`: words added to a key a vCPU
+  had copied, its absence included), not at an IC that drops nothing (FIX loop 16: every `IC IVAU` relocked each hot
+  key's next check on every vCPU, `review/worker-end-checker` finding 6); only a first check takes the cache's lock and its own check, so a polled loop
   whose page another vCPU dropped, or a stale block chained to itself, doesn't lock (or count) at every lap. Under
   the lock every check, a wait loop's back-edges among them, kept another vCPU's checks of long blocks waiting, and
   their polls with them, for tens of ms (`spin.c`'s `alias` shape). The copy once missed a key filed again with no

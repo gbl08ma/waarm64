@@ -542,11 +542,18 @@ at EL0 (text pages read-only at both ELs, the rest read-write at both: an EL0-wr
 execute-never). CPU 0 times 8 IPI round trips (SGI 1 there, SGI 2 back) and 8 TLBI VMALLE1IS + DSB ISH a shape, then
 in a quiet second pass CPU 1 its own timer's lateness (with long chunks CPU 0 pings it after 50 ms: nothing but the
 chunk's steps ends a chunk for a timer); last, CPU 1 spins while the host pauses the machine 8 times (the host's words
-at 0x40a0_0000; with no host the guest moves on after 10 ms of the counter). The guest checks only completion (it
+at 0x40a0_0000; the test marks a host present before the guest runs, and the guest then waits for its hello however
+late it comes and prints whether it got it, which the test asserts; with no host it moves on after 10 ms of the counter). The guest checks only completion (it
 runs on the oracles and the deterministic runners too); `tests/spin.test.ts` runs it in parallel under the JIT, and
 JIT-stress and JIT-check (`scripts/ci-jit.sh`), each with the default chunk and with 2^30-step chunks (`vm_set_chunk`), where only a
-setter ends a chunk early: the medians over the 32 shape runs (12 shapes at 3 ELs and MMU settings, the aliases MMU-on only) must be under 1 ms (the worst under 50 ms; typical: a few
-to ~100 µs), the timer's under the JIT with the default chunk, the pauses' median under 5 ms (typical ~0.1 ms). **It runs
+setter ends a chunk early: the medians over the 32 shape runs (12 shapes at 3 ELs and MMU settings, the aliases MMU-on only) must be under 1 ms and each shape's under 5 ms
+(10 under JIT-stress; typical: a few to ~100 µs, the debug interpreter's shape up to ~1.7 ms; a TLBI setter planted out
+for a third of the shapes cost them 3.8-162 ms with long chunks, which the old bounds, a 50 ms worst over the median of
+the shapes, let through on a fast host), the timer's under the JIT with the default chunk, the pauses' median under 5 ms
+(typical ~0.1 ms). Under a JIT, CPU 1 must have run most of its steps compiled (its counters at the stop phase: at
+least 80%, JIT-check with long chunks 10%; the bounds alone pass interpreted, as the block interpreter's run does), so a
+JIT turned off or modules that never install fail it; JIT-stress runs its shapes ~99% interpreted (#334) and is asked
+only for some (FIX loop 16, `review/jit-check` findings 5-7). **It runs
 alone** (`WAARM64_SPIN_TESTS=1`; it skips without it): scripts/ci.sh and the fast lane run it in a step of its own after
 their concurrent files, scripts/ci-jit.sh in its spin step. Its bounds hold only while both vCPU threads have a core:
 an IPI's two legs are busy-waits (CPU 0 in its wait loop, CPU 1 in its shape), and on a host with more runnable threads

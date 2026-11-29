@@ -558,6 +558,7 @@ int main(void) {
   gic_cpu_init(0);
   write_shapes();
   tables();
+  // host[3]: a host is here (tests/spin.test.ts sets it before the guest runs), which says hello in the stop phase.
   volatile u64 *host = (volatile u64 *)HOST;
   host[0] = host[1] = host[2] = 0;
   check(psci(PSCI_CPU_ON, 1, (u64)secondary_start, (u64)(g.stack1 + sizeof g.stack1)) == 0, 2);
@@ -570,9 +571,17 @@ int main(void) {
   // The host's pauses: CPU 1 spins in the loop at EL1.
   start(CMD_STOP, 50);
   __atomic_store_n(&host[0], PHASE_STOP, __ATOMIC_SEQ_CST);
+  // Without a host (the oracles, the other runners) the guest moves on after 10 ms; with one, it waits for the hello
+  // however late it comes (a host's GC, a loaded event loop), so the pauses are timed while CPU 1 spins.
   u64 t = now(), f = sysreg(CNTFRQ_EL0);
-  while (!__atomic_load_n(&host[2], __ATOMIC_SEQ_CST) && now() - t < (host[1] ? 30 * f : f / 100))
+  while (!__atomic_load_n(&host[1], __ATOMIC_SEQ_CST) && now() - t < (host[3] ? 30 * f : f / 100))
     ;
+  u64 hello = __atomic_load_n(&host[1], __ATOMIC_SEQ_CST);
+  t = now();
+  while (hello && !__atomic_load_n(&host[2], __ATOMIC_SEQ_CST) && now() - t < 30 * f)
+    ;
+  // Cleared so a late host sees the phase gone, not one to time.
+  __atomic_store_n(&host[0], 0, __ATOMIC_SEQ_CST);
   stop(CMD_STOP, 51);
   __atomic_store_n(&g.cmd, CMD_END, __ATOMIC_SEQ_CST);
   WAIT(__atomic_load_n(&g.finished, __ATOMIC_SEQ_CST) == CMD_END, 52);
@@ -600,5 +609,6 @@ int main(void) {
 #endif
       uart_puts("\n");
     }
+  uart_puts(hello ? "spin stop hello\n" : "spin stop no hello\n");
   return 0;
 }

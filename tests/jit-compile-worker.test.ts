@@ -133,3 +133,31 @@ test('jit host: a module heard in a Node worker loads no undici', async () => {
     await w.terminate();
   }
 });
+
+// A vCPU's host lets go of the modules it hasn't installed after `RECEIVED_KEEP_MS` or past `RECEIVED_MAX` (a vCPU
+// asleep in WFI on an idle guest): one of those is compiled from its bytes at once, never answered "not here yet",
+// which parked the table until its 1 s backstop (`review/jit-check` finding 4).
+test('jit host: a module let go of is compiled from its bytes, not waited for', async () => {
+  const { MessageChannel } = await import('node:worker_threads');
+  const { jitHost } = await import('../web/jit-host.ts');
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  // (module (func (export "f0")))
+  const f0 = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 7, 6, 1, 2, 0x66, 0x30, 0, 0, 0x0a, 4, 1, 2, 0, 0x0b]);
+  new Uint8Array(memory.buffer).set(f0, 64);
+  const { port1, port2 } = new MessageChannel();
+  const h = jitHost(memory, () => 0, port1 as unknown as MessagePort);
+  h.bind({ exports: { __indirect_function_table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) } } as unknown as WebAssembly.Instance);
+  const module = new WebAssembly.Module(f0);
+  const N = 4098; // past RECEIVED_MAX (4096): the first ones go
+  let heard = 0;
+  const all = new Promise<void>((resolve) => port1.on('message', () => ++heard === N && resolve()));
+  for (let seq = 1; seq <= N; seq++) port2.postMessage({ seq, module });
+  try {
+    await all;
+    assert.equal(h.install(64, f0.length, 0, 1), 1, 'module 1, let go of, compiled from its bytes');
+    assert.equal(h.install(64, f0.length, 1, N), 2, 'the last one, kept');
+    assert.equal(h.install(64, f0.length, 2, N + 1), -2, 'a module not heard yet is waited for');
+  } finally {
+    port1.close();
+  }
+});

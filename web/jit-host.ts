@@ -51,14 +51,20 @@ export function jitHost(
   // skips V8's decoding and validating the bytes again, which `new WebAssembly.Module` does before it finds them in
   // its cache (four fifths of an install: bench/boot/REPORT.md "M8: the compile worker's modules, posted").
   const received = new Map<number, { module?: WebAssembly.Module; at: number }>();
+  // The highest number let go of uninstalled (0: none): the table asks for one at or below it only after it slept past
+  // the keep, and the host compiles its bytes at once (it will never arrive: answering -2 parked the table until the
+  // core's 1 s backstop, its new code interpreted meanwhile).
+  let gone = 0;
   if (port) {
     const heard = (job: CompiledJob) => {
       const now = performance.now();
       received.set(job.seq, { module: job.module, at: now });
       // A table that doesn't install (a vCPU asleep) keeps nothing alive for long.
       for (const [k, v] of received)
-        if (now - v.at > RECEIVED_KEEP_MS || received.size > RECEIVED_MAX) received.delete(k);
-        else break;
+        if (now - v.at > RECEIVED_KEEP_MS || received.size > RECEIVED_MAX) {
+          received.delete(k);
+          gone = k;
+        } else break;
     };
     // Node's own listener where there is one: Node builds a `MessageEvent` for `onmessage` from undici, which it loads
     // at the first message a worker hears that way, ~10 ms on the vCPU's thread (its first module's, the guest's clock
@@ -81,9 +87,9 @@ export function jitHost(
       if (!table) return -1;
       const t0 = performance.now();
       let module: WebAssembly.Module;
-      // The worker's compiled module (seq 0: none, compile the bytes); -2 if it isn't here yet.
+      // The worker's compiled module (seq 0: none, compile the bytes; one let go of: the same); -2 if it isn't here yet.
       const got = seq !== 0 ? received.get(seq >>> 0) : undefined;
-      if (seq !== 0 && !got) return -2;
+      if (seq !== 0 && !got && (gone === 0 || ((seq - gone) | 0) > 0)) return -2;
       if (got?.module) {
         module = got.module;
         for (const k of received.keys()) if (((k - (seq >>> 0)) | 0) <= 0) received.delete(k);

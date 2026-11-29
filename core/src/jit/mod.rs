@@ -1009,11 +1009,13 @@ impl Cache {
         }
         let end = self.ival_base + self.ival_log.len() as u64;
         self.ivals.store(end, Ordering::Relaxed);
-        // `ivals` moved: every vCPU's copies go at its next check.
-        self.copied.clear();
+        // The checker's copies go only with a drop (`drops` moves): an IC on a
+        // page without code changes none of its words.
         if pa == u64::MAX {
+            self.copied.clear();
             self.drop_all();
         } else if let Some(mut keys) = self.pages.take(pa >> 12) {
+            self.copied.clear();
             // With the blocks that chain to them, transitively: their code
             // calls the dropped functions directly.
             let mut gone = Vec::with_capacity(keys.len());
@@ -1631,8 +1633,9 @@ impl Cache {
                     // The module's code calls it at its entry all the same,
                     // checked with its words until its region goes.
                     unfiled.push((m, key));
-                    if let Some(w) = words {
-                        self.add_words(m, key, w);
+                    if let Some(w) = words
+                        && self.add_words(m, key, w)
+                    {
                         self.orphans.entry(key).or_default().push(m);
                     }
                     continue;
@@ -1668,11 +1671,11 @@ impl Cache {
     /// Files the checker's words `(hash, spans)` for a function of region
     /// `head` entered as `key`, beside those of the functions filed under it
     /// already, and moves `refiled` when a vCPU copied what its check of the
-    /// key found ([`Jit::check`]).
-    fn add_words(&mut self, key: u64, head: u64, (hash, spans): (u64, Vec<(u64, u32)>)) {
+    /// key found ([`Jit::check`]); false if they were filed already.
+    fn add_words(&mut self, key: u64, head: u64, (hash, spans): (u64, Vec<(u64, u32)>)) -> bool {
         let w = Words { head, hash, spans };
         match self.spans.get_mut(&key) {
-            Some(ws) if ws.contains(&w) => return,
+            Some(ws) if ws.contains(&w) => return false,
             Some(ws) => ws.push(w),
             None => drop(self.spans.insert(key, vec![w])),
         }
@@ -1680,6 +1683,7 @@ impl Cache {
             self.refiled.fetch_add(1, Ordering::Relaxed);
             self.copied.clear();
         }
+        true
     }
 }
 
@@ -2123,14 +2127,14 @@ pub struct Jit {
     hot_synced: bool,
     /// What the stale-code checker found for the keys this table checked
     /// (`Cache::spans`'s entries copied, or that the key was dropped or
-    /// stale), good while the cache's `drops`, `ivals` and `refiled` are
-    /// still `checked_at`: every check of a block that matches, or that was
+    /// stale), good while the cache's `drops` and `refiled` are still
+    /// `checked_at` (an IC that drops nothing changes no words): every check of a block that matches, or that was
     /// dropped or found stale already, runs without the cache's lock. Under
     /// the lock, a vCPU checking at every entry (a wait loop's back-edge)
     /// took it again before a waiter woke, and another vCPU checking long
     /// blocks waited tens of ms, its polls with it (#327).
     checked: Map<Checked>,
-    checked_at: (u64, u64, u64),
+    checked_at: (u64, u64),
 }
 
 impl Jit {
@@ -2154,7 +2158,7 @@ impl Jit {
             refiled,
             hot_synced: false,
             checked: Map::default(),
-            checked_at: (0, 0, 0),
+            checked_at: (0, 0),
         }
     }
 
@@ -2198,7 +2202,7 @@ impl Jit {
             refiled: self.refiled.clone(),
             hot_synced: false,
             checked: Map::default(),
-            checked_at: (0, 0, 0),
+            checked_at: (0, 0),
         }
     }
 
@@ -2361,7 +2365,6 @@ impl Jit {
     fn check(&mut self, key: u64, mem: &Mem) -> bool {
         let at = (
             self.drops.load(Ordering::Acquire),
-            self.ivals.load(Ordering::Acquire),
             self.refiled.load(Ordering::Acquire),
         );
         if at != self.checked_at {
@@ -4326,9 +4329,12 @@ mod tests {
         mem.write(0x104, 4, 0xd503_203f).unwrap(); // yield
         assert!(!j.check(0x100, &mem) && locks(&j) == n + 1);
         assert_eq!(j.table.stats.stale, 1);
-        // Back as it was, then an IC on another page: the copies are dropped.
+        // Back as it was. An IC on another page keeps the copies; one on
+        // theirs drops them.
         mem.write(0x104, 4, nop as u64).unwrap();
         j.cache.lock().invalidate(0x2000, &mut Stats::default());
+        assert!(j.check(0x110, &mem) && locks(&j) == n + 1);
+        j.cache.lock().invalidate(0x100, &mut Stats::default());
         assert!(j.check(0x110, &mem) && locks(&j) == n + 2);
         assert!(j.check(0x110, &mem) && locks(&j) == n + 2);
     }
@@ -4499,6 +4505,100 @@ mod tests {
         }
         assert!(locks(&j2) <= n + 1, "a stale key's checks took the lock");
         assert_eq!(j2.table.stats.stale, 1, "a stale block counted per lap");
+    }
+
+    /// An IC on a page the cache has no code in changes none of the checker's
+    /// words, so it keeps every vCPU's copies: each IC (a JIT guest's: Debian's
+    /// boot makes 122 k) relocked every hot key's next check on every vCPU
+    /// (`review/worker-end-checker` finding 6).
+    #[test]
+    fn an_ic_on_a_page_without_code_keeps_the_copies() {
+        let (mut ram, mut c) = checking();
+        // SAFETY: `ram` outlives `mem` and is 16-byte aligned.
+        let mem = unsafe { Mem::new(ram.as_mut_ptr().cast(), 0x1000) };
+        let s = &mut Stats::default();
+        c.info(0x100, || 4).queued = true;
+        c.file(
+            &[nops(&[0x100])],
+            &[4],
+            vec![vec![]],
+            vec![vec![]],
+            100,
+            0,
+            s,
+        );
+        let mut j = Jit::new(c);
+        let mut j2 = j.join();
+        assert!(j2.check(0x100, &mem), "copied");
+        j.invalidate(0x5000);
+        let n = j2.table.stats.locks;
+        for _ in 0..2 {
+            assert!(j2.check(0x100, &mem));
+        }
+        assert_eq!(
+            j2.table.stats.locks, n,
+            "an IC elsewhere relocked the check"
+        );
+        // Still known as copied: a filing after it reaches the copy.
+        j.cache.lock().file(
+            &[nops(&[0x100, 0x110])],
+            &[8],
+            vec![vec![]],
+            vec![vec![]],
+            101,
+            0,
+            s,
+        );
+        mem.write(0x114, 4, YIELD).unwrap();
+        assert!(!j2.check(0x100, &mem), "the region's member rewritten");
+        // An IC that drops the key reaches the copy too.
+        j.invalidate(0x100);
+        let n = j2.table.stats.locks;
+        for _ in 0..2 {
+            assert!(j2.check(0x100, &mem), "dropped: passes");
+        }
+        assert_eq!(j2.table.stats.locks, n + 1, "the drop's check locks once");
+    }
+
+    /// A region filed again with no drop (a tier-up re-files its head) lists
+    /// its entry not filed once among the head's orphans
+    /// (`review/worker-end-checker` finding 8).
+    #[test]
+    fn a_region_filed_again_lists_its_orphan_once() {
+        let mut c = Cache::new(Config {
+            check: true,
+            ..Config::DEFAULT
+        });
+        let s = &mut Stats::default();
+        let (head, m) = (0x4000_0000u64, 0x4000_0040u64);
+        c.info(head, || 4).queued = true;
+        let mut k = 0u64;
+        at_the_bound(&mut c, s, &mut k);
+        let block = |key: u64| block::Block {
+            key,
+            va: key,
+            words: vec![0xd503_201f; 4], // NOPs
+        };
+        let region = || block::Region {
+            blocks: vec![block(head), block(m)],
+            tier: None,
+            returns: vec![],
+            follows: vec![],
+        };
+        for idx in [100, 200] {
+            c.file(
+                &[region()],
+                &[8],
+                vec![vec![]],
+                vec![vec![(m, 1, 4)]],
+                idx,
+                0,
+                s,
+            );
+            assert!(!c.map.contains_key(&m), "no room for the entry");
+        }
+        assert_eq!(c.orphans[&head], [m]);
+        assert_eq!(c.spans[&m].len(), 1);
     }
 
     /// A table below [`MAP_BUCKETS`] full at the same count grows to them,
