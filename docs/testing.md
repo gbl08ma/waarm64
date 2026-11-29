@@ -1058,6 +1058,13 @@ together by the task they came in, not by milliseconds apart; the clipboard's RE
 wait. An effect that goes through the thread pool (crypto's hashes: the clipboard's read-back of a written image) is
 waited on too, never given a fixed `quiet()`.
 
+On the page, `loading` isn't live: a test that goes on to check a machine runs (`document.body.dataset.state` read
+once as `booting` or `running`) waits for `booting` or `running` first, not for `loading` too. `tests/page-modal.test.ts`'s
+Start in a new tab read `loading` once in `scripts/ci.sh` ([#329](https://github.com/gbl08ma/waarm64/issues/329)):
+the host's load stretches the load (the core's compile, the firmware's and the kernel's fetches: ~0.3 s alone, ~4 s
+with 12 copies of the test at once) more than the page's clicks, and delaying the guest's images by 8 s
+(`context.route`) failed the old wait every time.
+
 ## A test file that never ends
 
 `node --test`'s spec reporter prints a file's results only when the file's process ends (only the first file's stream as they come),

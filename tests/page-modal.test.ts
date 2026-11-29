@@ -753,7 +753,9 @@ test("another machine's Start while one runs in this tab: a menu, In this tab or
   assert.equal(await m.locator('[data-action=open]').textContent(), t('machines:MachinePane.open'));
   assert.equal(await m.locator('[data-action=start-menu]').count(), 0, 'no menu');
   await m.locator('[data-action=open]').click();
-  await page.waitForFunction(() => ['loading', 'booting', 'running'].includes(document.body.dataset.state!), null, { timeout: 30_000 });
+  // Booting or running before the other machine's Start, not `loading` (#329): a load slowed by the host's load
+  // was still loading when the check after In a new tab read it.
+  await page.waitForFunction(() => ['booting', 'running'].includes(document.body.dataset.state!), null, { timeout: 30_000 });
   await openHome(page);
   const first = await m.getAttribute('data-selected');
   await newEmptyMachine(page);
@@ -768,7 +770,8 @@ test("another machine's Start while one runs in this tab: a menu, In this tab or
   const q = new URL(tab.url()).searchParams;
   assert.deepEqual([q.get('m'), q.get('view')], [other, 'terminal']);
   assert.equal(await menu.getAttribute('open'), null, 'the menu closed');
-  assert.ok(['booting', 'running'].includes((await page.evaluate(() => document.body.dataset.state))!), 'this tab runs on');
+  const here = await page.evaluate(() => document.body.dataset.state);
+  assert.ok(['booting', 'running'].includes(here!), `this tab runs on: its state is ${here}`);
   // In the new tab, the first machine runs in another: no Start, a disabled button that says so.
   await openHome(tab);
   await modal(tab).locator(`nav [data-machine="${first}"]`).click();
