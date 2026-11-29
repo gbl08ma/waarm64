@@ -482,7 +482,13 @@ the M4 wins. Left out
 of the HVF build: two `gicv3` checks that are ours and QEMU's but not Apple's
 (`ID_AA64PFR0_EL1.GIC`, `GICR_ICFGR0`: [platform.md](platform.md) "The GIC"), and `smp`'s second
 CPU_ON (QEMU's PSCI races it against the target's start: another answer ~1 in 5 under hvf; TCG failed
-its check 4 once in 6 runs on a loaded VM, M8 loop 1). Tests mustn't rely on
+its check 4 once in 6 runs on a loaded VM, M8 loop 1). **A wait for an interrupt checks its condition with IRQs
+masked** and unmasks them only around its WFI (which ends on a pending IRQ, masked or not; `smp.c`, `rx.c`): checked
+unmasked, an IRQ taken after the check's loads returns onto the WFI, and if it was the CPU's last one the test sleeps
+until its runner's bound. The parallel runs through snapshots reach that window most: a restored vCPU takes what is
+pending at its first step, at whatever PC its last stretch ended, and under load its thread starts after the others
+have raised everything ([#290](https://github.com/gbl08ma/waarm64/issues/290): `smp: exit 5` at its 60 s bound
+under `scripts/ci.sh` twice, until smp.c checked masked). Tests mustn't rely on
 UNKNOWN or IMPLEMENTATION DEFINED reset values and must pick addresses unmapped on `virt` too (its
 flash covers `0x0`–`0x0800_0000`). **Rebuild all of them together** when one changes (different clangs build different bytes;
 they were last rebuilt together on the M4 VM in M8 loop 8, when only `timer.bin` changed and the others came out identical).
