@@ -1,2 +1,0 @@
-KEEP=false: 50 of 50 getDirectory() calls never settled (155.0.8059.84)
-KEEP=true: 0 of 50 getDirectory() calls never settled (155.0.8059.84)
