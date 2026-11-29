@@ -768,7 +768,10 @@ test("another machine's Start while one runs in this tab: a menu, In this tab or
   const q = new URL(tab.url()).searchParams;
   assert.deepEqual([q.get('m'), q.get('view')], [other, 'terminal']);
   assert.equal(await menu.getAttribute('open'), null, 'the menu closed');
-  assert.ok(['booting', 'running'].includes((await page.evaluate(() => document.body.dataset.state))!), 'this tab runs on');
+  // A one-off failure under ci.sh load left `state` neither booting nor running. Keep the
+  // observed value in the message so a future failure says what the page actually had.
+  const state = await page.evaluate(() => document.body.dataset.state);
+  assert.ok(['booting', 'running'].includes(state!), `this tab runs on (state was ${state ?? 'unset'})`);
   // In the new tab, the first machine runs in another: no Start, a disabled button that says so.
   await openHome(tab);
   await modal(tab).locator(`nav [data-machine="${first}"]`).click();
