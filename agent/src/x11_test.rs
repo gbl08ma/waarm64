@@ -2,6 +2,7 @@
 //! makes one), xclip as the guest's programs, the test as the page (frames over the socketpair, as in src/sway_test.rs).
 //! Skipped (saying so) where Xvfb, xauth or xclip isn't installed; the dev VM has them (docs/devenv.md).
 
+use crate::TestDir;
 use crate::clip::{HTML, PNG, TEXT};
 use crate::frame::{self, ack};
 use crate::session::{self, Jobs, Where};
@@ -56,9 +57,9 @@ impl Xvfb {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let auth = dir.join("Xauthority");
-        // A display number nobody holds (its lock file), from the pid so that parallel tests differ.
+        // A display number nobody holds (see `free`), from the pid so that parallel tests differ.
         let mut n = 100 + (std::process::id() % 400) * 2 + name.len() as u32 % 2;
-        while std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists() {
+        while !free(n) {
             n += 1;
         }
         let cookie: String = (0..16)
@@ -113,7 +114,7 @@ impl Xvfb {
         };
         let end = Instant::now() + Duration::from_secs(20);
         // Up once its socket is there (its listen follows at once).
-        while !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists() {
+        while !Path::new(&socket(n)).exists() {
             assert!(
                 Instant::now() < end,
                 "Xvfb didn't start: {}",
@@ -201,10 +202,61 @@ impl Xvfb {
     }
 }
 
-impl Drop for Xvfb {
-    fn drop(&mut self) {
+/// Display `n`'s lock file and socket (the X server makes both and removes them at its end, unless it's killed).
+fn lock(n: u32) -> String {
+    format!("/tmp/.X{n}-lock")
+}
+fn socket(n: u32) -> String {
+    format!("{}/X{n}", session::X11_DIR)
+}
+
+/// The pid in display `n`'s lock (the X server writes it there, `%10d\n`); None without one, or while it's written.
+fn locked_by(n: u32) -> Option<i32> {
+    std::fs::read_to_string(lock(n)).ok()?.trim().parse().ok()
+}
+
+/// Whether display `n` is free: no lock nor socket, or a stale lock (its pid no process's, as the X server itself judges a
+/// lock), which goes with its socket so that the socket `start_with` waits for is the new server's.
+fn free(n: u32) -> bool {
+    let (lock, socket) = (lock(n), socket(n));
+    if !Path::new(&lock).exists() {
+        return !Path::new(&socket).exists();
+    }
+    let gone = locked_by(n)
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|p| rustix::process::test_kill_process(p) == Err(rustix::io::Errno::SRCH));
+    if gone {
+        let _ = std::fs::remove_file(&lock);
+        let _ = std::fs::remove_file(&socket);
+    }
+    gone
+}
+
+impl Xvfb {
+    /// The server stopped as its user's session ends it (SIGTERM: it removes its lock and socket), waited for; killed
+    /// if it doesn't end in 5 s, its lock and socket then removed here (still its own: its pid in the lock).
+    fn stop(&mut self) {
+        if let Ok(None) = self.server.try_wait() {
+            if let Some(p) = rustix::process::Pid::from_raw(self.server.id() as i32) {
+                let _ = rustix::process::kill_process(p, rustix::process::Signal::TERM);
+            }
+            let end = Instant::now() + Duration::from_secs(5);
+            while matches!(self.server.try_wait(), Ok(None)) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let _ = self.server.kill();
         let _ = self.server.wait();
+        if locked_by(self.n) == Some(self.server.id() as i32) {
+            let _ = std::fs::remove_file(lock(self.n));
+            let _ = std::fs::remove_file(socket(self.n));
+        }
+    }
+}
+
+impl Drop for Xvfb {
+    fn drop(&mut self) {
+        self.stop();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -216,13 +268,11 @@ fn text(n: usize) -> Vec<u8> {
 }
 
 /// The page's end and the child on a thread, at `at`; a runtime directory of the test's own (no compositor in it).
-fn child(at: impl FnOnce(&Path) -> Where, name: &str) -> (Page, Served, PathBuf) {
-    let runtime = std::env::temp_dir().join(format!(
+fn child(at: impl FnOnce(&Path) -> Where, name: &str) -> (Page, Served, TestDir) {
+    let runtime = TestDir::new(&format!(
         "waarm64-agent-x11run-{name}-{}",
         std::process::id()
     ));
-    let _ = std::fs::remove_dir_all(&runtime);
-    std::fs::create_dir(&runtime).unwrap();
     let (mine, theirs) = socketpair(
         AddressFamily::UNIX,
         SocketType::STREAM,
@@ -332,7 +382,7 @@ fn shares_the_x_servers_clipboard_both_ways() {
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let x = Xvfb::start("both");
-    let (mut page, child, runtime) = child(|r| x.at(r), "both");
+    let (mut page, child, _runtime) = child(|r| x.at(r), "both");
     assert!(
         page.next(frame::SESSION, 5000).is_some(),
         "SESSION once on the X server"
@@ -480,7 +530,6 @@ fn shares_the_x_servers_clipboard_both_ways() {
     );
     drop(page);
     assert_eq!(child.join().unwrap(), Ok("session: the parent is gone"));
-    let _ = std::fs::remove_dir_all(&runtime);
 }
 
 fn session_chunk() -> usize {
@@ -496,10 +545,7 @@ fn a_compositor_without_data_control_gives_way_to_x11() {
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let x = Xvfb::start("nodc");
-    let runtime =
-        std::env::temp_dir().join(format!("waarm64-agent-x11run-nodc-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&runtime);
-    std::fs::create_dir(&runtime).unwrap();
+    let runtime = TestDir::new(&format!("waarm64-agent-x11run-nodc-{}", std::process::id()));
     let listener = std::os::unix::net::UnixListener::bind(runtime.join("wayland-0")).unwrap();
     // The compositor: get_registry (new_id 2) and sync (new_id 3) come; the callback's done, and nothing else.
     let compositor = std::thread::spawn(move || {
@@ -552,7 +598,6 @@ fn a_compositor_without_data_control_gives_way_to_x11() {
     assert_eq!(child.join().unwrap(), Ok("session: the parent is gone"));
     drop(x);
     let _ = compositor.join();
-    let _ = std::fs::remove_dir_all(&runtime);
 }
 
 /// A raw X client of the test's own: the guest's other programs where xclip can't play them (an owner that never
@@ -756,7 +801,7 @@ fn owners_that_never_answer_hold_nothing_for_long() {
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let x = Xvfb::start("silent");
-    let (mut page, child, runtime) = child(|r| x.at(r), "silent");
+    let (mut page, child, _runtime) = child(|r| x.at(r), "silent");
     assert!(page.next(frame::SESSION, 5000).is_some());
     let asked = |e: &[u8]| e[0] & 0x7f == SELECTION_REQUEST;
     // Seven owners in turn (more than the conversions' slots) take the clipboard, get the agent's TARGETS and exit
@@ -789,7 +834,6 @@ fn owners_that_never_answer_hold_nothing_for_long() {
     assert_eq!(inline.as_deref(), Some(&b"and after"[..]));
     drop(page);
     assert_eq!(child.join().unwrap(), Ok("session: the parent is gone"));
-    let _ = std::fs::remove_dir_all(&runtime);
 }
 
 /// xclip pasting in the background: its exit code (None: killed) and output once it ends.
@@ -814,7 +858,7 @@ fn a_failed_host_transfer_is_refused_not_pasted_empty() {
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let x = Xvfb::start("refuse");
-    let (mut page, child, runtime) = child(|r| x.at(r), "refuse");
+    let (mut page, child, _runtime) = child(|r| x.at(r), "refuse");
     assert!(page.next(frame::SESSION, 5000).is_some());
     let t = text(5000);
     host_offer(&mut page, 3, vec![(TEXT, t.len() as u32)], None);
@@ -849,7 +893,6 @@ fn a_failed_host_transfer_is_refused_not_pasted_empty() {
     );
     drop(page);
     assert_eq!(child.join().unwrap(), Ok("session: the parent is gone"));
-    let _ = std::fs::remove_dir_all(&runtime);
 }
 
 #[test]
@@ -859,7 +902,7 @@ fn two_incr_transfers_to_one_window_both_end() {
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let x = Xvfb::start("twoincr");
-    let (mut page, child, runtime) = child(|r| x.at(r), "twoincr");
+    let (mut page, child, _runtime) = child(|r| x.at(r), "twoincr");
     assert!(page.next(frame::SESSION, 5000).is_some());
     // Past the threshold (the server's largest request, 256 KiB): by INCR; small enough that the agent holds it all
     // before the requestor takes a chunk (the page answers both requests first).
@@ -894,7 +937,6 @@ fn two_incr_transfers_to_one_window_both_end() {
     assert!(b == t, "B: {} bytes of {}", b.len(), t.len());
     drop(page);
     assert_eq!(child.join().unwrap(), Ok("session: the parent is gone"));
-    let _ = std::fs::remove_dir_all(&runtime);
 }
 
 impl Xvfb {
@@ -1006,8 +1048,7 @@ fn says_when_an_x11_session_is_up_and_when_it_goes() {
         Some(&[frame::desktop::X11][..]),
         "up once the server took us"
     );
-    let _ = x.server.kill();
-    let _ = x.server.wait();
+    x.stop();
     assert_eq!(
         page.next(frame::DESKTOP, 5000).as_deref(),
         Some(&[frame::desktop::NONE][..]),
@@ -1023,10 +1064,7 @@ fn says_when_an_x11_session_is_up_and_when_it_goes() {
 #[test]
 fn a_server_that_fails_the_setup_is_not_reconnected_in_a_loop() {
     use std::os::unix::net::UnixListener;
-    let dir =
-        std::env::temp_dir().join(format!("waarm64-agent-x11-failing-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir(&dir).unwrap();
+    let dir = TestDir::new(&format!("waarm64-agent-x11-failing-{}", std::process::id()));
     let listener = UnixListener::bind(dir.join("X7")).unwrap();
     listener.set_nonblocking(true).unwrap();
     let w = Where {
@@ -1040,7 +1078,7 @@ fn a_server_that_fails_the_setup_is_not_reconnected_in_a_loop() {
             keymap: false,
         },
     };
-    let (page, child, runtime) = child(
+    let (page, child, _runtime) = child(
         |r| Where {
             runtime: r.to_str().unwrap().to_owned(),
             ..w
@@ -1081,11 +1119,45 @@ fn a_server_that_fails_the_setup_is_not_reconnected_in_a_loop() {
     }
     drop(page);
     let _ = child.join();
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&runtime);
     assert!(accepted >= 1, "the child connected");
     assert!(
         accepted <= 12,
         "{accepted} connections in 1.5 s: reconnected in a loop"
     );
+}
+
+/// A test that fails leaves nothing in /tmp (a RAM tmpfs on the dev VM; #332): the X server's lock and socket, its
+/// directory and the child's runtime directory all go as the failure unwinds.
+#[test]
+fn a_failed_test_leaves_no_display_or_directory_behind() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let made = std::sync::Mutex::new(None);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let x = Xvfb::start("fails");
+        let (mut page, _served, runtime) = child(|r| x.at(r), "fails");
+        assert!(
+            page.next(frame::SESSION, 5000).is_some(),
+            "SESSION once on the X server"
+        );
+        *made.lock().unwrap() = Some((x.n, x.dir.clone(), runtime.to_path_buf()));
+        panic!("the test fails (on purpose)");
+    }));
+    assert!(failed.is_err());
+    let (n, dir, runtime) = made
+        .into_inner()
+        .unwrap()
+        .expect("the server and the child were up");
+    let left: Vec<String> = [
+        lock(n),
+        socket(n),
+        dir.display().to_string(),
+        runtime.display().to_string(),
+    ]
+    .into_iter()
+    .filter(|p| Path::new(p).exists())
+    .collect();
+    assert!(left.is_empty(), "left in /tmp: {left:?}");
 }

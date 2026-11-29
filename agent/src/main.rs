@@ -58,6 +58,36 @@ pub(crate) fn skipped_in_cloud(test: &str) -> bool {
     }
     skip
 }
+
+/// A directory of a test's own in the temporary directory (`/tmp`, a RAM tmpfs on the dev VM), made empty and removed
+/// when the guard goes: at the test's end, or when it fails (the panic's unwinding drops it).
+#[cfg(test)]
+pub(crate) struct TestDir(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl TestDir {
+    pub(crate) fn new(name: &str) -> TestDir {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TestDir(dir)
+    }
+}
+
+#[cfg(test)]
+impl core::ops::Deref for TestDir {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 mod session;
 #[cfg(test)]
 mod sway_test;

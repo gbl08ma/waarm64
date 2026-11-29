@@ -256,12 +256,9 @@ mod tests {
     }
 
     /// The console's files in a directory of the test's (a console of 2 rows and 3 columns): vcsu's cells (or none),
-    /// vcs's bytes.
-    fn files(name: &str, vcsu: Option<&[u32]>, vcs: &[u8]) -> Paths {
-        let dir =
-            std::env::temp_dir().join(format!("waarm64-screen-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    /// vcs's bytes; the directory's guard with them (it goes at the test's end, or its failure).
+    fn files(name: &str, vcsu: Option<&[u32]>, vcs: &[u8]) -> (Paths, crate::TestDir) {
+        let dir = crate::TestDir::new(&format!("waarm64-screen-{}-{name}", std::process::id()));
         if let Some(u) = vcsu {
             std::fs::write(
                 dir.join("vcsu"),
@@ -271,20 +268,21 @@ mod tests {
         }
         std::fs::write(dir.join("vcs"), vcs).unwrap();
         let at = |f: &str| dir.join(f).to_str().unwrap().to_owned();
-        Paths {
+        let p = Paths {
             tty: at("tty0"),
             vcsu: at("vcsu"),
             vcs: at("vcs"),
             console: two_by_three,
-        }
+        };
+        (p, dir)
     }
 
     #[test]
     fn copied_reads_the_screen_or_says_why_not() {
-        let mut p = files("unicode", Some(&cells(&["ab", "☃"], 3)), b"");
+        let (mut p, _pd) = files("unicode", Some(&cells(&["ab", "☃"], 3)), b"");
         assert_eq!(copied(&p), [&[status::OK][..], "ab\n☃".as_bytes()].concat());
         // Without vcsu (not in UTF-8 mode, or an old kernel): vcs's bytes.
-        let mut q = files("bytes", None, b"hi \xC4  ");
+        let (mut q, _qd) = files("bytes", None, b"hi \xC4  ");
         assert_eq!(
             copied(&q),
             [&[status::OK][..], "hi\n\u{FFFD}".as_bytes()].concat()
