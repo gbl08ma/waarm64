@@ -477,7 +477,7 @@
   },
   "device-host.fault": {
     "message": "One of the machine's devices failed",
-    "note": "Error headline in the message bar (under the toolbar) while the machine runs, when a device's emulation hit an unexpected error outside the guest's requests (a bug: sound, input, a disk's background work); what it means is the cause under it (machine:device-host.fault.cause); the error itself is the detail under that."
+    "note": "Error headline in the message bar (under the toolbar) while the machine runs, when a device's emulation hit an unexpected error outside the guest's requests (a bug: sound, input, a disk's background work; or the devices never told that the machine runs again after a pause, their message lost); what it means is the cause under it (machine:device-host.fault.cause); the error itself is the detail under that."
   },
   "device-host.fault.cause": {
     "message": "The machine runs on, but that device may not work again until the machine is restarted.",

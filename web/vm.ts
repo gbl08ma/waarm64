@@ -50,7 +50,7 @@ import {
 } from './core.ts';
 import { Counter, helperReport, stats } from './counters.ts';
 import { coordinator } from './coordinator.ts';
-import { deviceHost, usbHost, type DeviceNotice } from './device-host.ts';
+import { deviceFault, deviceHost, usbHost, type DeviceNotice } from './device-host.ts';
 import type { WarmWorkers } from './warm-workers.ts';
 import type { CloseOptions, Ending } from './worker-end.ts';
 export { HEAP_FLOOR, MAX_MEMORY0_RAM, MAX_SPILL, MAX_SPILL_BYTES, splitError, splitRam } from './ram.ts';
@@ -826,6 +826,16 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
       })
     : undefined;
   if (!par) o.warm?.end();
+  /**
+   * Lets a paused VM run on (nothing without a pause). The backends' `paused(false)` that failed (its answer lost) is
+   * a device's fault, told; not when the backends failed (the run's error says that).
+   */
+  const resume = () => {
+    devices.paused(false).catch((e: unknown) => {
+      if (!devices.broken()) o.onNotice?.(deviceFault(e));
+    });
+    par?.resume();
+  };
   const RING_HALF = RING / 2;
   const txUsed = () => {
     const u32 = new Uint32Array(memory.buffer);
@@ -1217,15 +1227,15 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
       if (par) {
         if (!(await par.pause())) return false;
       } else await devices.quiesce();
-      // Before a snapshot's core state: its drain takes completions with no vCPU running (`Backend.paused`).
-      await devices.paused(true);
+      // Before a snapshot's core state: its drain takes completions with no vCPU running (`Backend.paused`). A failure
+      // runs the machine on (the backends told too), as it is after it: the pause rejects.
+      await devices.paused(true).catch((e: unknown) => {
+        resume();
+        throw e;
+      });
       return true;
     },
-    /** Lets a paused VM run on (nothing without a pause). */
-    resume: () => {
-      void devices.paused(false);
-      par?.resume();
-    },
+    resume,
     /** What a pause leaves: the doorbell's rung and served words, the signal word and whether the vCPUs are held. */
     paused: () => {
       const i32 = new Int32Array(memory.buffer);

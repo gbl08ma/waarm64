@@ -300,6 +300,101 @@ test('parallel: a close between the pause\'s doorbell and its answer resolves th
   }
 });
 
+// A pause that fails partway (docs/platform.md "Pausing a VM"): the machine runs on, as it does after the failure. One
+// vCPU on `b .`, no image: its step counter moves while it runs.
+const spinner = (extra: Partial<BootOptions> = {}) =>
+  bootVm(WASM, { ramSize: 16 << 20, kernel: new Uint8Array([0, 0, 0, 0x14]), kernelOffset: 0, cmdline: '', ncpus: 1, parallel: true, jit: 0, ...extra });
+/** Whether the vCPUs run: the step counter moves within 5 s. */
+async function runsOn(vm: Vm) {
+  const before = vm.stats().steps;
+  const t0 = performance.now();
+  while (performance.now() - t0 < 5_000) {
+    await vm.runAsync(1_000_000);
+    if (vm.stats().steps > before) return true;
+  }
+  return false;
+}
+
+test('parallel: a pause whose quiesce rejects after the vCPUs parked lets them run on (1 vCPU, no image)', { timeout: 30_000 }, async () => {
+  const vm = await spinner();
+  const notify = Atomics.notify;
+  let rung = false;
+  try {
+    assert.ok(await runsOn(vm), 'the spinner never ran');
+    // The quiesce's ring is the first notify of word 0 of a 2-word array on this thread (the doorbell); its served
+    // word set to -1 just after makes its wait (`ringAsync`) reject, as a quiesce that failed while the backends live
+    // (the device worker's `drain` failed or unread): `Devices.serve` stores the served count over it at its next poll.
+    Atomics.notify = ((a: Int32Array, i: number, n?: number) => {
+      const woken = notify(a, i, n);
+      if (!rung && a.length === 2 && i === 0) {
+        rung = true;
+        Atomics.store(a, 1, -1);
+      }
+      return woken;
+    }) as typeof Atomics.notify;
+    await assert.rejects(vm.pause(), /device backends failed/);
+    Atomics.notify = notify;
+    assert.ok(rung, 'the pause rang no doorbell');
+    assert.ok(!vm.paused().held, 'held after a failed pause');
+    assert.ok(await runsOn(vm), 'the vCPUs stayed parked after a failed pause');
+    // And a later pause is a pause (not the end of the run).
+    assert.ok(await vm.pause(), 'the next pause');
+    vm.resume();
+    assert.ok(await runsOn(vm), 'no run after the next pause');
+  } finally {
+    Atomics.notify = notify;
+    await vm.close();
+  }
+});
+
+test('parallel: a pause whose devices.paused(true) rejects resumes the vCPUs and the backends (1 vCPU, no image)', { timeout: 30_000 }, async () => {
+  const vm = await spinner();
+  const paused = Devices.prototype.paused;
+  const calls: boolean[] = [];
+  Devices.prototype.paused = function (this: Devices, on: boolean) {
+    calls.push(on);
+    if (on && calls.length === 1) throw new Error('planted: paused(true) failed');
+    paused.call(this, on);
+  };
+  try {
+    assert.ok(await runsOn(vm), 'the spinner never ran');
+    await assert.rejects(vm.pause(), /planted: paused\(true\) failed/);
+    assert.ok(!vm.paused().held, 'the vCPUs held after a failed pause');
+    assert.ok(await runsOn(vm), 'the vCPUs stayed parked after a failed pause');
+    assert.deepEqual(calls, [true, false], 'the backends were not told the vCPUs run again');
+  } finally {
+    Devices.prototype.paused = paused;
+    await vm.close();
+  }
+});
+
+test('parallel: a resume whose devices.paused(false) rejects is told as a device fault, not left unhandled (1 vCPU, no image)', { timeout: 30_000 }, async () => {
+  const notices: unknown[] = [];
+  const vm = await spinner({ onNotice: (m) => notices.push(m) });
+  const paused = Devices.prototype.paused;
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  Devices.prototype.paused = function (this: Devices, on: boolean) {
+    if (!on) throw new Error('planted: paused(false) failed');
+    paused.call(this, on);
+  };
+  try {
+    assert.ok(await vm.pause());
+    vm.resume();
+    assert.ok(await runsOn(vm), 'no run after the resume');
+    await sleep(50);
+    assert.equal(unhandled.length, 0, `unhandled: ${String(unhandled[0])}`);
+    const n = notices[0] as { msg?: { key: string }; cause?: { cause?: { text: string } } } | undefined;
+    assert.equal(n?.msg?.key, 'machine:device-host.fault', `notices: ${JSON.stringify(notices)}`);
+    assert.match(n?.cause?.cause?.text ?? '', /planted: paused\(false\) failed/);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    Devices.prototype.paused = paused;
+    await vm.close();
+  }
+});
+
 for (const [name, n] of [['buildroot', 1], ['buildroot-4cpu', 4]] as const) {
   test(`round-robin: pausing between runs leaves ${name}'s step count exact (JIT, ${n} vCPU${n > 1 ? 's' : ''})`, { skip, timeout: TIMEOUT }, async () => {
     let pauses = 0;

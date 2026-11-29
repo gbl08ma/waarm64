@@ -64,7 +64,9 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
      the owner's `onerror` the rest) is told to the user as a notice ([One of the machine's devices failed](ui:machine:device-host.fault)),
      and the machine runs on: the other devices are fine, and failing a healthy machine for one would lose its session;
    - a message that can't be read (`messageerror`, most likely memory) on either side fails the requests in flight
-     (`machine:device-host.unread`: which one it was isn't known), and before the start fails the start.
+     (`machine:device-host.unread`: which one it was isn't known), and before the start fails the start. A pause
+     that fails so runs the machine on (docs/platform.md "Pausing a VM"), and a resume's lost `paused(false)` is a
+     device's fault, told.
    The vCPU workers' `messageerror`, either side, ends the run with an error (a lost end or clock answer isn't repeated).
 3. **Network fetches have a deadline** (`AbortSignal.timeout`) where a hang would hold a start, a drain or a lock.
 4. **Requests and answers pair by id**, not by arrival order, when two can be in flight.

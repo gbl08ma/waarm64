@@ -46,8 +46,11 @@ async function ringAsync(bell: Int32Array, stopped: () => boolean) {
 /** What the devices tell the user while the machine runs on: a `Msg` of theirs, or a backend's fault (an error's words). */
 export type DeviceNotice = Msg | WireError;
 
-/** A backend's error outside a request and outside `serve` (its timer's, a port's handler): the user is told; the backends serve on. */
-const fault = (err: unknown) =>
+/**
+ * A backend's error outside a request and outside `serve` (its timer's, a port's handler, a resume's `paused(false)`
+ * that failed: web/vm.ts): the user is told; the backends serve on.
+ */
+export const deviceFault = (err: unknown) =>
   toWire(
     new MsgError('machine:device-host.fault', undefined, {
       cause: new MsgError('machine:device-host.fault.cause', undefined, { cause: err }),
@@ -242,7 +245,7 @@ export async function deviceHost(
       const err = new Error(`device worker: ${e.message}`);
       if (!started) return reject(err);
       e.preventDefault();
-      notice?.(fault(err));
+      notice?.(deviceFault(err));
     };
     const lost = (which: string) => {
       const err = unread(which);
@@ -263,7 +266,7 @@ export async function deviceHost(
         const why = failed;
         failedNow(why);
         settleAll((w) => w.fail(why));
-      } else if (m.type === 'fault') notice?.(fault(fromWire(m.error)));
+      } else if (m.type === 'fault') notice?.(deviceFault(fromWire(m.error)));
       else if (m.type === 'unread') lost('a request');
       else if (m.type === 'console') out(m.device, m.text);
       else if (m.type === 'notice') notice?.(m.message);

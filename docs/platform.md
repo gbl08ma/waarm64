@@ -247,6 +247,12 @@ same pause.
   `close()` does the same, so a paused or pausing VM ends its workers. The doorbell's wait stops on the backends'
   close too: a closed `Devices.serve` answers no ring, so a `close()` that lands after the doorbell rang would otherwise
   leave the pause pending for good.
+- **A pause that fails partway runs the machine on**, as it is after the failure, and `pause()` rejects with the
+  error: a quiesce that rejects after the workers parked (the device worker's `drain` failed, or one of its answers
+  couldn't be read) releases them as an ending does, and a failed `devices.paused(true)` is undone by `resume()` (the
+  vCPUs and the backends both). Where the backends themselves failed the run's next step throws their error, so the
+  machine fails as their failure says. A `resume()` whose `devices.paused(false)` fails tells the page a device's
+  fault ([One of the machine's devices failed](ui:machine:device-host.fault): a backend may stay in its paused mode), not when the backends failed.
 - **`runAsync` while paused** keeps returning `BUDGET` (the caller's loop stays alive) after a
   short wait, and the idle limit doesn't count the paused time (the progress clock restarts at
   `resume()`).

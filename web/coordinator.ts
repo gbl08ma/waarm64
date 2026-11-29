@@ -97,7 +97,12 @@ export function coordinator(c: {
     }
     // Every worker waits on the pause word, so none can miss STOP going away.
     c.clearStop();
-    await c.quiesce();
+    // A quiesce that failed (an answer of the device worker's lost or failed) leaves the vCPUs running on: nothing
+    // else would make the word even again (`resume` only leaves a pause that resolved).
+    await c.quiesce().catch((e: unknown) => {
+      release();
+      throw e;
+    });
     if (error) throw error;
     if (stopped > 0 || closed) return false;
     state = 'paused';
