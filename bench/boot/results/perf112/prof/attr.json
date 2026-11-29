@@ -1,0 +1,411 @@
+{
+ "busy": 142027,
+ "logs": [
+  {
+   "f": "prof/logs-all/isolate-0x10400fb0000-51859-v8.log",
+   "ticks": 1370,
+   "busy": 0,
+   "guest": 0,
+   "idle": 1370,
+   "waiting": 0,
+   "code": 10606
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10406980000-51859-v8.log",
+   "ticks": 143,
+   "busy": 65,
+   "guest": 0,
+   "idle": 78,
+   "waiting": 0,
+   "code": 2631
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10407070000-51859-v8.log",
+   "ticks": 33,
+   "busy": 0,
+   "guest": 0,
+   "idle": 33,
+   "waiting": 0,
+   "code": 2854
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10408180000-51859-v8.log",
+   "ticks": 2325,
+   "busy": 3,
+   "guest": 0,
+   "idle": 2322,
+   "waiting": 0,
+   "code": 3716
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10408830000-51859-v8.log",
+   "ticks": 134986,
+   "busy": 38962,
+   "guest": 23228,
+   "idle": 898,
+   "waiting": 95126,
+   "code": 75421
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10408970000-51859-v8.log",
+   "ticks": 135468,
+   "busy": 35439,
+   "guest": 20977,
+   "idle": 910,
+   "waiting": 99119,
+   "code": 75383
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10408ab0000-51859-v8.log",
+   "ticks": 426,
+   "busy": 0,
+   "guest": 0,
+   "idle": 426,
+   "waiting": 0,
+   "code": 74770
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10408b90000-51859-v8.log",
+   "ticks": 13,
+   "busy": 0,
+   "guest": 0,
+   "idle": 1,
+   "waiting": 12,
+   "code": 2916
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10409730000-51859-v8.log",
+   "ticks": 2120,
+   "busy": 9,
+   "guest": 0,
+   "idle": 2111,
+   "waiting": 0,
+   "code": 5020
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10409930000-51859-v8.log",
+   "ticks": 135632,
+   "busy": 34623,
+   "guest": 20833,
+   "idle": 1042,
+   "waiting": 99967,
+   "code": 75183
+  },
+  {
+   "f": "prof/logs-all/isolate-0x1040a0d0000-51859-v8.log",
+   "ticks": 130368,
+   "busy": 0,
+   "guest": 0,
+   "idle": 877,
+   "waiting": 129491,
+   "code": 2548
+  },
+  {
+   "f": "prof/logs-all/isolate-0x1040a240000-51859-v8.log",
+   "ticks": 136726,
+   "busy": 33003,
+   "guest": 20090,
+   "idle": 1383,
+   "waiting": 102340,
+   "code": 75269
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10413fb0000-51859-v8.log",
+   "ticks": 9,
+   "busy": 0,
+   "guest": 0,
+   "idle": 9,
+   "waiting": 0,
+   "code": 2581
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10414120000-51859-v8.log",
+   "ticks": 11,
+   "busy": 0,
+   "guest": 0,
+   "idle": 11,
+   "waiting": 0,
+   "code": 2582
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10416380000-51859-v8.log",
+   "ticks": 13,
+   "busy": 0,
+   "guest": 0,
+   "idle": 13,
+   "waiting": 0,
+   "code": 2581
+  },
+  {
+   "f": "prof/logs-all/isolate-0x10416410000-51859-v8.log",
+   "ticks": 10,
+   "busy": 0,
+   "guest": 0,
+   "idle": 10,
+   "waiting": 0,
+   "code": 2582
+  },
+  {
+   "f": "prof/logs-all/isolate-0x11400fb0000-51864-v8.log",
+   "ticks": 0,
+   "busy": 0,
+   "guest": 0,
+   "idle": 0,
+   "waiting": 0,
+   "code": 2534
+  },
+  {
+   "f": "prof/logs-all/isolate-0x12c00fc0000-51860-v8.log",
+   "ticks": 0,
+   "busy": 0,
+   "guest": 0,
+   "idle": 0,
+   "waiting": 0,
+   "code": 2564
+  },
+  {
+   "f": "prof/logs-all/isolate-0x13400f90000-51856-v8.log",
+   "ticks": 8,
+   "busy": 0,
+   "guest": 0,
+   "idle": 8,
+   "waiting": 0,
+   "code": 3801
+  }
+ ],
+ "categories": {
+  "guest code: body, user turbofan": 39434,
+  "core: block interpreter": 25912,
+  "guest code: body, kernel turbofan": 24018,
+  "guest code: entry (first instruction), user": 8291,
+  "guest code: entry (first instruction), kernel": 6940,
+  "core: dispatcher, Jit::miss, xmiss": 6332,
+  "native: Google Chrome for Testing Framework": 5089,
+  "guest code: body, user liftoff": 4714,
+  "core: interpreter and helper bodies": 4247,
+  "core: TLB miss, walk": 2617,
+  "core: other": 2078,
+  "unresolved": 2025,
+  "native: libsystem_kernel.dylib": 1966,
+  "core: helpers' entry": 1941,
+  "core: compile, install, sync": 1875,
+  "guest code: body, kernel liftoff": 1731,
+  "core: run loop, devices": 1456,
+  "core: allocator, std": 512,
+  "host JS, V8 code": 318,
+  "V8 builtins": 259,
+  "native: libsystem_platform.dylib": 214,
+  "native: libsystem_pthread.dylib": 27,
+  "native: libdyld.dylib": 17,
+  "native: libsystem_c.dylib": 7,
+  "native: libsystem_malloc.dylib": 6,
+  "native: libdispatch.dylib": 1
+ },
+ "top": {
+  "(guest code)": 85128,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp5block3hotNtNtB6_3mmu3MmuKb0_NCINvNtB6_3jit9interpretBP_Es_0EB6_": 20128,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core3jit5steps": 2181,
+  "jit_exec_mmu": 1850,
+  "_RNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB5_5Cache4miss": 1620,
+  "_RNvMs3_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_3Jit4miss": 1518,
+  "xmiss_el0": 1416,
+  "_RINvNtCskfrUJRn6BTh_12waarm64_core3jit9interpretNtNtB4_3mmu3MmuEB4_": 1306,
+  "_RNvMs3_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_3Jit5enter": 907,
+  "_RNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB5_5Cache9count_out": 905,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core3jit3key": 884,
+  "_RNvMs2_NtCskfrUJRn6BTh_12waarm64_core3mmuNtB5_3Mmu4miss": 859,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core3mmu4walk": 829,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp4ldst4execNtNtB6_3mmu3MmuEB6_": 803,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp5block3hotNtNtB6_3mmu3MmuKb1_NCINvNtB6_3jit9interpretBP_E0EB6_": 701,
+  "_RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm7run_cpu": 689,
+  "_RNCNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB7_5Cache4miss0Bb_": 608,
+  "_RNvXs3_NtCskfrUJRn6BTh_12waarm64_core3mmuNtB5_3MmuNtB5_3Bus7read_el": 538,
+  "_RNvMs2_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_5Table4sync": 519,
+  "_RNvMs4_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_9PageIndex4file": 502,
+  "_RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb8flush_va": 492,
+  "_RNvXs3_NtCskfrUJRn6BTh_12waarm64_core3mmuNtB5_3MmuNtB5_3Bus8write_el": 426,
+  "_RNvNtNtCskfrUJRn6BTh_12waarm64_core2vm8parallel9fast_exit": 421,
+  "xmiss_el1": 333,
+  "_RNvMs4_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB5_5Cache7slot_in": 309,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core3jit9prof_call": 270,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp4ldst6singleNtNtB6_3mmu3MmuEB6_": 244,
+  "_RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb8flush_ng": 231,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core3jit11prof_xdrops": 229,
+  "_RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm10handle_par": 224,
+  " http://127.0.0.1:51854/web/core.ts:71:31": 211,
+  "_RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb4fill": 206,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp5block3runNtNtB6_3mmu3MmuEB6_": 171,
+  "Builtin:LoadGlobalIC": 167,
+  "_RNvNtNtCskfrUJRn6BTh_12waarm64_core3jit5block11emit_region": 148,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp3sys4execNtNtB6_3mmu3MmuEB6_": 148,
+  "_RNvNtNtCskfrUJRn6BTh_12waarm64_core3jit5block4form": 138,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core2vm4spis": 129,
+  "_RNvMs0_NtCskfrUJRn6BTh_12waarm64_core5gicv3NtB5_5Gicv34best": 124,
+  "_RNvMNtCskfrUJRn6BTh_12waarm64_core3mmuNtB2_3Tlb7xc_fill": 120,
+  "_RINvNtCskfrUJRn6BTh_12waarm64_core6interp10exec_at_opNtNtB4_3mmu3MmuEB4_": 118,
+  "_RNvNtNtCskfrUJRn6BTh_12waarm64_core3jit5block6region": 118,
+  "_RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm11publish_cpu": 109,
+  "_RNvMs0_NtCskNiITKmO1MI_8dlmalloc8dlmallocINtB5_8DlmallocNtNtB7_3sys6SystemE6mallocCskfrUJRn6BTh_12waarm64_core": 101,
+  "_RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm5drain": 101,
+  "_RNvNtNtCs1ANigp3HO42_17compiler_builtins3int19specialized_div_rem12u128_div_rem": 101,
+  "_RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm12drive_timers": 101,
+  "wasm-to-js": 96,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp7ldst_fp4execNtNtB6_3mmu3MmuEB6_": 91,
+  "jit_exec_span": 91,
+  "_RNvMs2_NtNtCskfrUJRn6BTh_12waarm64_core2vm8parallelNtB7_2Vm7refresh": 91,
+  "_RNvMs_NtNtCskfrUJRn6BTh_12waarm64_core6interp5blockNtB4_3Uop4wide": 86,
+  "_RNvMs4_NtCskfrUJRn6BTh_12waarm64_core3jitNtB5_9PageIndex7reserve": 85,
+  "_RINvYINtNtNtCsetRaccwH39c_4core3ops5range5RangeyENtNtNtNtBa_4iter6traits8iterator8Iterator8try_folduNCINvNvBL_3any5checkyNCINvNtNtCskfrUJRn6BTh_12waarm64_core6interp3sys4execNtNtB22_5debug5WatchEs0_0E0INtNtB8_12control_flow11ControlFlowuEEB24_": 73,
+  "_RNvMs0_NtCskNiITKmO1MI_8dlmalloc8dlmallocINtB5_8DlmallocNtNtB7_3sys6SystemE4freeCskfrUJRn6BTh_12waarm64_core": 73,
+  "_RNvNtNtCskfrUJRn6BTh_12waarm64_core6interp8simd_int4same": 71,
+  "_RNvNtCskfrUJRn6BTh_12waarm64_core5codec10decompress": 67,
+  "__ashlti3": 67,
+  "_RINvNtNtCskfrUJRn6BTh_12waarm64_core6interp3sys5writeNtNtB6_3mmu3MmuEB6_": 63,
+  "_RNvMs0_NtCskfrUJRn6BTh_12waarm64_core5gicv3NtB5_5Gicv33icc": 61
+ },
+ "inclusive": {
+  "slow arm: jit_exec_span (a group's span)": {
+   "ticks": 2234,
+   "byPc": {
+    "core: interpreter and helper bodies": 1394,
+    "core: helpers' entry": 702,
+    "core: TLB miss, walk": 49,
+    "native: Google Chrome for Testing Framework": 44,
+    "unresolved": 32,
+    "native: libsystem_kernel.dylib": 11,
+    "core: allocator, std": 1,
+    "core: run loop, devices": 1
+   }
+  },
+  "jit_exec_mmu, not under a span (single helper calls)": {
+   "ticks": 4149,
+   "byPc": {
+    "core: TLB miss, walk": 1317,
+    "core: helpers' entry": 1239,
+    "core: interpreter and helper bodies": 1035,
+    "core: run loop, devices": 442,
+    "native: libsystem_kernel.dylib": 44,
+    "unresolved": 36,
+    "native: Google Chrome for Testing Framework": 29,
+    "core: other": 2,
+    "native: libsystem_platform.dylib": 2,
+    "native: libdyld.dylib": 1,
+    "native: libsystem_pthread.dylib": 1,
+    "core: allocator, std": 1
+   }
+  },
+  "jit_exec_flat": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "any helper export (jit_exec_*)": {
+   "ticks": 6383,
+   "byPc": {
+    "core: interpreter and helper bodies": 2429,
+    "core: helpers' entry": 1941,
+    "core: TLB miss, walk": 1366,
+    "core: run loop, devices": 443,
+    "native: Google Chrome for Testing Framework": 73,
+    "unresolved": 68,
+    "native: libsystem_kernel.dylib": 55,
+    "core: allocator, std": 2,
+    "core: other": 2,
+    "native: libsystem_platform.dylib": 2,
+    "native: libdyld.dylib": 1,
+    "native: libsystem_pthread.dylib": 1
+   }
+  },
+  "Mmu::miss (TLB miss, walk, fill)": {
+   "ticks": 1853,
+   "byPc": {
+    "core: TLB miss, walk": 1828,
+    "native: libsystem_kernel.dylib": 19,
+    "native: Google Chrome for Testing Framework": 6
+   }
+  },
+  "mmu::walk": {
+   "ticks": 829,
+   "byPc": {
+    "core: TLB miss, walk": 829
+   }
+  },
+  "take_exception": {
+   "ticks": 23,
+   "byPc": {
+    "core: interpreter and helper bodies": 23
+   }
+  },
+  "exception_par": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "take_irq": {
+   "ticks": 0,
+   "byPc": {}
+  },
+  "Jit::miss": {
+   "ticks": 6434,
+   "byPc": {
+    "core: block interpreter": 2334,
+    "core: dispatcher, Jit::miss, xmiss": 1518,
+    "core: compile, install, sync": 1367,
+    "core: other": 601,
+    "core: allocator, std": 190,
+    "native: Google Chrome for Testing Framework": 168,
+    "native: libsystem_platform.dylib": 140,
+    "native: libsystem_kernel.dylib": 65,
+    "unresolved": 23,
+    "V8 builtins": 12,
+    "host JS, V8 code": 6,
+    "core: interpreter and helper bodies": 6,
+    "native: libsystem_pthread.dylib": 2,
+    "native: libsystem_malloc.dylib": 1,
+    "core: run loop, devices": 1
+   }
+  },
+  "jit::steps (dispatcher, inclusive: everything under it)": {
+   "ticks": 135571,
+   "byPc": {
+    "guest code: body, user turbofan": 39143,
+    "core: block interpreter": 25670,
+    "guest code: body, kernel turbofan": 23764,
+    "guest code: entry (first instruction), user": 8291,
+    "guest code: entry (first instruction), kernel": 6940,
+    "core: dispatcher, Jit::miss, xmiss": 6189,
+    "guest code: body, user liftoff": 4705,
+    "native: Google Chrome for Testing Framework": 3889,
+    "core: interpreter and helper bodies": 3161,
+    "core: TLB miss, walk": 2169,
+    "unresolved": 1919,
+    "core: helpers' entry": 1875,
+    "core: compile, install, sync": 1770,
+    "core: other": 1750,
+    "guest code: body, kernel liftoff": 1729,
+    "native: libsystem_kernel.dylib": 1333,
+    "core: run loop, devices": 461,
+    "core: allocator, std": 292,
+    "native: libsystem_platform.dylib": 213,
+    "host JS, V8 code": 144,
+    "V8 builtins": 125,
+    "native: libsystem_pthread.dylib": 18,
+    "native: libdyld.dylib": 12,
+    "native: libsystem_malloc.dylib": 6,
+    "native: libsystem_c.dylib": 2,
+    "native: libdispatch.dylib": 1
+   }
+  },
+  "interpret (block interpreter, inclusive)": {
+   "ticks": 24137,
+   "byPc": {
+    "core: block interpreter": 23002,
+    "core: interpreter and helper bodies": 632,
+    "core: TLB miss, walk": 354,
+    "native: libsystem_kernel.dylib": 60,
+    "native: Google Chrome for Testing Framework": 52,
+    "unresolved": 23,
+    "core: allocator, std": 13,
+    "native: libsystem_platform.dylib": 1
+   }
+  }
+ }
+}

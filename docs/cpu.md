@@ -341,7 +341,12 @@ The table is `core/src/interp/sys.rs`.
 
 - **Stage 1 only, 4K granule, 48-bit VA**, TTBR0/TTBR1 with T0SZ/T1SZ 16–39, TBI, EPD, IPS
   capped at the 40-bit PARange, APTable/UXNTable/PXNTable, WXN, the implicit PXN on
-  EL0-writable pages, **software-managed access flag** (no hardware AF/DBM).
+  EL0-writable pages, **software-managed access flag** (no hardware AF/DBM). FEAT_HAFDBS stays unbuilt (PERF loop
+  112, `bench/boot/REPORT.md` "PERF loop 112"): on Firefox's pages session the faults it would take away are EL0's
+  ~110 K access-flag aborts (and EL1's 7 K) at a median of 1-2 K guest steps from the abort to the ERET back (mean
+  2.3 K), and only ~340 write faults on a writable-clean page (Linux's `PTE_WRITE` is the DBM bit: the session's 187
+  K other write faults are copy-on-write, which DBM doesn't remove): ~0.27 G guest steps, ~0.3% of busy time. A guest
+  under memory pressure (reclaim clearing the access flag) is not measured; it would need ~4× the faults to reach ~1%.
 - AT S1E{0,1}{R,W} into `PAR_EL1`. TLBI VMALLE1, ASIDE1, VAE1, VAAE1, VALE1, VAALE1 and their IS
   forms (no range or outer-shareable forms); with more than one vCPU the IS forms leave the
   interpreter (`Exit::TlbiIs`, retired): round-robin does them on the other vCPUs' TLBs at once,

@@ -10426,3 +10426,58 @@ a fault takes; the desktop under memory pressure is not measured here.
 
 Memory: none (nothing built; the diagnostic patch is in the results only). The tree is unchanged: no CI (docs and
 results only).
+
+## PERF loop 112: the slow arms, the dispatcher and FEAT_HAFDBS counted (2026-11-29)
+
+Queue rows 41, 43, 44 and 42, batched: one diagnostic core for rows 41, 44 and 42 (and why the single helper calls
+that don't miss are made), a second diagnostic session for the contiguity of row 44's page pairs, and a profiled
+core for row 43 under V8's `--prof`. 3685730f (ABI 74), M4, Chrome for Testing 158, Firefox's pages session from
+`pages.waarm64snap` (`bench/gpu/ab-mac.sh`, one session each: 97.0, 97.0 and 96.2 G steps, 142,027 busy vCPU ticks
+under `--prof` against loop 111's 141,573, so loop 111's ~201 busy vCPU-seconds and unit costs hold). **Every row
+closes under the floor; nothing built.** Data: `bench/boot/results/perf112/` (README).
+
+**Row 41: filling a data TLB miss from compiled code.** Single accesses' slow arms that met a miss: 27.8 M and 20.4 M
+fillable (RAM in memory 0, permitted, inside one page) of 28.5 M and 21.1 M in the two sessions (97%; the rest 0.42 M
+faults, a few hundred MMIO); spans 0.94 M and 0.90 M with every miss fillable. The fillable singles are LDR/STR
+(unsigned 14.6 M, unscaled 1.3 M, register offset 1.9 M), pairs 0.8 M, exclusives and acquire/release 0.8 M, LSE 0.25
+M, structure loads 0.25 M, DC 0.56 M (helper-only anyway). The fill saves what the helper does past the walk, ~71 ns a
+call at most (loop 111's singles' average past their walk), less its own call: **21-29 M × (71 − 15-30) ns, 0.4-0.8%
+of busy time** (1.0% before the call on the session with the most misses). Closed (docs/jit.md "Tried and not kept").
+
+**Row 44: span cold arms with the page in the TLB.** Of 29.4 M `jit_exec_span` calls (second session): **25.5 M (87%)
+ran over two adjacent pages** with both in the TLB (the group's ≤256 bytes cross a page boundary; 14.1 M with a
+store), 1.18 M met a miss, 2.72 M hit in one page for a reason not told apart (no spill memory, no device entry, no
+misaligned SP, none stopped early). At 96 ns a call the crossings are ≤1.2% of busy time. **Only 1.80 M (7%) of the
+page pairs are host-contiguous** (both entries' addends equal, read and write arrays alike), all a second-entry check
+in the cold arm could serve: ≤0.09%. The rest needs a second copy of each group's bodies with a host address picked
+per member: ≤1.2% before its own costs and the doubled cold code, not clearly past the floor. Closed.
+
+**Why single helper calls that don't miss are made** (second session, 53.9 M outside spans, 32.8 M without a miss):
+29.3 M touch no data (ISB 13.5 M, MSR/MRS 5.1 M, hints, exceptions and ERET 6.4 M, DSB/DMB 2.1 M, data processing and
+FP 1.8 M, other SYS 0.5 M), 2.4 M are page-crossing accesses, 1.05 M DC or IC with a hit (helper-only), 0.34 M a
+device's page; no access with an inline form takes the helper with its page in the TLB (docs/jit.md "What still runs
+through helpers").
+
+**Row 43: the dispatcher's own work** (self ticks, % of busy, each part `#[inline(never)]`, `prof43.patch`): `jit::steps`
+1.54, `Jit::enter` (the jump-cache probe and the decoded block's count) 0.64, `key` (the instruction TLB; 18% of
+dispatches) 0.62, the block call 0.19, the transfer cache's generation check 0.16, `xc_fill` 0.08, `Jit::fresh` under
+0.04: 3.23 against loop 111's 2.33 inline, so the split adds ~0.9 points and each part is ~0.7× its share inline.
+**No part reaches ~1%**; what's left is the loop's own bookkeeping, spread over its lines. Closed.
+
+**Row 42: FEAT_HAFDBS.** EL0 data aborts and the guest steps from each to the ERET back to EL0 (second session):
+
+| | aborts | mean steps | median bucket |
+|---|---|---|---|
+| translation | 521.7 K | 5,962 | 3-5 K (77%) |
+| access flag | **109.7 K** | **2,283** | 1-2 K (88%) |
+| write permission, leaf with DBM (writable-clean) | **338** | 1,882 | 1-2 K |
+| write permission, other (copy-on-write) | 187.1 K | 4,512 | 5-10 K (47%) |
+
+Linux's `PTE_WRITE` is the DBM bit, so a write fault on a page without it is copy-on-write, which DBM doesn't take
+away: HAFDBS would remove the access-flag faults (EL1's 7.4 K too) and the 338. ~0.27 G guest steps at the session's
+2.08 ns a step: **~0.3% of busy time** with the round trip (the core's `take_exception` 0.02%). A guest under memory
+pressure (reclaim clearing the access flag) is not measured: it would need ~4× the session's access-flag faults to
+reach ~1%. Closed (docs/cpu.md "MMU and TLB").
+
+Memory: none (nothing built; the patches are in the results only). The tree is unchanged: no CI (docs and results
+only).

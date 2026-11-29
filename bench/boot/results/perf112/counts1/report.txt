@@ -1,0 +1,99 @@
+slow: span calls                                                                       30,153,387
+slow: span instructions asked for                                                     114,071,838
+slow: span instructions run                                                           113,661,593
+slow: span calls with a TLB miss                                                        1,219,712
+slow: TLB misses in spans                                                               1,267,657
+slow: walks in spans                                                                    1,099,407
+slow: span calls stopped early                                                            168,250
+slow: span calls of one instruction                                                       973,392
+slow: helper calls outside a span                                                      61,475,276
+slow: of those with a TLB miss                                                         28,497,829
+slow: TLB misses in them                                                               28,498,315
+slow: walks in them                                                                    28,000,010
+slow: of those that did not retire                                                      8,895,252
+slow: TLB misses in every helper instruction                                           29,765,972
+single: no data lookup                                                                 29,539,571
+single: page-crossing access                                                            2,312,066
+single: miss, filled in memory 0 (fillable)                                            27,807,501
+single: miss, filled a spill memory                                                             0
+single: miss, a fault                                                                     418,632
+single: miss, a device (MMIO)                                                                 345
+single: miss, other (no fill, Device memory)                                                    0
+single: a device's entry (MMIO, no walk)                                                  342,272
+single: a spill memory's entry                                                                  0
+single: a Device-memory entry                                                                   0
+single: hits alone, one page                                                            1,054,889
+span: a miss, every one fillable (one page, memory 0)                                     936,461
+span: a miss, another                                                                     283,251
+span: more than one page or a crossing access                                          26,303,549
+span: a spill memory's entry                                                                    0
+span: a device's or Device-memory entry                                                         0
+span: hits in one page, stopped early                                                           0
+span: hits in one page, an SP base misaligned                                                   0
+span: hits in one page, otherwise                                                       2,630,126
+span: no data lookup at all                                                                     0
+single, no lookup: ISB                                                                 13,386,222
+single, no lookup: DSB/DMB                                                              2,061,379
+single, no lookup: MSR/MRS                                                              5,135,132
+single, no lookup: SYS (DC, IC, TLBI, AT)                                                 492,426
+single, no lookup: hints, exceptions, ERET, other system                                6,664,341
+single, no lookup: other (data processing, FP, branches)                                1,800,071
+single, fillable miss: LDR/STR uimm                                                    19,965,839
+single, fillable miss: LDR/STR imm9                                                     1,483,144
+single, fillable miss: register offset                                                  3,292,603
+single, fillable miss: pair                                                             1,205,854
+single, fillable miss: literal                                                              7,591
+single, fillable miss: exclusive, acq/rel, CAS                                            789,814
+single, fillable miss: LSE atomic                                                         257,444
+single, fillable miss: SIMD structure                                                     234,970
+single, fillable miss: SYS (DC, IC, TLBI, AT)                                             570,242
+single, hits alone: SYS (DC, IC, TLBI, AT)                                              1,054,889
+span, hits in one page otherwise (first word): LDR/STR uimm                               747,066
+span, hits in one page otherwise (first word): LDR/STR imm9                                50,954
+span, hits in one page otherwise (first word): pair                                     1,720,766
+span, hits in one page otherwise (first word): other (data processing, FP, branches)          111,340
+EL0 abort translation: to the ERET                                                        521,311
+EL0 abort translation: steps summed                                                 3,123,832,786
+EL0 abort translation: steps a fault (mean)                                                 5,992
+EL0 abort translation: buckets <500/<1K/<2K/<3K/<5K/<10K/<20K/<50K/>=50K         [0, 0, 8643, 1961, 401659, 61692, 31424, 15027, 905]
+EL0 abort access flag: to the ERET                                                        108,958
+EL0 abort access flag: steps summed                                                   248,438,272
+EL0 abort access flag: steps a fault (mean)                                                 2,280
+EL0 abort access flag: buckets <500/<1K/<2K/<3K/<5K/<10K/<20K/<50K/>=50K         [0, 0, 95304, 1076, 2, 11481, 715, 352, 28]
+EL0 abort write permission, DBM page: to the ERET                                             319
+EL0 abort write permission, DBM page: steps summed                                        586,102
+EL0 abort write permission, DBM page: steps a fault (mean)                                  1,837
+EL0 abort write permission, DBM page: buckets <500/<1K/<2K/<3K/<5K/<10K/<20K/<50K/>=50K [0, 0, 317, 2, 0, 0, 0, 0, 0]
+EL0 abort write permission, other: to the ERET                                            187,134
+EL0 abort write permission, other: steps summed                                       833,177,694
+EL0 abort write permission, other: steps a fault (mean)                                     4,452
+EL0 abort write permission, other: buckets <500/<1K/<2K/<3K/<5K/<10K/<20K/<50K/>=50K [0, 0, 49274, 24911, 20253, 87279, 2394, 2884, 139]
+span over two pages: adjacent                                                                   0
+span over two pages: adjacent, read entries host-contiguous                                     0
+span over two pages: adjacent, read and write entries host-contiguous                           0
+span over two pages: a member stores                                                            0
+EL0 aborts lost (another EL0 exception first)                                                   0
+abort 0x20 inst abort EL0: translation                                                     84,724
+abort 0x20 inst abort EL0: access flag                                                          0
+abort 0x20 inst abort EL0: permission (read)                                                    0
+abort 0x20 inst abort EL0: permission (write)                                                   0
+abort 0x20 inst abort EL0: other                                                                0
+abort 0x21 inst abort EL1: translation                                                          0
+abort 0x21 inst abort EL1: access flag                                                          0
+abort 0x21 inst abort EL1: permission (read)                                                    0
+abort 0x21 inst abort EL1: permission (write)                                                   0
+abort 0x21 inst abort EL1: other                                                                0
+abort 0x24 data abort EL0: translation                                                    521,311
+abort 0x24 data abort EL0: access flag                                                    108,958
+abort 0x24 data abort EL0: permission (read)                                                    0
+abort 0x24 data abort EL0: permission (write)                                             187,453
+abort 0x24 data abort EL0: other                                                                0
+abort 0x25 data abort EL1: translation                                                     10,457
+abort 0x25 data abort EL1: access flag                                                      7,292
+abort 0x25 data abort EL1: permission (read)                                                    0
+abort 0x25 data abort EL1: permission (write)                                               1,678
+abort 0x25 data abort EL1: other                                                                0
+session steps                                                                      97,044,098,311
+jit steps                                                                          93,648,156,015
+interpreted steps (decSteps)                                                        3,388,832,640
+dispatches                                                                            151,969,373

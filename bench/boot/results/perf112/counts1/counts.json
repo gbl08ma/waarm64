@@ -1,0 +1,18 @@
+{
+ "/home/gabriel.guest/Development/waarm64/bench/results/local/perf112/counts/diag-1/jit.jsonl": {
+  "query": "",
+  "totals": {
+   "gsteps": 97.04,
+   "flushes": 0,
+   "modules": 2650,
+   "mib": 121.4,
+   "overdue": 0,
+   "parks": 8921,
+   "locks": 16950954,
+   "interpGsteps": 3.39,
+   "share": 0.965,
+   "phases": {}
+  },
+  "flushes": []
+ }
+}

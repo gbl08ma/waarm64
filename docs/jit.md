@@ -1825,6 +1825,12 @@ general register, 1.5 M), their slow arms. No FlagM form ran, and no class witho
 (0.03% of busy time at a helper's 60 ns): nothing there to inline. Fewer data TLB misses is what shrinks it
 ([cpu.md](cpu.md) "MMU and TLB").
 
+**Why a single helper call is made** (PERF loop 112, the pages session, ~54 M `jit_exec_mmu` calls outside a span
+by their data lookups): 21 M a TLB miss (97% fillable: "Tried and not kept"), 29.3 M no data access at all (ISB 13.5
+M, MSR/MRS 5.1 M, hints, exceptions and ERET 6.4 M, DSB/DMB 2.1 M, data processing and FP 1.8 M), 2.4 M a
+page-crossing access, 1.05 M a DC or IC whose page hit (helper-only), 0.34 M a device's page, 0.42 M a fault. No
+access with an inline form ever takes the helper with its page in the TLB.
+
 Of the integer NEON (after the image decoders' profile, 2026-10-18), what's left as helpers: SUQADD/USQADD on 64-bit lanes,
 URECPE/URSQRTE, and the FP forms the FP
 fast paths send there (`WAARM64_JIT_DIFF_HELPERS=1` on the differential test lists them per class).
@@ -2147,6 +2153,27 @@ Findings worth not re-discovering (numbers in `bench/interp/REPORT.md`):
   SQLite 10%): that site stays hot (regions aren't re-emitted), and the miss function's instruction TLB and jump-cache
   lookups each time cost more than the transfer cache's one probe. Not built: register offsets past 128 in one byte
   (~1 B on half the write-backs, a `Cpu` layout change), whatever is size alone.
+- **Filling a data TLB miss from compiled code and running the fast arm** (PERF loop 112, counted, not built;
+  `bench/boot/REPORT.md` "PERF loop 112"): on Firefox's pages session 21-28 M single accesses' slow arms a session met
+  a miss, 97% of them fillable (RAM in memory 0, permitted, inside one page; the rest faults), and spans 0.9 M more.
+  A fill would save only what the helper does past the walk, which it still pays: ~71 ns a call at most (the single
+  calls' average), less the fill's own call (15-30 ns), so 0.4-0.8% of busy time (1.0% only on the session with the
+  most misses, before the call), under what the session resolves, for a second call site in every access's cold arm.
+- **A span's fast arm across two pages** (PERF loop 112, counted, not built): 87% of the span helper's calls (25.5 M
+  of 29.4 M a session) have every page in the TLB but the span crosses from one page into the next (0.58% of group
+  runs, a page boundary inside the ≤256 bytes); ≤1.2% of busy time at the helper's 96 ns a call. Only 7% of those
+  page pairs are host-contiguous (both entries with the same addend, so the first page's `HOST` would serve): a check
+  of the second entry in the cold arm serves ≤0.09%. Serving them all needs a second copy of the group's bodies with
+  each member's host address picked by where the boundary falls (a select a member, the accesses straddling it to
+  the helper), ≤1.2% before its costs and the bodies' doubled cold code. The span calls left (2.7 M, hits in one
+  page, the probe's reason not told apart) are ≤0.13%.
+- **Splitting the dispatcher's own work** (PERF loop 112, profiled with each part `#[inline(never)]`,
+  `bench/boot/results/perf112/prof43.patch`): `jit::steps`' 2.3% of busy time (31 ns a dispatch) splits into the
+  jump-cache probe with the decoded block's count (`Jit::enter`, 0.64% out of line), the instruction TLB's key
+  (`key`, 0.62%, only after an exit or a compiled block: the interpreter hands over the next key), the block call
+  (0.19%), the transfer cache's generation check (0.16%), `xc_fill` (0.08%), `Jit::fresh` (under 0.04%) and the
+  loop's own bookkeeping (1.54%); the out-of-line parts add ~0.9 points between them, so inline each is ~0.7× that.
+  No part reaches ~1%: nothing to build from the split.
 
 ## Validation
 

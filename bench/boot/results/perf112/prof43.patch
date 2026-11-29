@@ -1,0 +1,83 @@
+diff --git a/core/src/jit/mod.rs b/core/src/jit/mod.rs
+index 76ee43b0..6ba449ac 100644
+--- a/core/src/jit/mod.rs
++++ b/core/src/jit/mod.rs
+@@ -2099,7 +2099,7 @@ impl Jit {
+     /// instructions to interpret: the would-be block's length, so the next
+     /// lookup is at a block start again (0: its decoded block, which counted
+     /// this dispatch; the cache hears of it later).
+-    #[inline(always)]
++    #[inline(never)]
+     fn enter(&mut self, key: u64, va: u64, mem: &Mem) -> Result<(u32, u32), u32> {
+         let j = self.table.jc[jc_index(key)];
+         if j.key == key {
+@@ -2208,7 +2208,7 @@ impl Jit {
+     /// Catches up with the cache if it dropped blocks or an IC invalidated
+     /// a page since (before a block runs, from the dispatcher only:
+     /// [`Table::sync`]).
+-    #[inline(always)]
++    #[inline(never)]
+     fn fresh(&mut self, mem: &Mem) {
+         if self.behind() {
+             self.sync(mem);
+@@ -2456,10 +2456,25 @@ fn now_ns() -> u64 {
+     0
+ }
+ 
++/// PERF loop 112 (profiled core): the TLB generation check, on its own.
++#[inline(never)]
++fn prof_xdrops(t: &mut crate::mmu::Tlb, drops: u64) {
++    if t.xdrops != drops {
++        t.xdrops = drops;
++        t.bump();
++    }
++}
++
++/// PERF loop 112 (profiled core): the block call, on its own.
++#[inline(never)]
++unsafe fn prof_call(f: u32, v: *mut Vcpu, acc: u32, left: u32, entry: u32) -> u32 {
++    unsafe { block(f)(v, acc, left, entry) }
++}
++
+ /// The block key for the PC: its PA (through the instruction TLB when the
+ /// MMU copy runs) and the regime bits; `None` if the fetch would fault, which
+ /// the interpreter then raises, or alignment checking is on.
+-#[inline(always)]
++#[inline(never)]
+ fn key(v: &mut Vcpu, mem: &Mem) -> Option<u64> {
+     let c = &v.cpu;
+     let (pc, el, d) = (c.pc, c.el() & 1, c.dispatch);
+@@ -2531,10 +2546,7 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+         let jit = vr.jit.cache.as_deref_mut().expect("a JIT vCPU");
+         jit.fresh(mem);
+         let r = key.map_or(Err(1), |k| jit.enter(k, pc, mem));
+-        if vr.tlb.xdrops != jit.table.drops {
+-            vr.tlb.xdrops = jit.table.drops;
+-            vr.tlb.bump();
+-        }
++        prof_xdrops(&mut vr.tlb, jit.table.drops);
+         if let Ok((idx, len)) = r
+             && len as u64 <= left
+         {
+@@ -2560,7 +2572,7 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
+             } else {
+                 (0, left.min(i32::MAX as u64) as u32)
+             };
+-            let k = unsafe { block(f)(v, acc, left, entry) } as u64;
++            let k = unsafe { prof_call(f, v, acc, left, entry) } as u64;
+             // Not at depth 0 (`emit::DEPTH`): a depth that reached a function
+             // with entry bits still set would count ~2^31 steps and end the
+             // chunk, so it stops here instead, named.
+diff --git a/core/src/mmu.rs b/core/src/mmu.rs
+index 872b894b..aca1093b 100644
+--- a/core/src/mmu.rs
++++ b/core/src/mmu.rs
+@@ -309,7 +309,7 @@ impl Tlb {
+ 
+     /// Records that the block for `va` in `regime` (a block key's low bits)
+     /// is at table index `idx`, `len` instructions long (at most a page's).
+-    #[inline(always)]
++    #[inline(never)]
+     pub fn xc_fill(&mut self, va: u64, regime: u64, idx: u32, len: u32) {
+         debug_assert!(len <= 1024);
+         self.xc[(va >> 2) as usize & (XC_ENTRIES - 1)] = Xc {
