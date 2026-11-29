@@ -365,11 +365,17 @@ image's X11 page test sees it set smaller); Xorg's modesetting on virtio-gpu isn
 
 **A template's identity** (RENEW; `agent/src/renew.rs`): a snapshot flagged as a template (its header's `template:
 true`, set by `tools/snapshot-template.ts` with `web/snapshot-file.ts` `asTemplate`, which rewrites the header alone: an
-internal tool for demo images, never set by the page, whose own snapshots keep their identity) is one every visitor
-restores the same: the same kernel CRNG, machine id, random seed and SSH host keys in every copy. At its restore (not a
-resume) the worker's `restored` says `template`, and the run's link owes RENEW (64 random bytes) until the agent's RENEWED: sent at
+internal tool for demo images; the page's own snapshots keep their identity, but for one case below) is one every visitor
+restores the same: the same kernel CRNG, machine id, random seed and SSH host keys in every copy. At its restore the
+worker's `restored` says `template`, and the run's link owes RENEW (64 random bytes) until the agent's RENEWED: sent at
 the HELLO of an agent with `CAP.RENEW`, once a connection (a connection that ends before RENEWED sends it again at the
-next; the agent renews once at a time, so a RENEW during the keys' helper is the same renewal's). The root process: the bytes added to `/dev/random`'s input pool and credited (`RNDADDENTROPY`),
+next; the agent renews once at a time, so a RENEW during the keys' helper is the same renewal's). **A save while RENEW
+is owed** (a snapshot, kept or to a file, or Suspend, before the agent's RENEWED: e.g. a Suspend in the restore's first
+seconds, before the agent's HELLO) is flagged as a template too (the save's `template`, from `AgentLink.owesRenew`;
+web/app/worker-snapshot.ts `meta`), so its restore, or the suspended copy's resume, owes RENEW in turn: the copy's
+identity is still the template's, and a demo's desktop waits for its renewal (bench/demo/make-template.ts
+`start-desktop.sh` goes on when the machine id changes). A save after RENEWED isn't flagged. A save during the
+renewal (RENEW sent, no RENEWED yet) is flagged and renews again at its restore. The root process: the bytes added to `/dev/random`'s input pool and credited (`RNDADDENTROPY`),
 then the CRNG reseeded (`RNDRESEEDCRNG`: added entropy otherwise reaches it only at its next periodic reseed); a new
 `/etc/machine-id` (version 4, written in place, its 0444 mode made writable for the write and back: root without
 `CAP_DAC_OVERRIDE`), what has read the old one (journald, networkd's DUID) keeping it until it restarts; systemd's
@@ -384,7 +390,8 @@ measured with OpenSSH 10.5; a socket-activated `sshd -i` reads them each time). 
 user's choice: it takes effect properly only after a restart). RENEWED says what was done. The unit's
 `ReadWritePaths=-/etc/machine-id -/etc/ssh -/var/lib/systemd/random-seed` lets it through `ProtectSystem=strict`, so a
 template must be taken from a guest booted by a page with it. Tests: `agent/src/serve_test.rs` (a fake ssh-keygen and
-the real one), `tests/agent.test.ts` (the link, `asTemplate`), `tests/page-template.test.ts` (Debian: the same snapshot
+the real one), `tests/agent.test.ts` (the link, `asTemplate`), `tests/page-template-renew.test.ts` (Buildroot with the tests' agent
+end: a save and a Suspend while RENEW is owed flagged, the resume's RENEW, a save after RENEWED not), `tests/page-template.test.ts` (Debian: the same snapshot
 unflagged keeps its identity, flagged gets a new machine id and seed; the test image has no sshd).
 
 **The network after a restore** (LEASE; `web/app/areas/lease-actions.ts`, `agent/src/lease.rs`; the user's design,

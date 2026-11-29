@@ -112,9 +112,10 @@ export class AgentLink {
   private cells?: { cols: number; rows: number };
   /**
    * RENEW is owed (`renew`) until the agent's RENEWED: sent at the HELLO of an agent that renews, once a connection (one
-   * that ends before RENEWED, a reset or the agent's restart, sends it again at the next).
+   * that ends before RENEWED, a reset or the agent's restart, sends it again at the next). A save meanwhile is flagged
+   * as a template (web/app/areas/snapshot-actions.ts). Read-only outside.
    */
-  private renewing = false;
+  owesRenew = false;
   private renewSent = false;
   /** What the agent's RENEWED said (the tests read it). */
   renewed?: { done: number; failed: number };
@@ -183,13 +184,13 @@ export class AgentLink {
    * (RENEW, with the host's random bytes), once: now if the agent can, else at its next HELLO that says it can.
    */
   renew() {
-    this.renewing = true;
+    this.owesRenew = true;
     this.renewSent = false;
     this.sendRenew();
   }
 
   private sendRenew() {
-    if (!this.renewing || this.renewSent || !this.agent || !(this.agent.caps & CAP.RENEW)) return;
+    if (!this.owesRenew || this.renewSent || !this.agent || !(this.agent.caps & CAP.RENEW)) return;
     this.renewSent = this.send(FRAME.RENEW, crypto.getRandomValues(new Uint8Array(RENEW_BYTES)));
   }
 
@@ -460,7 +461,7 @@ export class AgentLink {
       if (grown) for (const g of [...this.onGrown]) g(grown);
       if (f.type === FRAME.RENEWED) {
         this.renewed = decodeRenewed(f.payload);
-        this.renewing = false;
+        this.owesRenew = false;
       }
       this.onFrame?.(f);
     }

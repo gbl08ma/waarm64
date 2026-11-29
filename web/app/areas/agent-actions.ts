@@ -172,6 +172,11 @@ export class AgentActions {
     this.#link?.renew();
   }
 
+  /** Whether the run's agent still owes a template's renewal (web/app/agent-link.ts `owesRenew`). */
+  owesRenew(): boolean {
+    return !!this.#link?.owesRenew;
+  }
+
   /**
    * Has the guest drop its clean caches (DROP), right before a snapshot or Suspend, under Preferences' switch; resolves
    * once it did, or failed, or the agent can't (none, no `CAP.DROP`), or `DROP_WAIT_MS` passed.

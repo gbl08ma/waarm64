@@ -203,9 +203,11 @@ export type ToWorker =
    * Suspend the running machine: it pauses, its snapshot (without the disk's changes, which stay
    * in the overlay) is written beside the overlay, and it stops: `suspend-done`, then the state `suspended`. On a
    * failure it runs on, with a `snapshot-error`. Progress comes as `snapshot-progress`; each of them echoes `id` (the
-   * page's, web/app/run/run.ts `Run.save`).
+   * page's, web/app/run/run.ts `Run.save`). `template`: the run's agent still owes a template's renewal (RENEW): the
+   * copy is flagged as a template (its header's `template: true`), so its resume renews (docs/devices.md "A template's
+   * identity").
    */
-  | { type: 'suspend'; id: number }
+  | { type: 'suspend'; id: number; template?: boolean }
   /**
    * Save a snapshot of the running machine (`running` or `booting`): it pauses, the file is written,
    * it runs on. The bytes go to `handle`'s writable stream (from `showSaveFilePicker`), or, without
@@ -214,9 +216,17 @@ export type ToWorker =
    * save's staging file in OPFS (web/snapshot-stage.ts; the page holds its lock), written during the pause while the
    * storage has room, then copied into `handle`'s stream or handed back in `snapshot-done`'s `file`. Answered by
    * `snapshot-resumed` (the machine runs again), then `snapshot-done` or `snapshot-error`, each message of it with its
-   * `id`.
+   * `id`. `template`: as `suspend`'s (the snapshot's restore renews).
    */
-  | { type: 'snapshot'; id: number; handle?: FileSystemFileHandle; keep?: string; whole?: boolean; stage?: string }
+  | {
+      type: 'snapshot';
+      id: number;
+      handle?: FileSystemFileHandle;
+      keep?: string;
+      whole?: boolean;
+      stage?: string;
+      template?: boolean;
+    }
   /** A `snapshot-chunk`'s buffer back (transferred), its bytes copied: save `id`'s next chunks are copied into it. */
   | { type: 'snapshot-spare'; id: number; buffer: ArrayBuffer }
   /**

@@ -35,9 +35,10 @@ export type SnapshotDeps = Core & {
   refusal(r: Run, what: 'snapshot' | 'suspend'): Promise<unknown>;
   /**
    * The guest agent (web/app/areas/agent-actions.ts): it sets the guest's clock (a save's pause held it still), and has
-   * the guest drop its clean caches right before a save (Preferences' switch: its memory is free for the balloon's hint).
+   * the guest drop its clean caches right before a save (Preferences' switch: its memory is free for the balloon's hint);
+   * a save while it owes a template's renewal is a template (docs/devices.md "A template's identity").
    */
-  agent: { syncClock(): void; dropCaches(): Promise<void> };
+  agent: { syncClock(): void; dropCaches(): Promise<void>; owesRenew(): boolean };
 };
 
 /**
@@ -121,15 +122,16 @@ export class SnapshotActions {
 
   /**
    * The snapshot written by the worker: its messages (`chunk`: the file's bytes, without a handle or a keep, which it
-   * copies) until it's done.
+   * copies) until it's done; flagged as a template while the agent owes its renewal.
    */
   #write(
     r: Run,
     send: Omit<Extract<ToWorker, { type: 'snapshot' }>, 'id'>,
     o: { chunk?: (data: Uint8Array) => void; resumed?: () => void } = {},
   ) {
+    const flagged = { ...send, template: this.#d.agent.owesRenew() };
     return new Promise<Done>((resolve, reject) => {
-      r.save(send, {
+      r.save(flagged, {
         progress: this.#progress,
         chunk: o.chunk ?? (() => undefined),
         resumed: o.resumed,
@@ -168,9 +170,8 @@ export class SnapshotActions {
         ? [disks?.get(p.overlay.slice('disks/'.length))?.name ?? p.overlay]
         : [],
     );
-    const count = inPlace.length;
-    const said = count
-      ? msg('snapshots:snapshot-actions.kept.inPlace', { ...words, disks: inPlace, count })
+    const said = inPlace.length
+      ? msg('snapshots:snapshot-actions.kept.inPlace', { ...words, disks: inPlace, count: inPlace.length })
       : undefined;
     this.#d.messages.notify(said ?? msg(SAVED[how], words));
   }
@@ -355,7 +356,7 @@ export class SnapshotActions {
       return;
     }
     r.save(
-      { type: 'suspend' },
+      { type: 'suspend', template: this.#d.agent.owesRenew() },
       {
         progress: this.#progress,
         chunk: () => undefined,

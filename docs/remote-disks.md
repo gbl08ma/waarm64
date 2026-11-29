@@ -193,7 +193,7 @@ serial console (`root`/`root`, staying logged in there, as Alpine's); the user l
 logind has the session and its `XDG_RUNTIME_DIR` (typed sooner, sway found none), the caches dropped and memory
 compacted (`--compact`). **No GL client runs before the snapshot:** `~/start-desktop.sh`, typed on tty1, waits there
 (the snapshot's screen: "Starting the desktop...") for the machine's new id (the agent's RENEW at a template's first
-restore, agent/src/renew.rs) or the build's go (`/run/waarm64-demo-go`, after its snapshot), then starts sway
+restore, agent/src/renew.rs; a Suspend or snapshot before it keeps it owed: devices.md "A template's identity") or the build's go (`/run/waarm64-demo-go`, after its snapshot), then starts sway
 (`WLR_RENDERER=gles2` on a 3D machine) and in it each app through `swaymsg exec`, the last (foot) running the
 `countdown` (`{script, run, window, name, seconds, notes?}`: `~/open-firefox.sh`, `~/open-shader-demo.sh`, 5 s; which
 shows the `notes` (what else is installed, that the app takes a while, `sudo pacman -S`, the demo network's web), says

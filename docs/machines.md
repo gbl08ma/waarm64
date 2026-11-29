@@ -768,8 +768,9 @@ The file's format, what the core saves and the page's toolbar and header fields:
   opens the record the commit wrote (tests/page-restore.test.ts).
 - **Import a file** copies it into the machine's snapshots after the header check (one of another shape is kept,
   orphaned).
-- **A template** (`template: true` in the header, set only by `tools/snapshot-template.ts`, never by the page): its
-  restore has the guest agent renew the guest's identity (devices.md "A template's identity").
+- **A template** (`template: true` in the header, set by `tools/snapshot-template.ts`; the page sets it only on a save
+  of a template's restore whose agent hasn't renewed it yet): its restore, or such a suspended copy's resume, has the
+  guest agent renew the guest's identity (devices.md "A template's identity").
 - The page's header is format 2: a stored machine's `name`, `shape`, `shapeHash`, URL disks' `urls` and the stored disks' generations under it (`bases`, §5.1 "Unrestorable"), and the pins
   in `disks`; `web/snapshot-file.ts`'s container and the core's state are as for any snapshot.
 

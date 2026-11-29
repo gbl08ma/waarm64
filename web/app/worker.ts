@@ -83,10 +83,10 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       });
       break;
     case 'snapshot':
-      void saveSnapshot(running(), m.id, m.handle, m.keep, m.whole, m.stage);
+      void saveSnapshot(running(), m.id, m.handle, m.keep, m.whole, m.stage, m.template);
       break;
     case 'suspend':
-      void suspend(running(), m.id);
+      void suspend(running(), m.id, m.template);
       break;
     case 'snapshot-spare':
       return spareBuffer(m.id, m.buffer);
@@ -182,8 +182,9 @@ function running(): Running | undefined {
 async function fromSnapshot(m: StartMessage, machine: Machine, snapshot: Blob, resume: boolean) {
   // The snapshot's RAM (the machine's from here, for a failure to get its memory: `Reached`).
   const r = await openRestore(snapshot, m, machine, resume, await codec(), warming.pooled, (p) => (ramMiB = p.ramMiB));
-  // Its guest's leases renewed once the page's connections are up; a template's identity too (web/snapshot-file.ts `asTemplate`).
-  post({ type: 'restored', template: !resume && r.header.template === true });
+  // Its guest's leases renewed once the page's connections are up; a template's identity too (web/snapshot-file.ts
+  // `asTemplate`), also a suspended copy's whose run still owed it (web/app/worker-snapshot.ts `meta`).
+  post({ type: 'restored', template: r.header.template === true });
   ramMiB = r.plan.ramMiB;
   serialTail = r.serial;
   return r;

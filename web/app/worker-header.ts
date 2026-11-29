@@ -21,8 +21,11 @@ export type Session = {
   about?: StartMessage['about'];
 };
 
-/** A snapshot's header fields (beside the core's): what the machine is, its shape for a stored one, the terminal's tail. */
-export function header(s: Session, label: string | undefined, serial: string) {
+/**
+ * A snapshot's header fields (beside the core's): what the machine is, its shape for a stored one, the terminal's tail;
+ * `template: true` while the run owes a template's renewal (web/app/worker-snapshot.ts `meta`).
+ */
+export function header(s: Session, label: string | undefined, serial: string, template = false) {
   const about = s.about
     ? {
         name: s.about.name,
@@ -33,7 +36,17 @@ export function header(s: Session, label: string | undefined, serial: string) {
         format: 2,
       }
     : {};
-  return { machine: s.name, label, ncpus: s.ncpus, disk: s.disk, devices: s.kinds, cpu: s.cpu, serial, ...about };
+  return {
+    machine: s.name,
+    label,
+    ncpus: s.ncpus,
+    disk: s.disk,
+    devices: s.kinds,
+    cpu: s.cpu,
+    serial,
+    ...about,
+    ...(template ? { template: true } : {}),
+  };
 }
 
 /**

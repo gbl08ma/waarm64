@@ -67,12 +67,16 @@ export async function checkSnapshot(r: Running | undefined, id: number, what: 's
   post({ type: 'snapshot-check', id, ...(refused ? { refused } : {}) });
 }
 
-/** The header's fields for the machine as it is now. */
-function meta(r: Running) {
+/**
+ * The header's fields for the machine as it is now; `template`: the run's agent still owes the renewal of a template's
+ * restore (docs/devices.md "A template's identity"), so this snapshot or suspended copy is flagged as one, and its
+ * restore or resume renews.
+ */
+function meta(r: Running, template: boolean) {
   // The terminal's tail from a line start: a cut escape sequence would draw garbage in the restored terminal.
   const serial = r.serial();
   const cut = serial.length >= TAIL ? serial.indexOf('\n') + 1 : 0;
-  return header(r.session, r.machine.label, serial.slice(cut));
+  return header(r.session, r.machine.label, serial.slice(cut), template);
 }
 
 type Out = {
@@ -157,7 +161,7 @@ async function pausedWrite(
   id: number,
   sink: Sink,
   lz: Codec,
-  o: { whole: boolean; pool?: SavePool; stage?: Staging },
+  o: { whole: boolean; template: boolean; pool?: SavePool; stage?: Staging },
 ) {
   const v = r.vm;
   progress(id, msg('snapshots:worker-snapshot.phase.pausing'), 0);
@@ -166,7 +170,7 @@ async function pausedWrite(
   const pause = performance.now() - t0;
   const stage = o.stage;
   const write = () =>
-    writeSnapshot(v, stage?.sink ?? sink, meta(r), lz, {
+    writeSnapshot(v, stage?.sink ?? sink, meta(r, o.template), lz, {
       omit: (slot) => !o.whole && r.inPlace(slot),
       pool: o.pool,
       sized: stage && ((bound) => stage.sized(bound)),
@@ -212,7 +216,7 @@ function poolFor(r: Running) {
  * machine runs again. Only the writing is between pause and resume: the file's stream is opened before, and closed
  * (flushed) after. A file save with `stage` (the page's name for its staging file) writes to that file in OPFS while it
  * has room, and after the resume copies it into the picked file and removes it, or, for a download, hands the page the
- * file (which the page removes). One save at a time, the copy included.
+ * file (which the page removes). One save at a time, the copy included. `template`: flagged as one (`meta`).
  */
 export async function saveSnapshot(
   r: Running | undefined,
@@ -221,6 +225,7 @@ export async function saveSnapshot(
   keep?: string,
   whole = false,
   stage?: string,
+  template = false,
 ) {
   const fail = (error: unknown) => post({ type: 'snapshot-error', id, error: toWire(error) });
   const refused = cantSave(r);
@@ -244,7 +249,7 @@ export async function saveSnapshot(
       hinted = await hint(r, id);
       started = await pool.ready();
       const t0 = performance.now();
-      w = await pausedWrite(r, id, out.sink, lz, { whole, pool: started.pool, stage: staged });
+      w = await pausedWrite(r, id, out.sink, lz, { whole, template, pool: started.pool, stage: staged });
       pausedMs = performance.now() - t0;
     } finally {
       r.vm.release(); // the guest's free memory back to it, the save done or not
@@ -303,10 +308,10 @@ function cantSave(r: Running | undefined) {
 }
 
 /** Writes the suspended copy beside the overlay in `home`; its size and where the time went (but the pause's). */
-async function writeSuspended(r: Running, home: string, id: number, lz: Codec, pool?: SavePool) {
+async function writeSuspended(r: Running, home: string, id: number, lz: Codec, template: boolean, pool?: SavePool) {
   const out = await suspendWriter(home, makeRoom);
   try {
-    const w = await writeSnapshot(r.vm, (chunk) => out.write(chunk), meta(r), lz, {
+    const w = await writeSnapshot(r.vm, (chunk) => out.write(chunk), meta(r, template), lz, {
       suspend: true,
       pool,
       progress: throttled(id, msg('machine:worker-snapshot.phase.suspending')),
@@ -340,9 +345,10 @@ function cantSuspend(r: Running | undefined) {
 /**
  * Suspends the machine (docs/frontend.md "Suspend"): paused, its snapshot without the disk's blocks
  * is written beside the overlay, and the machine is closed without running another step, so the
- * overlay is exactly what the file's RAM expects. A failure before that leaves it running.
+ * overlay is exactly what the file's RAM expects. A failure before that leaves it running. `template`: flagged as one
+ * (`meta`).
  */
-export async function suspend(r: Running | undefined, id: number) {
+export async function suspend(r: Running | undefined, id: number, template = false) {
   const fail = (error: unknown) => post({ type: 'snapshot-error', id, error: toWire(error) });
   const refused = cantSuspend(r);
   if (refused || !r?.home) return fail(refused);
@@ -364,7 +370,7 @@ export async function suspend(r: Running | undefined, id: number) {
     if (!(await r.vm.pause())) throw new MsgError('snapshots:worker-snapshot.ended');
     paused = true;
     const pause = performance.now() - t0;
-    const { bytes, phases } = await writeSuspended(r, home, id, lz, started.pool);
+    const { bytes, phases } = await writeSuspended(r, home, id, lz, template, started.pool);
     const pausedMs = performance.now() - t0;
     pool.close(true); // the suspend ends the machine, and the page this worker
     // From here the machine must not run: the file is only good for the disk as it is now.
