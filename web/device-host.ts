@@ -3,7 +3,7 @@
 import type { UsbFromWorker, UsbIdentity, UsbState, UsbToWorker, UsbVirtual } from './usb-device.ts';
 import { CLOSE_MS, Devices, specPorts, stateBuffers, type DevicesInit } from './devices.ts';
 import { ring } from './virtio.ts';
-import { fromWire, type Msg } from './msg.ts';
+import { fromWire, MsgError, toWire, type Msg, type WireError } from './msg.ts';
 import type { DeviceAnswer, FromDeviceWorker, ToDeviceWorker } from './device-worker.ts';
 import type { InspectAnswer, InspectQuery } from './surface.ts';
 import { newWorker, type WarmWorkers } from './warm-workers.ts';
@@ -43,6 +43,23 @@ async function ringAsync(bell: Int32Array, stopped: () => boolean) {
   }
 }
 
+/** What the devices tell the user while the machine runs on: a `Msg` of theirs, or a backend's fault (an error's words). */
+export type DeviceNotice = Msg | WireError;
+
+/** A backend's error outside a request and outside `serve` (its timer's, a port's handler): the user is told; the backends serve on. */
+const fault = (err: unknown) =>
+  toWire(
+    new MsgError('machine:device-host.fault', undefined, {
+      cause: new MsgError('machine:device-host.fault.cause', undefined, { cause: err }),
+    }),
+  );
+
+/** What a request in flight fails with when a message between this thread and the device worker couldn't be read. */
+const unread = (which: string) =>
+  new MsgError('machine:device-host.unread', undefined, {
+    cause: new Error(`device worker: ${which} couldn't be read (messageerror)`),
+  });
+
 /** `e` as an Error (what a promise rejects with and a function throws here). */
 const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 
@@ -72,7 +89,7 @@ export async function deviceHost(
   init: DevicesInit,
   bellAddr: number,
   parallel: boolean,
-  notice?: (m: Msg) => void,
+  notice?: (m: DeviceNotice) => void,
   warm?: WarmWorkers,
   ending?: boolean | Ending,
   handed?: () => void,
@@ -102,6 +119,7 @@ export async function deviceHost(
       settle: async () => {
         if (failed) throw failed;
       },
+      broken: () => failed,
       failure: (e: unknown) => backendsFailure(bell, failure, e),
       quiesce: () =>
         ringAsync(bell, () => closed).catch(async (e: unknown) => {
@@ -144,6 +162,7 @@ export async function deviceHost(
         await pending;
         pending = undefined;
       },
+      broken: () => undefined, // a poll's error is `settle`'s
       failure: async (e: unknown) => asError(e), // a poll's own error, which `settle` throws
       quiesce: async () => {
         await pending;
@@ -190,7 +209,11 @@ export async function deviceHost(
       if (failed !== undefined) return reject(failed);
       if (ended) return settle(closed);
       const id = askId++;
-      waiting.set(id, { answer: (a) => settle(() => answer(a)), fail: reject, closed: () => settle(closed) });
+      waiting.set(id, {
+        answer: (a) => (a.type === 'failed' ? reject(fromWire(a.error)) : settle(() => answer(a))),
+        fail: reject,
+        closed: () => settle(closed),
+      });
       worker.postMessage({ ...m, id });
     });
   const settleAll = (how: (w: Waiter) => void) => {
@@ -212,7 +235,21 @@ export async function deviceHost(
   let closedWith = (_stats?: unknown) => {};
   const ready = new Promise<void>((resolve, reject) => {
     let started = false;
-    worker.onerror = (e) => reject(new Error(`device worker: ${e.message}`));
+    // After `ready`, an `error` event is a backend's uncaught error (its timer's, a port's handler: the device worker
+    // reports what it catches as `fault`, this is the rest): told, the backends serving on. A message that can't be
+    // read fails the requests in flight (which it was isn't known), not the machine.
+    worker.onerror = (e) => {
+      const err = new Error(`device worker: ${e.message}`);
+      if (!started) return reject(err);
+      e.preventDefault();
+      notice?.(fault(err));
+    };
+    const lost = (which: string) => {
+      const err = unread(which);
+      if (!started) return reject(err);
+      settleAll((w) => w.fail(err));
+    };
+    worker.onmessageerror = () => lost('an answer');
     worker.onmessage = (e: MessageEvent<FromDeviceWorker>) => {
       const m = e.data;
       if (m.type === 'ready') {
@@ -226,7 +263,9 @@ export async function deviceHost(
         const why = failed;
         failedNow(why);
         settleAll((w) => w.fail(why));
-      } else if (m.type === 'console') out(m.device, m.text);
+      } else if (m.type === 'fault') notice?.(fault(fromWire(m.error)));
+      else if (m.type === 'unread') lost('a request');
+      else if (m.type === 'console') out(m.device, m.text);
       else if (m.type === 'notice') notice?.(m.message);
       else if (m.type === 'closed') {
         ended = true;
@@ -262,6 +301,8 @@ export async function deviceHost(
     settle: async () => {
       if (failed !== undefined) throw failed;
     },
+    /** The backends' error once `Devices.serve` threw (the machine can't go on: web/vm.ts's run loop throws it), else undefined. */
+    broken: () => failed,
     failure: failureOf,
     // A remote disk's requests run on after a poll (realtime, R4): they complete before the doorbell is answered.
     quiesce: async () => {

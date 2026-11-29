@@ -12,14 +12,15 @@ import type { WarmWorkers } from '../web/warm-workers.ts';
 import { CLOSE_MS, Devices, type DevicesInit } from '../web/devices.ts';
 import type { FromDeviceWorker, ToDeviceWorker } from '../web/device-worker.ts';
 import { openOverlay } from '../web/overlay.ts';
-import { toWire } from '../web/msg.ts';
+import { msgOf, toWire, type WireError } from '../web/msg.ts';
 import { Ending } from '../web/worker-end.ts';
 
 class FakeDeviceWorker {
   sent: ToDeviceWorker[] = [];
   terminated = false;
   onmessage: ((e: { data: FromDeviceWorker }) => void) | null = null;
-  onerror: ((e: { message: string }) => void) | null = null;
+  onerror: ((e: { message: string; preventDefault: () => void }) => void) | null = null;
+  onmessageerror: ((e: unknown) => void) | null = null;
   postMessage(m: ToDeviceWorker) {
     this.sent.push(m);
   }
@@ -46,7 +47,12 @@ class FakeDeviceWorker {
 const BELL = 64;
 
 /** A host over a fake device worker in a fake worker scope; `ready` posts `ready` (or the start's error). */
-async function host(start: FromDeviceWorker = { type: 'ready' }, fake = new FakeDeviceWorker(), ending?: boolean | Ending) {
+async function host(
+  start: FromDeviceWorker = { type: 'ready' },
+  fake = new FakeDeviceWorker(),
+  ending?: boolean | Ending,
+  notice?: (m: unknown) => void,
+) {
   const g = globalThis as Record<string, unknown>;
   const scope = class {};
   g.WorkerGlobalScope = scope;
@@ -55,7 +61,7 @@ async function host(start: FromDeviceWorker = { type: 'ready' }, fake = new Fake
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
   const init: DevicesInit = { memory, shared: [0], ram: 4096, ramSize: 0, signal: 0, specs: [{ type: 'rng' }], deterministic: false };
   try {
-    const h = deviceHost(init, BELL, false, undefined, warm, ending);
+    const h = deviceHost(init, BELL, false, notice, warm, ending);
     await fake.answer(start);
     return { h: await h, fake, bell: new Int32Array(memory.buffer, BELL, 2) };
   } finally {
@@ -176,6 +182,66 @@ test("a backend's error after the start reaches a quiesce, the save waiting and 
   await assert.rejects(h.flush(), /virtio-rng: boom/);
   assert.match(String(await h.failure(new Error('device backends failed (see their error)'))), /virtio-rng: boom/);
   assert.equal(await h.failure('other'), (await h.failure('other')), 'the same error');
+  assert.match(String(h.broken()), /virtio-rng: boom/, "what the VM's run loop throws (web/vm.ts): the machine fails with it");
+});
+
+/** `p`'s outcome, or 'hangs' if it doesn't settle within `ms`. */
+const within = <T>(p: Promise<T>, ms = 500) =>
+  Promise.race([
+    p.then(
+      (v) => ({ v }),
+      (e: unknown) => ({ e }),
+    ),
+    new Promise<'hangs'>((r) => setTimeout(r, ms, 'hangs')),
+  ]);
+
+test("an uncaught error in the device worker after its start (a backend's own timer) is told, and the machine goes on (#273)", async () => {
+  const notices: unknown[] = [];
+  const { h, fake } = await host({ type: 'ready' }, new FakeDeviceWorker(), undefined, (m) => notices.push(m));
+  const saving = h.save();
+  fake.onerror!({ message: 'Uncaught Error: completion ring full', preventDefault: () => {} });
+  await fake.answer({ type: 'saved', id: fake.last('save').id, state: ['s'] });
+  assert.deepEqual(await within(saving), { v: ['s'] }, 'a request in flight is answered as before');
+  assert.equal(h.broken(), undefined, 'not a failure of the machine: the backends serve on');
+  assert.equal(notices.length, 1);
+  const told = notices[0] as WireError;
+  assert.equal(told.msg?.key, 'machine:device-host.fault');
+  assert.match(told.cause?.cause?.text ?? '', /completion ring full/, 'the error as the detail, under what it means');
+  // What the device worker caught itself (an unhandled rejection, which no `error` event reports): the same.
+  await fake.answer({ type: 'fault', error: toWire(new Error('pump: boom')) });
+  assert.equal(notices.length, 2);
+  assert.equal((notices[1] as WireError).msg?.key, 'machine:device-host.fault');
+  assert.match((notices[1] as WireError).cause?.cause?.text ?? '', /pump: boom/);
+  assert.equal(h.broken(), undefined);
+});
+
+test("an answer that can't be read (messageerror) fails the requests in flight, not the machine", async () => {
+  const { h, fake } = await host();
+  const saving = h.save();
+  const flushing = h.flush();
+  fake.onmessageerror!({});
+  for (const p of [saving, flushing] as Promise<unknown>[]) {
+    const r = await within(p);
+    assert.ok(r !== 'hangs' && 'e' in r, `rejected, not ${JSON.stringify(r)}`);
+    assert.equal(msgOf(r.e)?.key, 'machine:device-host.unread');
+  }
+  assert.equal(h.broken(), undefined);
+  const later = h.flush();
+  await fake.answer({ type: 'flushed', id: fake.last('flush').id });
+  assert.deepEqual(await within(later), { v: undefined }, 'later requests are answered');
+});
+
+test("a request the device worker couldn't read, or whose handling threw, fails with that", async () => {
+  const { h, fake } = await host();
+  const saving = h.save();
+  await fake.answer({ type: 'unread' });
+  const r = await within(saving);
+  assert.ok(r !== 'hangs' && 'e' in r && msgOf(r.e)?.key === 'machine:device-host.unread', JSON.stringify(r));
+  const draining = h.flush();
+  await fake.answer({ type: 'failed', id: fake.last('flush').id, error: toWire(new Error('no backends')) });
+  const d = await within(draining);
+  assert.ok(d !== 'hangs' && 'e' in d && /no backends/.test(String(d.e)), JSON.stringify(d));
+  assert.equal(h.broken(), undefined);
 });
 
 test('Devices.open releases the overlays it opened when a disk fails to open or a restore throws', async () => {

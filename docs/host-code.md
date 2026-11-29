@@ -50,8 +50,21 @@ per audio period; cold when it runs per attach, start, lease or snapshot. On a h
    after it, or for a failure that may pass, the start fails (`not-resumed`, frontend.md "Suspend") and the first
    attempt's workers end with the machine worker. A boot instead follows its failed resume at once (no `await` between
    them), so a stop meanwhile ends it as any start's: nothing is posted after `stopped`.
-2. **A worker's failure reaches its owner after start too**: `onerror` and `messageerror` lead to the same path as a
-   posted error, not only to the start's promise (a promise settled once ignores a later reject).
+2. **A worker's failure reaches its owner after start too**: `onerror` and `messageerror` have handlers after the
+   start as well as before it (a promise settled once ignores a later reject), every request is answered, and the
+   failure goes as far as what it breaks. The device worker (web/device-worker.ts, web/device-host.ts) shows the
+   kinds:
+   - a request whose handling throws (no backends, an answer that can't be cloned) is answered with its error
+     (`failed`, or the request's own error form), and what asked rejects with it;
+   - `Devices.serve` throwing means the backends stopped: a posted `error`, every request after it fails, and the VM's
+     run loop throws it (`broken`), so the machine fails with it (in realtime nothing else waits on the doorbell);
+   - a backend's error outside a request and outside `serve` (a timer's, a port's handler, the sound sink's pump, a
+     rejection nothing handled: the worker's own `error` and `unhandledrejection` listeners catch them, each error once;
+     the owner's `onerror` the rest) is told to the user as a notice ([One of the machine's devices failed](ui:machine:device-host.fault)),
+     and the machine runs on: the other devices are fine, and failing a healthy machine for one would lose its session;
+   - a message that can't be read (`messageerror`, most likely memory) on either side fails the requests in flight
+     (`machine:device-host.unread`: which one it was isn't known), and before the start fails the start.
+   The vCPU workers' `messageerror`, either side, ends the run with an error (a lost end or clock answer isn't repeated).
 3. **Network fetches have a deadline** (`AbortSignal.timeout`) where a hang would hold a start, a drain or a lock.
 4. **Requests and answers pair by id**, not by arrival order, when two can be in flight.
 5. **Reads that must agree come from one transaction** (IndexedDB: keys and values, read-then-write with `add`).

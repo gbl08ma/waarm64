@@ -37,16 +37,24 @@ export type ToDeviceWorker =
   /** The vCPUs paused or resumed (`Devices.paused`): a `flush` after it answers once it's done. */
   | { type: 'paused'; on: boolean }
   | { type: 'close' };
-/** Device worker → owner: an `error` before `ready` is the start's, after it a backend's (`Devices.serve` threw). */
+/**
+ * Device worker → owner: an `error` before `ready` is the start's, after it a backend's (`Devices.serve` threw: the
+ * machine can't go on). A `fault` is a backend's error outside a request and outside `serve` (a timer's, a port's
+ * handler, a rejection nothing handled): the backends serve on, and the owner tells the user. `unread`: a request
+ * that couldn't be read (a `messageerror`), whose id is unknown.
+ */
 export type FromDeviceWorker =
   | { type: 'ready' }
   | { type: 'error'; message: string; error: WireError }
+  | { type: 'fault'; error: WireError }
+  | { type: 'unread' }
   | { type: 'console'; device: number; text: string }
   | { type: 'notice'; message: Msg }
   | DeviceAnswer
   | { type: 'closed'; stats?: unknown };
-/** The answer to the request with the same id. */
+/** The answer to the request with the same id; `failed` when its handling threw (no backends, an answer not cloneable). */
 export type DeviceAnswer =
+  | { type: 'failed'; id: number; error: WireError }
   | { type: 'flushed'; id: number }
   | { type: 'drained'; id: number }
   | { type: 'saved'; id: number; state?: unknown[]; error?: string; wire?: WireError }
@@ -68,117 +76,162 @@ if (nav.usb) registerUsbOpener('usb', webUsbOpener(nav.usb));
 if (nav.hid) registerUsbOpener('hid', webHidOpener(nav.hid));
 
 let devices: Devices | undefined;
+/** `init` came: a message that can't be read is a request's from then on, the start's before. */
+let initialized = false;
+
+const post = (m: FromDeviceWorker, transfer: Transferable[] = []) => self.postMessage(m, transfer);
+const errorText = (err: unknown) => String(err instanceof Error ? err.message : err);
+/**
+ * Request `id`'s answer: `work`'s value through `answer`, or `failure` with the error if either throws or `work`
+ * rejects (no backends yet, an answer that can't be cloned): every request is answered (docs/host-code.md §2.2).
+ */
+function reply<T>(
+  id: number,
+  work: () => T | Promise<T>,
+  answer: (v: T) => void,
+  failure: (err: unknown) => void = (err) => post({ type: 'failed', id, error: toWire(err) }),
+) {
+  let p: Promise<T>;
+  try {
+    p = Promise.resolve(work());
+  } catch (err) {
+    failure(err);
+    return;
+  }
+  p.then(answer).catch(failure);
+}
+const diskError = (id: number) => (err: unknown) => post({ type: 'disk', id, error: errorText(err) });
 
 self.onmessage = (e: MessageEvent<ToDeviceWorker>) => {
-  if (e.data.type === 'init')
-    start(e.data).catch((err) =>
-      self.postMessage({ type: 'error', message: String(err), error: toWire(err) } satisfies FromDeviceWorker),
+  const m = e.data;
+  if (m.type === 'init') {
+    initialized = true;
+    start(m).catch((err: unknown) => post({ type: 'error', message: String(err), error: toWire(err) }));
+  } else if (m.type === 'paused') devices?.paused(m.on);
+  else if (m.type === 'flush')
+    post({ type: 'flushed', id: m.id }); // after every earlier message
+  else if (m.type === 'drain') {
+    const id = m.id;
+    reply(
+      id,
+      () => devices!.drain(),
+      () => post({ type: 'drained', id }),
     );
-  else if (e.data.type === 'paused') devices?.paused(e.data.on);
-  else if (e.data.type === 'flush')
-    self.postMessage({ type: 'flushed', id: e.data.id } satisfies FromDeviceWorker); // after every earlier message
-  else if (e.data.type === 'drain') {
-    const id = e.data.id;
-    void devices!.drain().then(() => self.postMessage({ type: 'drained', id } satisfies FromDeviceWorker));
-  } else if (e.data.type === 'save') {
+  } else if (m.type === 'save') {
     // The backends' state for a snapshot (the owner has the devices quiet).
-    const id = e.data.id;
-    devices!.save().then(
-      (state) => self.postMessage({ type: 'saved', id, state } satisfies FromDeviceWorker, stateBuffers(state)),
-      (err) =>
-        self.postMessage({
-          type: 'saved',
-          id,
-          error: String(err instanceof Error ? err.message : err),
-          wire: toWire(err),
-        } satisfies FromDeviceWorker),
+    const id = m.id;
+    reply(
+      id,
+      () => devices!.save(),
+      (state) => post({ type: 'saved', id, state }, stateBuffers(state)),
+      (err) => post({ type: 'saved', id, error: errorText(err), wire: toWire(err) }),
     );
-  } else if (e.data.type === 'refusal') {
+  } else if (m.type === 'refusal') {
     // Why a snapshot would be refused now, asked before it touches the machine (a failed ask refuses nothing: `save` decides).
-    const id = e.data.id;
-    devices!.refusal().then(
-      (refused) => self.postMessage({ type: 'refusal', id, refused } satisfies FromDeviceWorker),
-      () => self.postMessage({ type: 'refusal', id } satisfies FromDeviceWorker),
+    const id = m.id;
+    reply(
+      id,
+      () => devices!.refusal(),
+      (refused) => post({ type: 'refusal', id, refused }),
+      () => post({ type: 'refusal', id }),
     );
-  } else if (e.data.type === 'written' || e.data.type === 'blocks') {
+  } else if (m.type === 'written') {
     // A disk's changes for a snapshot: the blocks its overlay holds, then their bytes in batches.
-    const m = e.data;
     const { id, device } = m;
-    try {
-      if (m.type === 'written')
-        self.postMessage({ type: 'disk', id, written: devices!.written(device) } satisfies FromDeviceWorker);
-      else {
-        const bytes = devices!.blocks(device, m.blocks);
-        self.postMessage({ type: 'disk', id, bytes } satisfies FromDeviceWorker, { transfer: [bytes.buffer] });
-      }
-    } catch (err) {
-      self.postMessage({
-        type: 'disk',
-        id,
-        error: String(err instanceof Error ? err.message : err),
-      } satisfies FromDeviceWorker);
-    }
-  } else if (e.data.type === 'compact') {
+    reply(
+      id,
+      () => devices!.written(device),
+      (written) => post({ type: 'disk', id, written }),
+      diskError(id),
+    );
+  } else if (m.type === 'blocks') {
+    const { id, device, blocks } = m;
+    reply(
+      id,
+      () => devices!.blocks(device, blocks),
+      (bytes) => post({ type: 'disk', id, bytes }, [bytes.buffer]),
+      diskError(id),
+    );
+  } else if (m.type === 'compact') {
     // The overlays compacted after a trim the page asked for (web/devices.ts `Devices.compact`).
-    const id = e.data.id;
-    devices!.compact(e.data.measure).then(
-      (compacted) => self.postMessage({ type: 'disk', id, compacted } satisfies FromDeviceWorker),
-      (err) =>
-        self.postMessage({
-          type: 'disk',
-          id,
-          error: String(err instanceof Error ? err.message : err),
-        } satisfies FromDeviceWorker),
+    const { id, measure } = m;
+    reply(
+      id,
+      () => devices!.compact(measure),
+      (compacted) => post({ type: 'disk', id, compacted }),
+      diskError(id),
     );
-  } else if (e.data.type === 'hint') {
+  } else if (m.type === 'hint') {
     // The balloon's free page hint before a snapshot (web/balloon.ts), answered when the guest said STOP or the wait ended.
-    const id = e.data.id;
-    devices!.hint(e.data.ms).then(
-      (hinted) => self.postMessage({ type: 'disk', id, hinted } satisfies FromDeviceWorker),
-      (err) =>
-        self.postMessage({
-          type: 'disk',
-          id,
-          error: String(err instanceof Error ? err.message : err),
-        } satisfies FromDeviceWorker),
+    const { id, ms } = m;
+    reply(
+      id,
+      () => devices!.hint(ms),
+      (hinted) => post({ type: 'disk', id, hinted }),
+      diskError(id),
     );
-  } else if (e.data.type === 'inspect') {
+  } else if (m.type === 'inspect') {
     // A disk's surface or one of its ranges (web/surface.ts), from the maps in memory; the arrays transferred.
-    const id = e.data.id;
-    devices!.inspect(e.data.device, e.data.query).then(
-      (inspected) =>
-        self.postMessage({ type: 'disk', id, inspected } satisfies FromDeviceWorker, answerBuffers(inspected)),
-      (err) =>
-        self.postMessage({
-          type: 'disk',
-          id,
-          error: String(err instanceof Error ? err.message : err),
-        } satisfies FromDeviceWorker),
+    const { id, device, query } = m;
+    reply(
+      id,
+      () => devices!.inspect(device, query),
+      (inspected) => post({ type: 'disk', id, inspected }, answerBuffers(inspected)),
+      diskError(id),
     );
-  } else if (e.data.type === 'release') devices!.release();
-  else if (e.data.type === 'close') {
-    // What the backends hold back (a shared folder's write sessions) lands first, bounded: a host that doesn't answer doesn't keep the page.
+  } else if (m.type === 'release') devices?.release();
+  else {
+    // `close`. What the backends hold back (a shared folder's write sessions) lands first, bounded: a host that doesn't answer doesn't keep the page.
     void Promise.race([devices?.drain().catch(() => {}), new Promise((r) => setTimeout(r, CLOSE_MS))]).then(() => {
       const stats = devices?.stats(); // the blk devices' timers (spec `stats`), before close
       devices?.close();
       // No `self.close()`: a nested worker's own close goes through its owner, and Chromium strands it as it does a
       // `terminate` just before the owner's end (web/worker-end.ts `endWithOwner`). The owner's end ends this worker.
-      self.postMessage({ type: 'closed', stats } satisfies FromDeviceWorker);
+      post({ type: 'closed', stats });
     });
   }
 };
 
+// A request that can't be read (its clone failed: most likely memory): before `init` it is the start's (which then
+// fails instead of waiting for good), after it the owner fails what it has in flight, not knowing which it was.
+self.onmessageerror = () => {
+  if (!initialized) {
+    const err = new Error("device worker: its start couldn't be read");
+    post({ type: 'error', message: String(err), error: toWire(err) });
+  } else post({ type: 'unread' });
+};
+
+// A backend's error outside a request and outside `serve`: a timer's or an event handler's (an `error` event), or a
+// rejection nothing handled (which no event of the owner's reports). Told to the owner, which tells the user; each
+// error once (a timer that throws throws again), and not passed on as the owner's `error` event as well.
+const told = new Set<string>();
+const fault = (err: unknown) => {
+  const key = errorText(err);
+  if (told.has(key) || told.size >= 16) return;
+  told.add(key);
+  console.warn('waarm64: a device backend failed', err);
+  post({ type: 'fault', error: toWire(err) });
+};
+self.addEventListener('error', (e: ErrorEvent) => {
+  e.preventDefault();
+  fault(e.error ?? e.message);
+});
+self.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
+  e.preventDefault();
+  fault(e.reason);
+});
+
 async function start(init: Init) {
   devices = await Devices.open(
     init,
-    (device, text) => self.postMessage({ type: 'console', device, text } satisfies FromDeviceWorker),
-    (message) => self.postMessage({ type: 'notice', message } satisfies FromDeviceWorker),
+    (device, text) => post({ type: 'console', device, text }),
+    (message) => post({ type: 'notice', message }),
   );
   // The page's `?iostats` (bench/remote-disk): the blk timers whenever the page asks, between requests.
   if (init.specs.some((d) => d.type === 'blk' && d.stats))
     new BroadcastChannel('waarm64-iostats').onmessage = (e) => {
       if (e.data === 'ask') (e.target as BroadcastChannel).postMessage(devices!.stats());
     };
-  self.postMessage({ type: 'ready' } satisfies FromDeviceWorker);
+  post({ type: 'ready' });
   await devices.serve(new Int32Array(init.memory.buffer, init.bell, 2));
 }

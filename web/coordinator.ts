@@ -123,6 +123,9 @@ export function coordinator(c: {
       const h: Handle = { post: (m, t) => w.postMessage(m, t ?? []), terminate: () => w.terminate() };
       w.onmessage = (e: MessageEvent<VcpuEnd | VcpuClock>) => heard(h, e.data);
       w.onerror = (e) => ended({ type: 'error', cpu: -1, message: e.message });
+      // A message that can't be read (its clone failed): a run's end or a clock's answer lost, which nothing would repeat.
+      w.onmessageerror = () =>
+        ended({ type: 'error', cpu: -1, message: `a ${which} worker's message couldn't be read (messageerror)` }); // i18n-ignore: a developer's words
       return h;
     }
     const { Worker: NodeWorker } = await import('node:worker_threads');

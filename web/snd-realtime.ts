@@ -189,9 +189,18 @@ export function ringSink(
     now?: () => number;
     schedule?: boolean;
     untaken?: () => number;
+    fault?: (e: unknown) => void;
   } = {},
 ) {
   const ring = o.ring ?? newRing();
+  // A pump's error in the wake loop: reported as an uncaught error is (the device worker tells its owner, which tells
+  // the user: web/device-worker.ts), and the loop goes on. `fault` is for tests.
+  const fault =
+    o.fault ??
+    ((e: unknown) =>
+      setTimeout(() => {
+        throw e;
+      }));
   const { h, data } = ringViews(ring);
   const now = o.now ?? (() => performance.now());
   const post = (m: SndToPage) => o.port?.postMessage(m);
@@ -347,14 +356,23 @@ export function ringSink(
     }
     if (waiting) return;
     waiting = true;
+    // An async loop: a throw in it would be a rejection nothing hears, ending it with `waiting` set, so that nothing
+    // pumped again (no completion, the guest's next write an EIO). A pump that throws is reported, and the next goes on.
     void (async () => {
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stop() clears it while the loop waits
-      while (running) {
-        const w = Atomics.waitAsync(h, WAKE, Atomics.load(h, WAKE), PUMP_MS);
-        if (w.async) await w.value;
-        if (running) pump(); // eslint-disable-line @typescript-eslint/no-unnecessary-condition -- as above
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stop() clears it while the loop waits
+        while (running) {
+          const w = Atomics.waitAsync(h, WAKE, Atomics.load(h, WAKE), PUMP_MS);
+          if (w.async) await w.value;
+          try {
+            if (running) pump(); // eslint-disable-line @typescript-eslint/no-unnecessary-condition -- as above
+          } catch (e) {
+            fault(e);
+          }
+        }
+      } finally {
+        waiting = false;
       }
-      waiting = false;
     })();
   };
   /** Stops consuming; the time since START if the stream ran. */

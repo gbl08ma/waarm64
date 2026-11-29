@@ -341,8 +341,11 @@ export type FromWorker =
   /** The guest has (or no longer has) a driver using the keyboard: while it hasn't, the page sends the screen's keys to the serial console (the firmware's menus, GRUB). */
   | { type: 'keyboard'; live: boolean }
   | { type: 'status'; status: Status }
-  /** Something the devices say while the machine runs on (a ramdisk out of memory): the message bar shows it. */
-  | { type: 'notice'; message: Msg }
+  /**
+   * Something the devices say while the machine runs on (a ramdisk out of memory; a backend's error, as an error's
+   * words: web/device-host.ts `DeviceNotice`): the message bar shows it.
+   */
+  | { type: 'notice'; message: Msg | WireError }
   /**
    * The machine is restored (a snapshot, a suspended copy): the guest renews its leases once the connections are up; from
    * a template (a snapshot whose header has `template: true`), its agent renews the guest's identity too.

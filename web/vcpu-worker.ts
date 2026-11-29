@@ -192,8 +192,16 @@ function serve(
 if ('WorkerGlobalScope' in globalThis) {
   const self = globalThis as unknown as {
     onmessage: (e: MessageEvent<VcpuJob | VcpuClock>) => void;
+    onmessageerror: () => void;
     postMessage(m: unknown): void;
   };
+  // Its job or a clock's answer that can't be read (its clone failed): the run fails instead of waiting for good.
+  self.onmessageerror = () =>
+    self.postMessage({
+      type: 'error',
+      cpu: -1,
+      message: "a message to the vCPU worker couldn't be read (messageerror)", // i18n-ignore: a developer's words (the run's error)
+    } satisfies VcpuEnd);
   serve(
     (m) => self.postMessage(m),
     (on) => {

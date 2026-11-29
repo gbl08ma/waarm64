@@ -28,7 +28,7 @@ import { EV_CONFIG } from './virtio.ts';
 import { isQcow2, qcow2Size } from './qcow2.ts';
 import type { VcpuLiveness } from './liveness.ts';
 import { corrupt, SnapshotError } from './snapshot-file.ts';
-import { fromWire, msg, MsgError, type Msg, type WireError } from './msg.ts';
+import { fromWire, msg, MsgError, type WireError } from './msg.ts';
 import type { InspectAnswer, InspectQuery } from './surface.ts';
 import { cpuMask, type CpuFeature } from './cpu-features.ts';
 import { HEAP_FLOOR, MAX_SPILL, MAX_SPILL_BYTES, ramLayout } from './ram.ts';
@@ -50,7 +50,7 @@ import {
 } from './core.ts';
 import { Counter, helperReport, stats } from './counters.ts';
 import { coordinator } from './coordinator.ts';
-import { deviceHost, usbHost } from './device-host.ts';
+import { deviceHost, usbHost, type DeviceNotice } from './device-host.ts';
 import type { WarmWorkers } from './warm-workers.ts';
 import type { CloseOptions, Ending } from './worker-end.ts';
 export { HEAP_FLOOR, MAX_MEMORY0_RAM, MAX_SPILL, MAX_SPILL_BYTES, splitError, splitRam } from './ram.ts';
@@ -143,8 +143,11 @@ export type BootOptions = {
   initrd?: Uint8Array;
   cmdline: string;
   devices?: DeviceSpec[];
-  /** What the devices tell the user while the machine runs on (a ramdisk out of memory): the page's message bar. */
-  onNotice?: (m: Msg) => void;
+  /**
+   * What the devices tell the user while the machine runs on (a ramdisk out of memory; a backend's error outside a
+   * request, as an error's words: web/device-host.ts `DeviceNotice`): the page's message bar.
+   */
+  onNotice?: (m: DeviceNotice) => void;
   realtime?: boolean;
   framebuffer?: { width: number; height: number };
   /** Where in RAM the kernel goes (default 2 MiB); 0 for the bare-metal tests, linked at the start of RAM. */
@@ -1108,6 +1111,9 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
      */
     run(budget: number) {
       if (par) throw new Error('a parallel VM runs through runAsync');
+      // The backends failed (`Devices.serve` threw): in realtime nothing waits on the doorbell, so the machine fails here.
+      const broken = devices.broken();
+      if (broken) throw broken;
       exitAt ??= ex.vm_exit(vm);
       let steps = 0;
       for (;;) {
@@ -1165,6 +1171,8 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
           return { kind, steps, value, x };
         };
         for (;;) {
+          const broken = devices.broken(); // as in `run`: a vCPU waits on the doorbell only for a config write
+          if (broken) throw broken;
           pump();
           const end = await par.wait(10, { at: tx, value: seenHead });
           const steps = counter(Counter.STEPS) - s0;

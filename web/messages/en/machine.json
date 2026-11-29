@@ -471,6 +471,18 @@
     "message": "The snapshot's memory split doesn't work with Vulkan ({{why}}). Turn Vulkan off for the machine, or start it without the snapshot.",
     "note": "Error details: the cause under the headline machine:worker-start.vulkanSplit when a snapshot loaded on a machine with Vulkan has a memory split that leaves no room for Vulkan's memory; why and what to do. {{why}} is what is wrong with the split (a machines catalog message, lower case)."
   },
+  "device-host.fault": {
+    "message": "One of the machine's devices failed",
+    "note": "Error headline in the message bar (under the toolbar) while the machine runs, when a device's emulation hit an unexpected error outside the guest's requests (a bug: sound, input, a disk's background work); what it means is the cause under it (machine:device-host.fault.cause); the error itself is the detail under that."
+  },
+  "device-host.fault.cause": {
+    "message": "The machine runs on, but that device may not work again until the machine is restarted.",
+    "note": "Error details: the cause under the headline machine:device-host.fault, on the line under it in the same place; what the user can expect and do."
+  },
+  "device-host.unread": {
+    "message": "A message to or from the machine's devices couldn't be read, most likely because this browser tab is short of memory",
+    "note": "Error details: why an action on a running machine failed (a snapshot, a suspend, a disk's export), under that action's headline, when the browser couldn't read a message between the machine and its devices (its copy failed). The machine runs on."
+  },
   "worker.panic": {
     "message": "The guest's kernel panicked",
     "note": "Error headline in the message bar (under the toolbar) when the guest's kernel panicked (Show serial log and the like follow); the kernel's panic line is the detail under it, after its cause (machine:worker.panic.cause) on the line under the headline."

@@ -403,3 +403,25 @@ test('microphone worklet: writes its input into the ring while asked at its rate
   assert.deepEqual([Atomics.load(h, WRITE), Atomics.load(h, DROPS), Atomics.load(h, DROPPED)], [CAPACITY, 1, 64]);
 });
 
+
+test("ring sink: a completion that throws in the worklet-wake loop is reported and the loop goes on, not silent for good", async () => {
+  // review/sound-ending-console finding 3: the loop is async, so its throw was a rejection nothing heard, and with
+  // `waiting` left set nothing pumped again: no more completions, the guest's next write an EIO.
+  const faults: unknown[] = [];
+  const sink = ringSink({ fault: (e) => faults.push(e) });
+  const frames = new Uint8Array(P.periodBytes); // 1024 frames: ~21 ms at 48 kHz, on the sink's own clock
+  const done: number[] = [];
+  try {
+    sink.start(P);
+    sink.play(P, frames, () => {
+      throw new Error('completion ring full');
+    });
+    sink.play(P, frames, () => done.push(1));
+    for (const t0 = performance.now(); !done.length && performance.now() - t0 < 2000;) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(faults.length, 1);
+    assert.match(String(faults[0]), /completion ring full/);
+    assert.deepEqual(done, [1], 'the next message completes');
+  } finally {
+    sink.release();
+  }
+});

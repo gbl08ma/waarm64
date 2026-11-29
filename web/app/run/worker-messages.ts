@@ -2,7 +2,7 @@
 // web/gpu-messages.ts `FromGpuWorker`), by message type: each table is a run's (web/app/run/runner.ts sets them,
 // dropped once the run is replaced: `Run.guard`).
 import { msg, t, text } from '../../i18n.ts';
-import { fromWire } from '../../msg.ts';
+import { fromWire, isMsg } from '../../msg.ts';
 import type { DisplayToPage } from '../../gpu-present.ts';
 import type { FromGpuWorker } from '../../gpu-messages.ts';
 import type { EvdevEvent } from '../../input.ts';
@@ -136,7 +136,7 @@ export function workerHandlers(x: Runner, r: Run): Handlers<FromWorker> {
     },
     notice: (m) => {
       x.d.messages.notify(m.message, 'error');
-      if (isStorageFull(m.message)) x.d.agent.storageFull();
+      if (isMsg(m.message) && isStorageFull(m.message)) x.d.agent.storageFull();
     },
     status: (m) => {
       if (m.status.asleep && !r.asleep && !power.saving) x.d.messages.notify(msg('machine:worker-messages.asleep'));

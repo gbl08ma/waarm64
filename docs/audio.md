@@ -82,7 +82,9 @@ the guest images in [images.md](images.md), the tests in [testing.md](testing.md
   for what's missing, counts a gap in a started stream's sound as an underrun when sound returns, plays only while RUN
   is set and its context runs at the stream's rate, and allocates nothing in `process`. It bumps and `Atomics.notify`s
   the wake word every 2 quanta (5.3 ms at 48 kHz); the sink's loop waits on it with `Atomics.waitAsync` (5 ms timeout).
-  `?snd=timer` uses a 5 ms `setInterval` instead (kept for comparison).
+  `?snd=timer` uses a 5 ms `setInterval` instead (kept for comparison). A pump that throws (a completion the core's
+  ring can't take) is reported as an uncaught error and the next pump goes on, in either mode: the device worker tells
+  the user ([host-code.md](host-code.md) §2.2), and the sound doesn't stop for good.
 - **Latency the guest sees:** each completion's `latency_bytes` is the browser's output latency (`baseLatency +
   outputLatency`, refreshed once a second into the ring's header). Linux makes it ALSA's `runtime->delay`, which a
   player's A/V sync adds; what is in the ring is already counted, since those messages haven't completed.
