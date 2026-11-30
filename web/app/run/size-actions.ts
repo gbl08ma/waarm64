@@ -117,7 +117,12 @@ export class SizeActions {
       return;
     await this.#power.exclusively(async () => {
       if (!(await this.#power.stopCleanly())) return; // kept running: the settings unsaved
-      s.record = await updateMachine(m.store, next);
+      // The write failing (the machine deleted meanwhile, the storage): the settings unsaved, said where they were
+      // saved, and the machine stays off (not started again as it was: the user asked for it with these).
+      s.record = await updateMachine(m.store, next).catch((e: unknown) => {
+        this.#messages.setState('off');
+        throw e;
+      });
       m.onRecord();
       m.takeSize();
       m.choose3d();

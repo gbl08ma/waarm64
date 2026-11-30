@@ -523,7 +523,7 @@ machine made is chosen. The chosen one:
 **[Start](ui:machines:MachinePane.open)**, which opens it in this tab, where it starts (while another machine runs in this
 tab, a menu, **[Start](ui:machines:MachinePane.startMenu)**: **[In this tab](ui:machines:MachinePane.startMenu.here)**,
 in that one's place, asked first (where the running one can be suspended, the question has a third button,
-**[Suspend and open](ui:machine:disk-actions.switch.suspend)**: it is suspended rather than powered off, and the other opens once its `suspended` state came; a suspend refused or failed is said in the message bar and nothing opens: `disk-actions.ts` `askSwitch`), or **[In a new tab](ui:machines:MachinePane.startMenu.newTab)**, the address with
+**[Suspend and open](ui:machine:disk-actions.switch.suspend)**: it is suspended rather than powered off, and the other opens once its `suspended` state came; a suspend refused or failed is said in the message bar and nothing opens: `disk-actions.ts` `askSwitch`; the other gone meanwhile (deleted in another tab, or a disk of it) is said under [Couldn't open the machine](ui:machine:power-actions.cantOpen) and the one stopped stays the page's, off), or **[In a new tab](ui:machines:MachinePane.startMenu.newTab)**, the address with
 `?m=<id>` in place of `m`, `disk` and the size's and the switches' keys, `disk-actions.ts` `openInNewTab`; while it
 runs in another tab, a disabled "[Running in another tab](ui:machines:MachinePane.runningElsewhere)", the machines'
 locks being read again as the tab comes back into view or focus) (for the page's own machine, **[Start](ui:machines:MachinePane.start)** while it's off; a machine with a suspended copy says [Resume](ui:machines:MachinePane.resume) on its start button or menu; "[Running in this tab](ui:machines:MachinePane.runningHere)" while it runs),
@@ -541,7 +541,7 @@ left column's Disks, Shared folders and Connections the same):
   under the fields, Save waiting), and a valid split makes the RAM their sum (the slider disabled, the machine's
   `ramSplit`, in its shape and its definition), display,
   **keyboard layout** (a new machine's follows the browser; "Input" below, "The keyboard layout"). Save; on the machine running on this page it reads **[Save and restart](ui:machines:SaveRow.saveRestart)**
-  (asked first), the USB controller, the **[Mouse (the mouse lock's Raw mode)](ui:machines:DeviceSwitches.mouse)** and the **[Touchscreen](ui:machines:DeviceSwitches.touch)**, and
+  (asked first; a write that fails after the stop, the machine deleted meanwhile, leaves it off, the settings unsaved: `size-actions.ts` `saveSettings`), the USB controller, the **[Mouse (the mouse lock's Raw mode)](ui:machines:DeviceSwitches.mouse)** and the **[Touchscreen](ui:machines:DeviceSwitches.touch)**, and
   **[Share the clipboard with the guest](ui:machines:DeviceSwitches.clipboard)** (off by default, its note under it; ticking it asks for the browser's read permission), and
   under it the link [Using a guest without systemd?](ui:machines:DeviceSwitches.openrc.link), a dialog
   with the OpenRC installer's command to copy (docs/devices.md "On OpenRC"). A change of shape

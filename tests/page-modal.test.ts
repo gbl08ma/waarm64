@@ -898,6 +898,100 @@ test("another machine's Start in this tab while one runs: Suspend and open suspe
   await context.close();
 });
 
+/**
+ * A stored machine running here, from Home (a URL disk that boots nothing: the firmware runs); `n` of them made, the first
+ * started. The page answers each question with OK, and `gone()` first, once it's armed (`arm`): another tab's delete of a
+ * machine while the question is open.
+ */
+async function runningStored(n: number) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  let armed: string | undefined;
+  await answerAsks(page, (async () => {
+    const id = armed;
+    armed = undefined;
+    if (id)
+      await page.evaluate(async (id) => {
+        const { Store } = await import('/web/app/store.ts' as string);
+        const store = await Store.open();
+        await store.deleteMachine(id);
+        store.close();
+      }, id);
+    return true;
+  }) as unknown as () => boolean);
+  await page.goto(`${base}/web/app/?autostart=1&view=terminal`);
+  const m = modal(page).locator('section.machine[data-selected]');
+  const made: string[] = [];
+  for (let i = 0; i < n; i++) {
+    await openHome(page);
+    await newEmptyMachine(page);
+    await modal(page).locator(`section.machine[data-selected]${made.map((id) => `:not([data-selected="${id}"])`).join('')}`).waitFor();
+    made.push((await m.getAttribute('data-selected'))!);
+    await m.locator('[data-tab=disks]').click();
+    await addDisk(page, 'url', { url: `${base}/tests/qcow2/deflate.qcow2` });
+    await disk(page, 0);
+    if (i === 0) {
+      await m.locator('[data-action=open]').click();
+      await page.waitForFunction(() => ['booting', 'running'].includes(document.body.dataset.state!), null, { timeout: 30_000 });
+    }
+  }
+  return { context, page, m, made, errors, arm: (id: string) => { armed = id; } };
+}
+
+test("another machine opened in this tab, deleted while the question was open: this one, stopped, is said off, not running", { skip: kernel }, async () => {
+  const { context, page, m, made: [first, other], errors, arm } = await runningStored(2);
+  const menu = m.locator('[data-action=start-menu]');
+  await menu.locator('summary').click();
+  arm(other);
+  await menu.locator('[data-action=open]').click();
+  // The first is stopped; the other can't be opened: said under what failed, and the first is off, still the page's.
+  await page.waitForFunction((s) => (document.getElementById('message-text')?.textContent ?? '').includes(s), t('machine:power-actions.cantOpen'), { timeout: 30_000 });
+  await page.waitForFunction(() => document.body.dataset.state === 'off', null, { timeout: 10_000 })
+    .catch(async (e: unknown) => { throw new Error(`${String(e)}; the state: ${await page.evaluate(() => document.body.dataset.state)}`); });
+  assert.equal(new URLSearchParams(new URL(page.url()).search).get('m'), first, 'the address still names the first');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('new settings saved for the machine running here: it restarts with them (its own lock, let go by the stop, not taken for another tab\'s)', { skip: kernel }, async () => {
+  const { context, page, m, made: [id], errors } = await runningStored(1);
+  await openHome(page);
+  await m.locator('[data-tab=settings]').click();
+  const cpus = m.locator('[data-field=ncpus]');
+  const want = (await cpus.inputValue()) === '1' ? 2 : 1;
+  await cpus.fill(String(want));
+  const runs = await page.evaluate(() => document.body.dataset.state);
+  assert.ok(['booting', 'running'].includes(runs ?? ''), `state ${runs}`);
+  await m.locator('[data-action=save]').click();
+  await page.waitForFunction(async ([id, want]) => {
+    const { Store } = await import('/web/app/store.ts' as string);
+    const store = await Store.open();
+    const rec = await store.get('machines', id);
+    store.close();
+    return rec.ncpus === want && ['loading', 'booting', 'running'].includes(document.body.dataset.state!);
+  }, [id, want] as const, { timeout: 30_000 });
+  assert.equal(await page.locator('.machines .error').count(), 0, 'no error');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("new settings saved for the machine running here, deleted while the question was open: it's said off, not running", { skip: kernel }, async () => {
+  const { context, page, m, made: [id], errors, arm } = await runningStored(1);
+  await openHome(page);
+  await m.locator('[data-tab=settings]').click();
+  const cpus = m.locator('[data-field=ncpus]');
+  await cpus.fill((await cpus.inputValue()) === '1' ? '2' : '1');
+  arm(id);
+  await m.locator('[data-action=save]').click();
+  // Stopped for the restart, then the record's write fails (the machine gone): nothing runs, and the page says so.
+  await page.waitForFunction(() => document.body.dataset.state === 'off', null, { timeout: 30_000 })
+    .catch(async (e: unknown) => { throw new Error(`${String(e)}; the state: ${await page.evaluate(() => document.body.dataset.state)}`); });
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("the storage bar's details: the browser's numbers when they agree, the three apart when its count is short", async () => {
   for (const behind of [false, true]) {
     const context = await browser.newContext();

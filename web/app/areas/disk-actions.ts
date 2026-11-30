@@ -145,8 +145,14 @@ export class DiskActions {
     await pw.exclusively(async () => {
       if (!(await pw.stopCleanly())) return; // kept running: this machine stays
       runner.d.net.machineOff();
-      // Gone meanwhile (another tab deleted it, or a disk of it): said under what failed.
-      const next = await failsAs(msg('machine:power-actions.cantOpen'), () => loadStored(m.store, id));
+      // Gone meanwhile (another tab deleted it, or a disk of it): said under what failed, with this one off (it stopped,
+      // and stays the page's machine: its Start starts it again).
+      const next = await failsAs(msg('machine:power-actions.cantOpen'), () => loadStored(m.store, id)).catch(
+        (e: unknown) => {
+          this.#d.messages.setState('off');
+          throw e;
+        },
+      );
       [m.stored, m.storedError, m.chosen] = [next, undefined, undefined];
       history.replaceState(null, '', this.#addressOf(id));
       m.takeSize();
