@@ -911,6 +911,12 @@ entries to the next start, as with a restore. A save the machine moved on from w
 stop, another save) attaches them again at once, the built-in keyboard too (web/app/areas/snapshot-actions.ts
 `#emptied`; tests/snapshot-ports.test.ts).
 
+The question names what is on the ports when it is answered: a device attached while it is open (the start's loop, a
+plugged-in entry) brings a second question naming it, before anything is detached. A save waits for the last save's
+devices to be attached again before it asks (`UsbRun` `#back`), so a Snapshot pressed during that leaves none out. A
+device another tab's machine attached during the save stays there, and the page says so as at a start:
+[{{name}} was left attached to {{who}}, in another tab.](ui:usb:usb-attach.held.left)
+
 The ports stay empty until the save gives them back (`UsbPorts.detachAll` to `refill`, at `plugBack`). A device still
 being attached when they are emptied counts as attached, and it is attached again after. An attach that comes
 meanwhile is refused (`UsbEmptiedError`). The page's own attaches wait instead: the start's *attach at start* loop

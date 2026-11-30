@@ -7,7 +7,9 @@
 // (review/console-renew-save-mic finding 2); a crash during a Suspend fails it on a run that ended, whose close waits
 // for the save's stop (review/intro-close-errors findings 1 and 2); the start's USB attaches wait while a save holds the
 // ports empty, and a machine that stops by itself keeps its lock until its worker closed it (review/crash-videodelay-spin
-// findings 1 and 2). In Chromium over a made-up run, no guest. ~8 s.
+// findings 1 and 2); USB across saves: a second save during the first's re-attaches, a device attached during the question, one
+// another tab took during the save (review/usb-lock-flush-spin findings 1, 9 and 2). In Chromium over a made-up run, no
+// guest. ~11 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -468,3 +470,130 @@ test("a machine that stops by itself keeps its lock and folders until its worker
   });
   await page.close();
 });
+
+// review/usb-lock-flush-spin findings 1, 2 and 9: USB across saves. Two devices on a fake device worker, the real
+// UsbRun, ports and SnapshotActions, kept snapshots.
+// - 'second save': a second Snapshot pressed while the first's `plugBack` is still attaching them again (the first
+//   device slow to open): both devices are on after both saves, and no "couldn't attach again".
+// - 'question': a device attached while Snapshot's question is open is named before it is detached (a second question).
+// - 'held': a device another tab took during the save isn't attached again: the notice names that tab's machine, in the
+//   catalog's words (not the lock's bare error).
+for (const what of ['second save', 'question', 'held'] as const) {
+  test(`USB across saves, ${what}`, { timeout: 30_000 }, async () => {
+    const page = await browser.newPage();
+    await page.goto(`${base}/tests/browser/core.html`);
+    const r = await page.evaluate(async (what) => {
+      const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
+      const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-live.ts' as string);
+      const { usbLock } = await import('/web/app/usb-ports.ts' as string);
+      const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
+      const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
+      const { keys } = await import('/web/app/areas/keys.svelte.ts' as string);
+      const { ask } = await import('/web/app/ask.svelte.ts' as string);
+      const { said: words, text, msg } = await import('/web/i18n.ts' as string);
+      const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+      const noop = () => undefined;
+      const entry = (id: string, connector: number) => ({ id, api: 'usb', vendorId: 0x2e8a, productId: 0xa, productName: `Stick ${id}`, serialNumber: id, connector, atStart: false });
+      const entries = [entry('e1', 0), entry('e2', 1)];
+      // The device worker: an attach on a connector answers after `slow[connector]` ms.
+      const slow = [2, 2];
+      const mc = new MessageChannel();
+      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number }>) => {
+        const m = e.data;
+        const state = m.type === 'usb-attach' ? 'attached' : 'detached';
+        const ms = m.type === 'usb-attach' ? slow[m.connector] : 2;
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page' }), ms);
+      };
+      const elsewhere = new Set<string>(); // the locks another tab's machine took
+      const locks = { take: async (l: string) => !elsewhere.has(l), drop: noop, holder: async (l: string) => (elsewhere.has(l) ? 'Machine B' : undefined), takeFrom: async () => false };
+      const ports = new UsbPorts(mc.port1, locks);
+      const onPorts = () => ports.attached().filter((c: { state: string }) => c.state === 'attached').map((c: { connector: number }) => c.connector).sort();
+      const notes: string[][] = [];
+      const messages = { stateText: noop, notify: (m: unknown) => notes.push([words(m).headline, ...words(m).details]), setState: noop };
+      const run = {
+        live: () => true,
+        usb: ports,
+        input: { hold: noop },
+        save: (_m: unknown, o: { done: (d: unknown) => void }) => {
+          void (async () => {
+            await tick(20);
+            o.done({ type: 'snapshot-done', pins: [], bytes: 1, pausedMs: 1 });
+          })();
+        },
+      };
+      const machine = {
+        run,
+        name: 'm',
+        stored: { record: { id: 'm1', name: 'm' }, disks: new Map() },
+        about: async () => ({ shape: {}, shapeHash: 'h', urls: [] }),
+        store: { writing: (f: () => Promise<unknown>) => f(), put: async () => undefined },
+      };
+      const usbRun = new UsbRun({ machine, messages, view: { refresh: noop, pads: { rumble: noop } }, entries: { list: () => entries, locks } });
+      usb.follow({ on: () => true, running: () => !!machine.run.usb && isLive(power.state) });
+      const actions = new SnapshotActions({
+        machine,
+        messages,
+        agent: { syncClock: noop, dropCaches: async () => undefined, owesRenew: () => false },
+        refusal: async () => undefined,
+        askBytes: async () => 0,
+        emptyPorts: (r: unknown, w: 'snapshot' | 'suspend') => usbRun.emptyPorts(r, w),
+        plugBack: (r: unknown, was: unknown) => usbRun.plugBack(r, was),
+      });
+      power.state = 'running';
+      power.switching = power.saving = power.paused = false;
+      keys.live = true; // no built-in keyboard
+      const asked: string[] = [];
+      ask.confirm = async (q: unknown) => {
+        asked.push(text(q));
+        return true;
+      };
+      const names = entries.map((e) => e.productName);
+      if (what === 'question') {
+        await usbRun.attach(entries[0]);
+        // The question is open while the second device is attached (a plugged-in entry, the start's loop).
+        ask.confirm = async (q: unknown) => {
+          asked.push(text(q));
+          if (asked.length === 1) await usbRun.attach(entries[1]);
+          return true;
+        };
+        await actions.keep('a');
+      } else {
+        await usbRun.attach(entries[0]);
+        await usbRun.attach(entries[1]);
+        if (what === 'held') {
+          // Another tab attaches the first device while the save holds it detached.
+          const keep = actions.keep('a');
+          for (let i = 0; i < 200 && !power.saving; i++) await tick(1);
+          elsewhere.add(usbLock(entries[0]));
+          await keep;
+        } else {
+          slow[0] = 300; // the first device is slow to open again
+          await actions.keep('a');
+          for (let i = 0; i < 200 && power.saving; i++) await tick(1);
+          await actions.keep('b'); // the second Snapshot, while the first device is still being attached again
+        }
+      }
+      for (let i = 0; i < 200 && ports.attached().some((c: { state: string }) => c.state !== 'attached'); i++) await tick();
+      await tick(400);
+      const after = onPorts();
+      ports.close();
+      mc.port2.close();
+      const left = text(msg('usb:usb-attach.held.left', { name: names[0], who: 'Machine B' }));
+      return { after, notes, asked: asked.map((q) => names.filter((n) => q.includes(n))), left, saving: power.saving };
+    }, what);
+    const saved = (n: string[]) => n.length === 1 && !n[0].includes('Stick');
+    if (what === 'second save') {
+      assert.deepEqual(r.after, [0, 1], 'both devices on after both saves');
+      assert.deepEqual(r.notes.filter((n) => !saved(n)), [], 'nothing but the saved notices');
+    } else if (what === 'question') {
+      assert.deepEqual(r.asked, [['Stick e1'], ['Stick e1', 'Stick e2']], 'the device attached during the question is named before it goes');
+      assert.deepEqual(r.after, [0, 1]);
+    } else {
+      assert.deepEqual(r.after, [1], 'the device the other tab took stays there');
+      assert.deepEqual(r.notes.filter((n) => !saved(n)), [[r.left]], "the notice names the other tab's machine");
+    }
+    assert.equal(r.saving, false);
+    await page.close();
+  });
+}

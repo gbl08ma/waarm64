@@ -54,6 +54,11 @@ export class UsbRun {
    * made when it gives them back (`plugBack`).
    */
   #later: { ports: UsbPorts; entries: UsbEntry[] } | undefined;
+  /**
+   * The last save's `plugBack` (it isn't awaited: the machine runs on meanwhile). The next save's `emptyPorts` waits for
+   * it, or the devices not attached again yet would be in neither save's list and stay off.
+   */
+  #back: Promise<void> = Promise.resolve();
   /** Re-plugs the device just gone, from its offer (web/app/areas/usb-actions.ts). */
   replug: (api: Api, o: { connector: number; atStart: boolean }) => Promise<void> = () => Promise.resolve();
 
@@ -202,15 +207,26 @@ export class UsbRun {
   }
 
   /**
-   * Snapshot and Suspend need the ports empty (docs/usb.md "The page"): with devices attached it asks once, naming
-   * them, and detaches them. Returns what was attached (to attach again after), or undefined when the user says no.
+   * Snapshot and Suspend need the ports empty (docs/usb.md "Snapshot and Suspend"): once the last save's devices are
+   * back (`#back`), with devices attached it asks, naming them, and detaches them (asked again if more were attached
+   * during the question). Returns what was attached (to attach again after), or undefined when the user says no.
    */
   async emptyPorts(r: Run, what: 'snapshot' | 'suspend'): Promise<Unplugged | undefined> {
+    await this.#back;
     const p = r.usb;
     if (!p) return [];
     // The built-in keyboard goes out and back in without a question (the firmware's keyboard; Linux has its own).
-    const on = p.attached().filter((c) => !isKeyboard(c));
-    if (!on.length) return p.detachAll();
+    const key = (c: { connector: number; name: string }) => `${c.connector}:${c.name}`;
+    let named = new Set<string>();
+    for (;;) {
+      const on = p.attached().filter((c) => !isKeyboard(c));
+      if (on.every((c) => named.has(key(c)))) return p.detachAll();
+      if (!(await this.#askEmpty(on, what))) return undefined;
+      named = new Set(on.map(key));
+    }
+  }
+  /** Asks whether the devices `on` may be unplugged for the save (`what`). */
+  #askEmpty(on: { name: string }[], what: 'snapshot' | 'suspend') {
     const names = on.map((c) => c.name);
     const count = names.length;
     const list =
@@ -221,15 +237,18 @@ export class UsbRun {
       what === 'suspend'
         ? msg('usb:usb-attach.empty.suspend', { count, list })
         : msg('usb:usb-attach.empty.snapshot', { count, list });
-    if (!(await ask.confirm(question, { title: t('usb:usb-attach.empty.title'), ok: t('usb:usb-attach.empty.ok') })))
-      return undefined;
-    return p.detachAll();
+    return ask.confirm(question, { title: t('usb:usb-attach.empty.title'), ok: t('usb:usb-attach.empty.ok') });
   }
   /**
    * The save gives the ports back (the machine runs on after a snapshot): what `emptyPorts` detached is attached again,
    * then what would have been meanwhile (`attach`'s quiet ones), then the built-in keyboard as the guest needs it.
    */
-  async plugBack(r: Run, was: Unplugged | undefined) {
+  plugBack(r: Run, was: Unplugged | undefined) {
+    const back = this.#plugBack(r, was);
+    this.#back = back.catch(() => undefined);
+    return back;
+  }
+  async #plugBack(r: Run, was: Unplugged | undefined) {
     const p = r.usb;
     p?.refill();
     const kept = this.#later;
@@ -249,12 +268,23 @@ export class UsbRun {
     if (on()) await this.syncKeyboard(r);
     this.#view.refresh();
   }
-  /** Attaches `c` again after a save, unless it is the host's pad that left meanwhile. */
+  /**
+   * Attaches `c` again after a save, unless it is the host's pad that left meanwhile. A device another tab's machine
+   * took during the save stays there, said as a quiet attach's is (`held.left`).
+   */
   async #again(r: Run, c: Unplugged[number]) {
     const pad = padOf(c);
     if (pad !== undefined && !listPads().some((x) => x.index === pad)) return;
-    await r.usb
-      ?.attach(c.connector, c.device, c.entry)
-      .catch((err: unknown) => this.#messages.notify(attachFailed(deviceName(c.device), err, true), 'error'));
+    const name = deviceName(c.device);
+    try {
+      await r.usb?.attach(c.connector, c.device, c.entry);
+    } catch (err) {
+      if (!(err instanceof UsbHeldError) || c.device.api === 'virtual')
+        return this.#messages.notify(attachFailed(name, err, true), 'error');
+      const who = await this.#entries.locks.holder(usbLock(c.device));
+      this.#messages.notify(
+        who ? msg('usb:usb-attach.held.left', { name, who }) : msg('usb:usb-attach.held.left.unknown', { name }),
+      );
+    }
   }
 }
