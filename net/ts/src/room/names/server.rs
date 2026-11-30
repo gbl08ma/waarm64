@@ -1042,7 +1042,7 @@ impl Server {
             .collect();
         let cut = !long.is_empty();
         for k in long {
-            self.end_run(k, "a run past its time");
+            self.end_run(k, "a run past its time", false);
         }
         // A run cut by its time (not by a breach) goes on in a round that starts at once: what's held counts as synced
         // (review 2: a slow partner mustn't keep a new server silent), and the round's `get`s ask only what's missing
@@ -2008,10 +2008,10 @@ impl Server {
             SyncAnswer::Same => {}
             // A range of 63 nibbles holds at most 16 ids, which an honest partner lists.
             SyncAnswer::Children(_) if range.depth >= 63 => {
-                self.end_run(from, "sixteenths of a range past the last nibble")
+                self.end_run(from, "sixteenths of a range past the last nibble", true)
             }
             SyncAnswer::Listing(l) if l.len() > LIST_MAX as usize => {
-                self.end_run(from, "a listing longer than a listing may be")
+                self.end_run(from, "a listing longer than a listing may be", true)
             }
             SyncAnswer::Children(theirs) => {
                 for (k, t) in theirs.iter().enumerate() {
@@ -2087,13 +2087,16 @@ impl Server {
         Some(Box::new(Proof { entry, sig }))
     }
 
-    /// A partner that broke the protocol: the round with it ends (what it sent so far stays, checked as anything is).
-    fn end_run(&mut self, partner: [u8; 32], why: &str) {
+    /// A partner that broke the protocol (`breach`), or a run past its time: the round with it ends (what it sent so far
+    /// stays, checked as anything is).
+    fn end_run(&mut self, partner: [u8; 32], why: &str, breach: bool) {
         self.log(format!("a sync partner refused: {why}"));
         self.drop_run_reqs(partner);
         if let Some(run) = self.runs.remove(&partner) {
-            // A breach, or its time: what it brought counts, unless a request of it failed.
-            self.round_ok |= !run.failed;
+            // Its time: what it brought counts, unless a request of it failed. A breach counts as a failed run
+            // (review/names-pause-suspend finding N2: a first round's only run ended by one made a new server count as
+            // synced with nothing fetched); a first round asks again soon.
+            self.round_ok |= !run.failed && !breach;
             if self.runs.is_empty() {
                 self.round_over = true;
             }
@@ -2161,8 +2164,12 @@ impl Server {
             }
             run.outstanding += 1;
         }
-        if run.syncs > MAX_RUN_SYNCS || run.got > self.max_names + LIST_MAX as usize {
-            return self.end_run(partner, "a run past its bound");
+        if run.syncs > MAX_RUN_SYNCS {
+            return self.end_run(partner, "a run past its bound of syncs", true);
+        }
+        if run.got > self.max_names + LIST_MAX as usize {
+            // More than this server holds was asked of an honest partner too: what came counts.
+            return self.end_run(partner, "a run past what this server holds", false);
         }
         for i in gets {
             let get = self.get_for(&i);

@@ -63,6 +63,8 @@ struct Bus {
     now: Instant,
     /// The member's asks (mode, spread, shown, nonce) and the replies that reached it.
     asks: Vec<(AskMode, u8, [u8; 8], [u8; 16])>,
+    /// When each of `asks` left, and the id it names.
+    asked_at: Vec<(Instant, [u8; 32])>,
     replies: usize,
     /// The nonces of the replies that reached it, in order.
     reply_nonces: Vec<[u8; 16]>,
@@ -96,6 +98,7 @@ impl Bus {
             t0: now,
             now,
             asks: Vec::new(),
+            asked_at: Vec::new(),
             replies: 0,
             reply_nonces: Vec::new(),
             sends: 0,
@@ -186,6 +189,7 @@ impl Bus {
                 shown,
             } => {
                 self.asks.push((mode, spread, shown, nonce));
+                self.asked_at.push((now, id));
                 if mode == AskMode::Share {
                     for mut r in self.junk.clone() {
                         r.nonce = nonce;
@@ -2300,5 +2304,75 @@ fn a_kept_name_in_its_grace_finds_its_renewal_within_a_minute() {
     assert!(
         took <= Duration::from_secs(KEPT_GRACE_REFRESH + 5),
         "found {took:?} after the servers held it"
+    );
+}
+
+/// review/names-pause-suspend finding N1: names asked at once queue their asks behind the rate
+/// ([`super::member::ASKS_PER_SECOND`]); a first lookup's `dissent` waits there too, and its decision comes
+/// [`super::member::DISSENT_WAIT`] after the dissent left, not after it was queued (else a holder who would dissent
+/// is never asked in time).
+#[test]
+fn names_asked_at_once_decide_only_after_their_dissent_left() {
+    use super::member::DISSENT_WAIT;
+    let mut b = Bitcoin::new(ROOM, 86);
+    let n = 12usize;
+    let items: Vec<Item> = (0..n)
+        .map(|i| {
+            title(
+                &mut b,
+                40,
+                &format!("burst{i}"),
+                20,
+                &[4],
+                [i as u8 + 1; 32],
+                [1; 32],
+            )
+        })
+        .collect();
+    let refs: Vec<&Item> = items.iter().collect();
+    let servers = (0..8).map(|s| serving(&mut b, s + 1, &refs)).collect();
+    let mut bus = Bus::new(servers, member());
+    let names: Vec<String> = (0..n).map(|i| format!("burst{i}")).collect();
+    let mut answered: Vec<Option<Instant>> = vec![None; n];
+    for name in &names {
+        let (now, unix) = (bus.now, bus.unix());
+        assert_eq!(bus.m.query(name, now, unix, true), Answer::Wait);
+    }
+    let start = bus.now;
+    while answered.iter().any(Option::is_none) && bus.now - start < Duration::from_secs(30) {
+        bus.advance(Duration::from_millis(10));
+        for (i, name) in names.iter().enumerate() {
+            let (now, unix) = (bus.now, bus.unix());
+            if answered[i].is_none() && bus.m.query(name, now, unix, false) != Answer::Wait {
+                answered[i] = Some(now);
+            }
+        }
+    }
+    // Every ask queued has left.
+    bus.advance(Duration::from_secs(10));
+    let (mut dissents, mut early) = (0, Vec::new());
+    for (i, it) in items.iter().enumerate() {
+        let left = (bus.asks.iter().zip(&bus.asked_at))
+            .find(|(a, (_, id))| a.0 == AskMode::Dissent && *id == it.id)
+            .map(|(_, (t, _))| *t);
+        let Some(left) = left else { continue };
+        dissents += 1;
+        let at = answered[i].expect("answered");
+        if at < left + DISSENT_WAIT {
+            early.push(format!(
+                "{}: decided {:?} after its dissent left",
+                names[i],
+                at.saturating_duration_since(left)
+            ));
+        }
+    }
+    eprintln!("{dissents} of {n} names asked for dissent");
+    assert!(
+        dissents >= 3,
+        "too few dissents to show anything: {dissents}"
+    );
+    assert!(
+        early.is_empty(),
+        "decided before the dissent's wait: {early:?}"
     );
 }

@@ -1364,8 +1364,10 @@ fn a_partner_answering_children_past_the_last_nibble_ends_the_run() {
         hash: [1; 8],
         count: 1,
     };
-    let (v, syncs, _) = partner_answers(|_| SyncAnswer::Children(one), 200);
-    assert!(syncs <= 64, "{syncs} syncs");
+    // A breach: the run counts as failed, and the first round asks again a few times before it counts as synced.
+    let (v, syncs, _) = partner_answers(|_| SyncAnswer::Children(one), 1000);
+    let runs = v.stats.syncs;
+    assert!(syncs <= 64 * runs, "{syncs} syncs in {runs} runs");
     let leaf = Range {
         depth: 64,
         prefix: [0xab; 32],
@@ -1388,8 +1390,9 @@ fn a_partner_whose_ranges_never_stop_differing_is_bounded() {
             SyncAnswer::Same
         }
     };
-    let (v, syncs, _) = partner_answers(answer, 20_000);
-    assert!(syncs < 10_000, "{syncs} syncs");
+    let (v, syncs, _) = partner_answers(answer, 50_000);
+    let runs = v.stats.syncs;
+    assert!(syncs < 10_000 * runs, "{syncs} syncs in {runs} runs");
     assert!(v.synced, "the round with it ended");
 }
 
@@ -4908,4 +4911,62 @@ fn a_fetch_ask_is_answered_once() {
             .count();
     }
     assert_eq!(calls, 1, "one call back for one ask and its copies");
+}
+
+/// review/names-pause-suspend finding N2: a first round's only run ended by its partner's breach of the protocol (a
+/// listing longer than `LIST_MAX`, sixteenths past the last nibble, a run past its bound of syncs) counted as a good
+/// round: the new server counted as synced with nothing fetched, answering "none" for ~5 minutes.
+#[test]
+fn a_first_round_ended_by_a_partners_breach_isnt_synced() {
+    let long = SyncAnswer::Listing(
+        (0..=super::server::LIST_MAX as u64)
+            .map(|k| (k.to_be_bytes(), [1; 8]))
+            .collect(),
+    );
+    let mut one = [super::wire::Fp::default(); 16];
+    one[0] = super::wire::Fp {
+        hash: [1; 8],
+        count: 1,
+    };
+    let all = all_differ();
+    type Breach<'a> = &'a dyn Fn(&Range) -> Option<SyncAnswer>;
+    let breaches: [(&str, Breach); 3] = [
+        ("a listing too long", &|r| {
+            (r.depth == 0).then(|| long.clone())
+        }),
+        ("sixteenths past the last nibble", &|_| {
+            Some(SyncAnswer::Children(one))
+        }),
+        ("a run past its bound", &|r| {
+            (r.depth < 4).then_some(SyncAnswer::Children(all))
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (what, breach) in breaches {
+        let mut p = Scripted::new(71);
+        let mut runs = 0;
+        p.run(Duration::from_secs(6), &mut |p, s| {
+            match s {
+                Seen::Publish(0) => p.serve(),
+                Seen::Msg(Msg::Sync { range, .. }, xid) => {
+                    runs += (range.depth == 0) as u32;
+                    let a = breach(range).unwrap_or(SyncAnswer::Same);
+                    p.answer(Duration::ZERO, xid, Msg::SyncAnswer(a));
+                }
+                _ => {}
+            }
+            false
+        });
+        assert!(runs >= 1, "{what}: no run");
+        if p.v.synced || p.v.stats.rounds < 2 {
+            wrong.push(format!(
+                "{what}: synced {} after {} rounds",
+                p.v.synced, p.v.stats.rounds
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "not asked again soon, unsynced: {wrong:?}"
+    );
 }

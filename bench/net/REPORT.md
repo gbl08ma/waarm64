@@ -1359,3 +1359,33 @@ node bench/net/room-scale.ts names members --out results/names2l5b/members-after
 cargo test -p waarm64_ts --lib -- --nocapture a_room_whose_replies_stay_spent with_no_server_nxdomain
 ```
 (`members-before.json` is the same run on the module built from `b628dee`.)
+
+## FIX loop 26 (dev VM), 2026-11-30
+
+review/names-pause-suspend finding N1: a first lookup decided `DISSENT_WAIT` after its `dissent` was **queued**, so
+behind names asked at once (asks go 4 a second) it decided on the share's replies alone, the holders who would dissent
+not yet asked. Now it decides 0.7 s after the dissent **left**, and a dissent goes ahead of the rounds waiting (after
+the dissents already waiting). Failing first: `names_asked_at_once_decide_only_after_their_dissent_left` (12 names at
+once, 8 servers: 9 of 12 decided before their dissent left). The bus's bench `a_guest_asking_many_names_at_once`
+(`--ignored`), 12 seeds (`WAARM64_TS_SEED` 1..12) an arm, the mean of names answered within 4 / 10 / 30 s
+(`results/fix26/many-names.json`):
+
+| servers, names | before (undissented) | dissent's leaving, its queue in order | **dissent's leaving, ahead of rounds** |
+|---|---|---|---|
+| 1, 10 | 1.1 / 10 / 10 | 0 / 10 / 10 | 0.4 / 10 / 10 |
+| 2, 10 | 1.6 / 10 / 10 | 0.4 / 10 / 10 | 0.6 / 10 / 10 |
+| 2, 40 | 0.4 / 1.2 / 21.2 | 0 / 0 / 21.2 | 0.2 / 1.1 / 21.4 |
+| 5, 40 | 0.9 / 2.5 / 33.0 | 0 / 0 / 33.0 | 0.8 / 2.2 / 32.0 (33.4 by 60 s) |
+| 20, 40 | 4.2 / 11.1 / 40 | 0 / 0 / 40 | 2.7 / 8.3 / 39.8 (40 by 60 s) |
+
+- The early answers "before" were the unchecked ones. Timing the decision from the dissent's leaving with the queue in
+  order costs every answer before 10 s; with the dissent ahead of the rounds most come back, and none is decided on
+  the share alone. No NXDOMAIN in any arm; SERVFAILs (the guest's retries) 151 against 108 before at 20 servers.
+- `room::` tests over 20 seeds: the same one failure in both arms (seed 13, the spent-replies test's precondition, not
+  this change; #336).
+
+Finding N2: a sync run ended by its partner's breach (a listing past `LIST_MAX`, sixteenths past the last nibble, 8,192
+`sync`s) counted as a good run, so a new server's first round with that partner alone counted as synced with nothing
+fetched. A breach now counts as a failed run (a first round asks again in 1.5 to 3 s, `FAILED_ROUNDS` times). Failing
+first: `a_first_round_ended_by_a_partners_breach_isnt_synced` (all three breaches synced after one round). Honest
+rooms' convergence is unchanged (no breach in them).

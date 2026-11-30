@@ -84,7 +84,7 @@ pub const SERVERS_HELD: Duration = Duration::from_secs(180);
 /// ...and redrawn this long after they were drawn, so a pair that serves a stale zone isn't kept for as long as the
 /// guest goes on asking (names.md "A member resolving a name").
 pub const SERVERS_REDRAW: Duration = Duration::from_secs(900);
-/// A first lookup decides this long after its `dissent` ask...
+/// A first lookup decides this long after its `dissent` ask left...
 pub const DISSENT_WAIT: Duration = Duration::from_millis(700);
 /// ...or this long after the first reply when its round asked everyone (no dissent then).
 pub const EVERYONE_WAIT: Duration = Duration::from_millis(300);
@@ -302,8 +302,11 @@ struct First {
     spread_at_first: u8,
     /// Replies counted to the `share` ask.
     share_count: usize,
-    /// The `dissent` ask's nonce, once sent.
+    /// The `dissent` ask's nonce, once queued.
     dissent: Option<[u8; 16]>,
+    /// When it decides: [`DISSENT_WAIT`] from when the dissent left, not when it was queued (review/names-pause-suspend
+    /// finding N1: behind names asked at once, it decided on the share's replies alone, the holders who would dissent
+    /// not yet asked); None while it waits for the rate.
     decide_at: Option<Instant>,
     /// When it was decided: replies are still checked [`LATE_FOR`] after.
     decided: Option<Instant>,
@@ -1565,13 +1568,23 @@ impl Member {
         shown: [u8; 8],
         now: Instant,
     ) {
-        self.asks_out.push_back(AskOut {
+        let ask = AskOut {
             nonce,
             id,
             mode,
             spread,
             shown,
-        });
+        };
+        if mode == AskMode::Dissent {
+            // Ahead of the rounds waiting (after the dissents already waiting): a lookup that heard its first reply
+            // decides from when its dissent leaves, and the rounds behind time themselves from when they leave.
+            let at = (self.asks_out.iter())
+                .position(|a| a.mode != AskMode::Dissent)
+                .unwrap_or(self.asks_out.len());
+            self.asks_out.insert(at, ask);
+        } else {
+            self.asks_out.push_back(ask);
+        }
         self.flush_asks(now);
     }
 
@@ -1595,6 +1608,11 @@ impl Member {
             {
                 f.sent += 1;
                 f.sent_at = now;
+            }
+            if a.mode == AskMode::Dissent
+                && let Some(f) = (self.firsts.get_mut(&a.id)).filter(|f| f.dissent == Some(a.nonce))
+            {
+                f.decide_at = Some(now + DISSENT_WAIT);
             }
             self.stats.asks += 1;
             if a.mode == AskMode::Fetch {
@@ -2020,7 +2038,6 @@ impl Member {
                 });
                 let d = random();
                 f.dissent = Some(d);
-                f.decide_at = Some(now + DISSENT_WAIT);
                 self.ask_nonces.insert(d, id);
                 self.send_ask(d, id, AskMode::Dissent, 0, shown, now);
             }

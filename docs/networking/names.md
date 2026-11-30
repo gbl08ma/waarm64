@@ -382,12 +382,14 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   2. **Each reply is checked for what it holds**, never for who sent it: the entry whole once a lookup, its anchor with
      each copy, the zone (the owner's, this name's, signed). A reply that fails counts for nothing. Checks have the
      server's budget (24 units a turn) and the relays theirs.
-  3. **At the first reply**, unless its round asked everyone: one **`dissent`**, `shown` 8 bytes of a tagged SHA-256
+  3. **At the first reply**, unless its round asked everyone: one **`dissent`** (ahead of the rounds waiting for the
+     rate), `shown` 8 bytes of a tagged SHA-256
      (`waarm64/names/shown`) over the best item's owner key, that key's latest last entry's id and its best zone's hash
      (`wire::shown`; zeros when all said none). Every server whose own (owner key, last entry, zone) hashes otherwise
      replies, whatever the share; one holding exactly that stays silent. So a liar has to silence every honest holder,
      not win a draw.
-  4. **0.7 s after it** (0.3 s after the first reply when everyone was asked), it decides: **one owner key** shown, that
+  4. **0.7 s after the dissent left** (not when it was queued: behind names asked at once it would decide on the
+     share's replies alone; 0.3 s after the first reply when everyone was asked), it decides: **one owner key** shown, that
      owner's latest last entry, no history needed; **none** from at least one server, NXDOMAIN 60 s, doubling to 10
      minutes while the name stays unknown; **two or more keys**, or one shown only too big, a **contest**: repliers by
      `since` (32 a key), `fetch` to the earliest, 8 at once, handshakes let in from those names keys only, each run
@@ -452,13 +454,14 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   otherwise, 8 requests in flight, and ends with `have` (what the other lacks), which the other `get`s. **Only a server
   that proved a live name** is answered `sync`, `have` and `get all` (by its `serve`, or a run's first `sync` carrying
   a live name's entry and its owner key's signature over both names keys, `waarm64/names/peer`). A run is bounded: past
-  depth 63 or a listing past 64 names it ends; 8,192 `sync`s; as many `get`s as the bound holds names; **4 minutes**
+  depth 63 or a listing past 64 names it ends; 8,192 `sync`s (these three are breaches: the run counts as failed); as
+  many `get`s as the bound holds names; **4 minutes**
   (`RUN_MAX`), after which the next round starts at once (a breach waits for the round's 5 minutes). A run's requests
   still in flight when it ends go with it (their answers or timeouts never reach the next run with that partner). A
   request that times out ends its run, failed: nothing more is sent, and the run is over once the requests still in
   flight are answered or time out (a failed run cut by its time counts as failed too). The next round's question waits
   for the last round's end, which waits for what it brought to be verified. A server answers "who serves?" only once
-  its first round is over and verified, or nobody answered it; **a first round whose every run failed** (its partners gone or silent) **or whose
+  its first round is over and verified, or nobody answered it; **a first round whose every run failed** (its partners gone, silent or in breach) **or whose
   answers all went before the choice doesn't count**: it asks again in 1.5 to 3 s, three times (`FAILED_ROUNDS`), and
   then counts as synced. A changed name is told in
   `have` to this round's servers and those synced with in the last 10 minutes.
