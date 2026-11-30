@@ -35,6 +35,22 @@ async function intro(options: BrowserContextOptions = {}, setup?: (page: Page) =
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await ctx.route(OUR_STORE, (r) => r.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: { type: 'waarm64-store', version: 1, demos: [] } }));
+  await page.addInitScript(() => {
+    // The guest's stats as its worker posts them (one a second, paused too: web/app/intro/guest-control.ts), to wait
+    // on them rather than on the clock.
+    const ticks: number[] = [];
+    (window as unknown as { __ticks: number[] }).__ticks = ticks;
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (!/guest-worker/.test(String(url))) return;
+        this.addEventListener('message', (e: MessageEvent<{ type: string; stats?: { steps: number } }>) => {
+          if (e.data.type === 'stats' && e.data.stats) ticks.push(e.data.stats.steps);
+        });
+      }
+    };
+  });
   await setup?.(page);
   await page.goto(`${base}/web/app/?autostart=1#intro`);
   await page.locator('[data-intro] h1').waitFor({ timeout: 30_000 });
@@ -43,7 +59,6 @@ async function intro(options: BrowserContextOptions = {}, setup?: (page: Page) =
 const frame = (page: Page) => page.locator('[data-intro] figure[data-guest]');
 const state = (page: Page, s: string) => page.locator(`[data-intro] figure[data-guest="${s}"]`).waitFor({ timeout: 30_000 });
 const mark = (page: Page, m: string) => page.locator(`[data-intro] figure[data-mark="${m}"]`).waitFor({ timeout: 30_000 });
-const steps = async (page: Page) => Number(await frame(page).locator('.counters').getAttribute('data-steps'));
 const terminalText = (page: Page) => frame(page).locator('.xterm-rows').innerText();
 const guestWorkers = (page: Page) => page.workers().filter((w) => /guest-worker/.test(w.url())).length;
 /**
@@ -58,6 +73,23 @@ async function answering(page: Page) {
   );
   return alive.filter(Boolean).length;
 }
+/**
+ * Waits until the guest stands still (paused, or out of view) and stays so: two stats in a row with the same steps,
+ * then a third, all sent after `since` ticks. Each stat is the worker's (one a second), so a guest that still ran would
+ * show it in the next; no wait on the clock. Returns the steps it stood at.
+ */
+async function stoodStill(page: Page, since: number, what: string): Promise<number> {
+  const stood = await page.waitForFunction((since) => {
+    const t = (window as unknown as { __ticks: number[] }).__ticks.slice(since);
+    for (let i = 1; i < t.length; i++) if (t[i] === t[i - 1]) return { at: since + i, steps: t[i] };
+    return false;
+  }, since, { timeout: 15_000, polling: 50 }).then((h) => h.jsonValue() as Promise<{ at: number; steps: number }>)
+    .catch(async () => assert.fail(`${what}: its steps never stood still: ${await page.evaluate(() => (window as unknown as { __ticks: number[] }).__ticks.join(', '))}`));
+  await page.waitForFunction((n) => (window as unknown as { __ticks: number[] }).__ticks.length > n, stood.at + 1, { timeout: 10_000, polling: 50 });
+  assert.equal(await page.evaluate((n) => (window as unknown as { __ticks: number[] }).__ticks[n], stood.at + 1), stood.steps, `the guest ran ${what}: ${await page.evaluate(() => (window as unknown as { __ticks: number[] }).__ticks.join(', '))} (stood at ${stood.at})`);
+  return stood.steps;
+}
+const ticks = (page: Page) => page.evaluate(() => (window as unknown as { __ticks: number[] }).__ticks.length);
 /** A message's words without its markers. */
 const plain = (key: string) => t(key).replace(/<\/?[a-z-]+>/g, '');
 
@@ -83,11 +115,10 @@ test('the machine boots by itself, a key gives its shell, it rests out of view, 
   await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) > 0, null, { timeout: 10_000 });
 
   // Out of view it runs nothing: its counters stand still; back in view they move.
+  const shown = await ticks(page);
   await page.locator('[data-action="intro-end-demos"]').scrollIntoViewIfNeeded();
-  await page.waitForTimeout(1500); // the last count before the pause has come
-  const rested = await steps(page);
-  await page.waitForTimeout(2500);
-  assert.equal(await steps(page), rested, 'the guest ran while out of view');
+  const rested = await stoodStill(page, shown, 'while out of view');
+  await page.waitForFunction((n) => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) === n, rested, { timeout: 10_000 });
   await frame(page).scrollIntoViewIfNeeded();
   await page.waitForFunction((n) => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) > n, rested, { timeout: 10_000 });
 
@@ -160,12 +191,10 @@ test('its Pause holds the machine until Continue (#146)', { skip }, async () => 
   await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) > 0, null, { timeout: 10_000 });
   const button = page.locator('[data-action="intro-guest-pause"]');
   assert.equal((await button.innerText()).trim(), t('intro:IntroGuest.pause'));
+  const running = await ticks(page);
   await button.click();
   assert.equal((await button.innerText()).trim(), t('intro:IntroGuest.continue'));
-  await page.waitForTimeout(1500); // the last count before the pause has come
-  const held = await steps(page);
-  await page.waitForTimeout(2500);
-  assert.equal(await steps(page), held, 'the guest ran while paused');
+  const held = await stoodStill(page, running, 'while paused');
   await button.click();
   await page.waitForFunction((n) => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) > n, held, { timeout: 10_000 });
   assert.equal((await button.innerText()).trim(), t('intro:IntroGuest.pause'));

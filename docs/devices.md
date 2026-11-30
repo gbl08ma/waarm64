@@ -406,7 +406,7 @@ measured with OpenSSH 10.5; a socket-activated `sshd -i` reads them each time). 
 user's choice: it takes effect properly only after a restart). RENEWED says what was done. The unit's
 `ReadWritePaths=-/etc/machine-id -/etc/ssh -/var/lib/systemd/random-seed` lets it through `ProtectSystem=strict`, so a
 template must be taken from a guest booted by a page with it. Tests: `agent/src/serve_test.rs` (a fake ssh-keygen and
-the real one), `tests/agent.test.ts` (the link, `asTemplate`), `tests/page-template-renew.test.ts` (Buildroot with the tests' agent
+the real one), `tests/agent.test.ts` (the link, `asTemplate`), `tests/page-template-renew.test.ts` (heavy in the snapshots' and the agent's areas; Buildroot with the tests' agent
 end: a save and a Suspend while RENEW is owed flagged, the resume's RENEW, a save after RENEWED not; a Restart before
 RENEWED owes it, one after not), `tests/agent.test.ts` (the machine's debt across runs, loads and boot overlays: `RenewOwed`; a save's flag without an agent; a restore that boots instead), `tests/page-template.test.ts` (Debian: the same snapshot
 unflagged keeps its identity, flagged gets a new machine id and seed; the test image has no sshd).

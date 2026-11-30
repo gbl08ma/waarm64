@@ -1071,8 +1071,8 @@ and the floating windows don't show, and the machine, Home or the store's page s
 Tests: `tests/intro-guest.test.ts` (the guest in Node: a picture before any console text, an arrow key for the shell
 with none of its bytes left on the shell's line, one toy at a time, power off), `tests/intro-guest-control.test.ts`
 (the worker's control in Node with a stand-in machine: a pause and its resume, a stop while paused before the first
-run or while booting runs nothing more, a failed pause ends the run), `tests/page-intro-guest.test.ts` (Chromium, the
-real guest in the first screen: it boots by itself, the caption follows the marks, a key gives the shell and a
+run or while booting runs nothing more, a failed pause ends the run), `tests/page-intro-guest.test.ts` (Chromium,
+heavy in the page's area, the real guest in the first screen: it boots by itself, the caption follows the marks, a key gives the shell and a
 command runs, it rests out of view and under its Pause, powers off and starts again, its worker ends with the
 introduction; Tab passes the terminal by, its button gives it the keyboard and Esc takes it back; a narrow window's
 terminal fits; the button under reduced motion; the plate where it can't run), `tests/view-transition.test.ts` (a
@@ -1199,11 +1199,15 @@ the query's form serves (decisions.md "Demos").
   machine's first start whose template can't be restored here boots instead (machines.md §6.1).
 
 Tests: `tests/demos-route.test.ts` (the address, the first visit, the checks; Node), `tests/demo-store.test.ts` (the
-cut-off download), `tests/demo-open.test.ts` (`changesOf`, a start's `goneOnly` check, a first restore that never loaded undone; Node), `tests/page-demos.test.ts` (Chromium, a stand-in worker and the stores answered by the test: the
-first visit's introduction skipped, a row by the keyboard to a machine restored at its first start in its view, a reload, `/demos` and
-started before (its changes: the disk, none, suspended), a fresh copy, a start by the machine's address with its files gone, `?id=`, an unknown id, Home's Demos and Back, the list beside the pane and one column
-when narrow (the first demo by default, another row with no trip back, All demos, the focus), `?store=`'s warning and what it fetches,
-the server down, the files gone, the download cut off), `tests/page-demos-guest.test.ts` (scripts/ci-machines.sh: a
+cut-off download), `tests/demo-open.test.ts` (`changesOf`, a start's `goneOnly` check, a first restore that never loaded undone; Node), `tests/page-demos.test.ts` and
+`tests/page-demos-tour.test.ts` (Chromium, a stand-in worker and the stores answered by the test: `tests/page-demos.ts`;
+the first the smoke set's cheap cases: `?store=`'s warning and what it fetches, the server down, the files gone, the
+download cut off, the list beside the pane and one column when narrow (the first demo by default, another row with no
+trip back, All demos, the focus); the second heavy in the machines' and the page's areas: the first visit's
+introduction skipped, a row by the keyboard to a machine restored at its first start in its view, a reload, `/demos`
+and started before (its changes: the disk, none, suspended), a fresh copy, a start by the machine's address with its
+files gone, `?id=`, an unknown id, Home's Demos and Back, New machine's templates, a download left mid-way, Back and
+Forward, Things to try), `tests/page-demos-guest.test.ts` (scripts/ci-machines.sh: a
 demo's template made from the build under test by `tools/build-demos.ts` into `target/ci-demos` (`WAARM64_DEMO_SITE`;
 default `target/demos`), from its row to a `#` prompt, a file kept across a reload; skipped without it).
 
@@ -2774,7 +2778,7 @@ and the guest's default way out (below).
   pings, and takes a lease that arrives after the boot; no tailnet), tests/net-tailnet.test.ts (the same guest on a headscale tailnet, opt-in; its peer is an exit node: the guest reaches a server on the host only through it, and its DNS is answered by the exit node's resolver; then two adapters, the tailnet beside tailcat through a server, the guest reaching both at once), tests/page-network.test.ts (the wizard and the menu: both kinds' form errors, a tailcat server that never answers on an ephemeral connection, a served machine on the test relay reached by the tailcat CLI, its address kept over a reload, New address, an ephemeral connection gone after a reload), tests/net-live.test.ts (the adapters live with fake clients: connect at start, a restart, two tabs and a connection's lock, the default way out), tests/page-connections.test.ts (two stored machines on the firmware alone: a new machine connected in one wizard, another tab's machine taking the connection, Detach, an ephemeral one gone after a reload, Connections), tests/net-tailcat.test.ts (Debian through a tailcat exit node on this machine, serving at the same time: the CLI fetches a page from the guest), tests/page-room.test.ts (two Debian guests in one Chromium, two profiles: one creates a private room in the wizard on the tests' Nostr relay and the rig's derper, the other joins by its link, and they ping each other by name; the wizard's refusals; then the menu's link to the Domains pane on one, its Register a domain…, the dialog's check, Register, the
 name reached from the other with nothing done there, a subdomain on its card, the last week's notice and its Domains
 action, the key in the Settings and the export in Delete's question, the other's ephemeral connection's pane),
-tests/page-home-levels.test.ts (Home's levels, a connection's Details and Settings, the wizard's first choice; a
+tests/page-home-levels.test.ts (heavy in the machines' and the page's areas: Home's levels, a connection's Details and Settings, the wizard's first choice; a
 machine's draft kept through a level, Back and Esc once per move, a link out of a level an entry, the origin from what
 Home shows, a connection gone under its page, machines linked by id),
 tests/page-domains.test.ts (the Domains pane with no machine: its explainers, register, a card's states, the backup, the
@@ -2900,7 +2904,8 @@ Node never goes through it: tools, tests and `bench/` run `.ts` directly, as bef
   headers and range requests: `npm start`, `npm run dist -- --serve`, `tests/dist.test.ts`.
 
 Why the tests use the dev server and not the build: their harness pages and in-page imports would each have to be
-a build entry; the build itself is tested end to end by `tests/dist.test.ts` (Buildroot boots from it). The files
+a build entry; the build itself is tested end to end by `tests/dist.test.ts` (Buildroot boots from it; heavy in the page's
+area: Vite's build takes most of its ~5 s alone, ~23 s under `scripts/ci.sh`'s load). The files
 that need neither would gain ~1.5% of `scripts/ci.sh` on the build (PERF loop 108, bench/boot/REPORT.md), so they
 stay too. A test run shares one dev server among its files (docs/testing.md "The shared dev server": tools/serve.ts
 `SHARED_SERVER`, `tests/dev-server.ts`), so the modules are compiled once a run. The Mac

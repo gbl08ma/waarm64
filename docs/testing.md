@@ -75,13 +75,13 @@ and the scripts in the push column; at a track's end, the track-end column too (
 |---|---|---|---|
 | Docs only | nothing (`i18n-check` for a `(ui:` quote) | nothing | — |
 | Tests only | the changed files, and the importers of a changed helper | `ci.sh` | — |
-| Page UI (`page`: `web/app/`, the catalog, the theme) | `page-run`, `page-modal`, `page-statusbar`, `page-intro-tour` | — | `ci-debian.sh` |
+| Page UI (`page`: `web/app/`, the catalog, the theme) | `page-run`, `page-modal`, `page-statusbar`, `page-intro-tour`, `page-intro-guest`, `page-demos-tour`, `page-home-levels`, `dist` | — | `ci-debian.sh` |
 | The on-screen keyboard, keys (`osk`) | `page-osk` | — | — |
 | Page boot path, firmware, UEFI (`firmware`) | `uefi`, `page-run` | `ci-debian.sh` | `ci-debian.sh --platform` |
 | Devices (`devices`: virtio, the device worker) | — | `ci-debian.sh` | — |
 | Disks, overlays, qcow2, stored disks (`disks`) | `blockcache`, `qcow2-write`, `overlay`, `page-save` | `ci-machines.sh` | `ci-debian.sh` |
-| Snapshots (`snapshots`) | `snapshot`, `page-snapshot` | `ci-machines.sh`, `ci-debian.sh` | — |
-| Stored machines, the Machines and Home pages (`machines`) | `storage-full`, `page-template-first`, `page-intro-tour` | `ci-machines.sh` | — |
+| Snapshots (`snapshots`) | `snapshot`, `page-snapshot`, `page-template-renew` | `ci-machines.sh`, `ci-debian.sh` | — |
+| Stored machines, the Machines and Home pages (`machines`) | `storage-full`, `page-template-first`, `page-intro-tour`, `page-demos-tour`, `page-home-levels` | `ci-machines.sh` | — |
 | Shared folders (`folders`) | — | `ci-machines.sh` | — |
 | Display: virtio-gpu 2D, presenter, screen, cursor, EDID (`display`) | `page-pointers`, `page-surface`, `page-layout` | `ci-debian.sh`, `ci-graphics.sh` | — |
 | 3D: virgl, TGSI, caps, GPU worker, video (`virgl`) | `virgl-browser` | `ci-graphics.sh`, `ci-deqp.sh` | `ci-deqp.sh --full` |
@@ -90,7 +90,7 @@ and the scripts in the push column; at a track's end, the track-end column too (
 | Rooms and names (`rooms`) | `waarm64_ts` | `ci-net.sh` | — |
 | Sound (`sound`) | — | `ci-audio.sh` | — |
 | USB (`usb`) | — | `ci-usb.sh` | `ci-machines.sh` |
-| Guest agent, clipboard, soft power-off (`agent`) | `page-clipboard-ui`; the agent's crate | `ci-debian.sh` | `ci-debian.sh --platform` |
+| Guest agent, clipboard, soft power-off (`agent`) | `page-clipboard-ui`, `page-template-renew`; the agent's crate | `ci-debian.sh` | `ci-debian.sh --platform` |
 | JIT (`jit`: `core/src/jit/`, what compiled code reads) | jit-diff (4 parts, 512 words), `corpus-wasm`, `boot-node`, `boot-node-linux`; `waarm64-core` | `ci-jit.sh` | `ci-debian.sh` |
 | FP (`fp`) | jit-diff; `waarm64-core`, TestFloat | `ci-fp.sh`, `ci-jit.sh` | — |
 | Core, not JIT (`core`: interpreter, MMU, GIC, platform) | `corpus-wasm`, `boot-node`; `waarm64-core` | — | `ci-jit.sh`, `ci-debian.sh` |
@@ -1090,7 +1090,13 @@ wait. An effect that goes through the thread pool (crypto's hashes: the clipboar
 waited on too, never given a fixed `quiet()`. A page's own timed behavior (the introduction's paths stepping every
 3.2 s) runs on Playwright's clock (`page.clock.install()` before the load, `pauseAt` once it's up, `runFor` to step
 it: `pathClock` in `tests/page-intro.ts`): a check that it stood still runs the clock on instead of waiting real
-seconds out (the introduction's file took 48 s alone with real waits, 23 s on the clock).
+seconds out (the introduction's file took 48 s alone with real waits, 23 s on the clock). A worker's timed behavior
+isn't on that clock (Playwright's runs in the page's frames): a check that it stood still waits for what the worker
+sends instead (`stoodStill` in `tests/page-intro-guest.test.ts` counts the introduction's guest's stats, one a second,
+from an init script's `Worker` subclass: two equal in a row, then a third). A check that nothing followed a stopped
+action waits for the action's own end (`tests/page-demos-tour.test.ts`: the page's `demos.starting` cleared, its
+module put on `window` first), not a settle. `page.waitForFunction` with an `async` predicate passes at once: the
+promise it returns is truthy; read a value already on `window` in a plain function.
 
 On the page, `loading` isn't live: a test that goes on to check a machine runs (`document.body.dataset.state` read
 once as `booting` or `running`) waits for `booting` or `running` first, not for `loading` too. `tests/page-modal.test.ts`'s

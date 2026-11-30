@@ -906,7 +906,7 @@ starting point, and a store from before the flag offers none. tools/demo-site.ts
 it when not a boolean. The store is read each time the dialog opens: while it loads, when it can't be read (said, with
 [Try again](ui:machines:NewMachine.retry)) or offers none, Empty machine still works. Only our store's templates are
 offered (`OUR_STORE`; `?store=` is the store page's alone). Tests: tests/demo-store.test.ts (which are offered, the
-machine made), tests/page-demos.test.ts (the dialog in Chromium: a template to a cold start; the store down).
+machine made), tests/page-demos-tour.test.ts (the dialog in Chromium: a template to a cold start; the store down).
 
 ## 7. The page
 
