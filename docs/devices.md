@@ -367,18 +367,27 @@ image's X11 page test sees it set smaller); Xorg's modesetting on virtio-gpu isn
 true`, set by `tools/snapshot-template.ts` with `web/snapshot-file.ts` `asTemplate`, which rewrites the header alone: an
 internal tool for demo images; the page's own snapshots keep their identity, but for one case below) is one every visitor
 restores the same: the same kernel CRNG, machine id, random seed and SSH host keys in every copy. At its restore the
-worker's `restored` says `template`, and the run's link owes RENEW (64 random bytes) until the agent's RENEWED: sent at
+worker's `restored` says `template`, and from the restore's `loaded` (before its vCPUs run) the run's link owes RENEW
+(64 random bytes) until the agent's RENEWED: sent at
 the HELLO of an agent with `CAP.RENEW`, once a connection (a connection that ends before RENEWED sends it again at the
-next; the agent renews once at a time, so a RENEW during the keys' helper is the same renewal's). **The debt is the
-machine's, not the run's** (web/app/renew-owed.ts): from the restore's `loaded` (before its vCPUs run) to RENEWED, the
-page knows it, and a stored machine's record keeps it (`renewOwed`) for its next load (a machine not stored is known by
-its own disk's overlay, `recordMark`: another disk opened on the page owes nothing, the same one opened again owes it
-still); each run's link owes RENEW from its start while the machine does, so a boot before RENEWED (Restart, the guest's own reboot, Off then Start, a resume
-that boots instead, the tab closed and the machine started again) renews the template's identity still on its disk.
-A restore of a snapshot that is no template ends the debt (its identity is its own); a disk reset or replaced
-meanwhile renews once more, which is harmless. **A save while RENEW
-is owed** (a snapshot, kept or to a file, or Suspend, before the agent's RENEWED: e.g. a Suspend in the restore's first
-seconds, before the agent's HELLO) is flagged as a template too (the save's `template`, from `AgentLink.owesRenew`;
+next; the agent renews once at a time, so a RENEW during the keys' helper is the same renewal's). A restore that boots
+instead after its `restored` (a suspended copy that fails to load) never loads: its run owes what the machine does.
+**The debt is the machine's, not the run's** (web/app/renew-owed.ts): from the restore's `loaded` to RENEWED, the
+page knows it, and a stored machine's record keeps it (`renewOwed`) for its next load. **It is the disk's that holds
+the identity**: a stored machine's record names its boot overlay that owes (`true` for a machine without one), and a
+machine not stored is known by its own disk's overlay (`recordMark`). Another disk or overlay chosen (the Disks tab:
+another of the disk's overlays, one another machine uses too; New empty) is another identity, which owes nothing and
+whose RENEWED leaves the debt where it is; the template's overlay chosen again owes it still. Each run's link owes RENEW from its start while
+the machine does, so a boot before RENEWED (Restart, the guest's own reboot, Off then Start, a resume that boots
+instead, the tab closed and the machine started again) renews the template's identity still on its disk. A restore
+of a snapshot that is no template ends the debt (its identity is its own). **RENEWED ends the debt whatever its
+`failed` bits say**, by design: a part that failed (`ssh-keygen` failing, a unit without `ReadWritePaths` for
+`/etc/ssh`) fails for a reason in the guest that renewing again at each boot rarely mends, and renewing again would
+make the parts that worked (the machine id, the seed) new at every boot meanwhile, and flag every save as a template
+for good; RENEWED's bits are in `AgentLink.renewed`. **A save while the machine owes** (a snapshot, kept or to a
+file, or Suspend, before the agent's RENEWED: e.g. a Suspend in the restore's first
+seconds, before the agent's HELLO, or in a run without the agent) is flagged as a template too (the save's
+`template`, from `AgentActions.owesRenew`: the run's link's debt or the machine's;
 web/app/worker-snapshot.ts `meta`), so its restore, or the suspended copy's resume, owes RENEW in turn: the copy's
 identity is still the template's, and a demo's desktop waits for its renewal (bench/demo/make-template.ts
 `start-desktop.sh` goes on when the machine id changes). A save after RENEWED isn't flagged. A save during the
@@ -399,7 +408,7 @@ user's choice: it takes effect properly only after a restart). RENEWED says what
 template must be taken from a guest booted by a page with it. Tests: `agent/src/serve_test.rs` (a fake ssh-keygen and
 the real one), `tests/agent.test.ts` (the link, `asTemplate`), `tests/page-template-renew.test.ts` (Buildroot with the tests' agent
 end: a save and a Suspend while RENEW is owed flagged, the resume's RENEW, a save after RENEWED not; a Restart before
-RENEWED owes it, one after not), `tests/agent.test.ts` (the machine's debt across runs and loads: `RenewOwed`), `tests/page-template.test.ts` (Debian: the same snapshot
+RENEWED owes it, one after not), `tests/agent.test.ts` (the machine's debt across runs, loads and boot overlays: `RenewOwed`; a save's flag without an agent; a restore that boots instead), `tests/page-template.test.ts` (Debian: the same snapshot
 unflagged keeps its identity, flagged gets a new machine id and seed; the test image has no sshd).
 
 **The network after a restore** (LEASE; `web/app/areas/lease-actions.ts`, `agent/src/lease.rs`; the user's design,

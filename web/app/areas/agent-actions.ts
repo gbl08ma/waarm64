@@ -182,6 +182,7 @@ export class AgentActions {
    * (web/app/agent-link.ts `renew`); from another, nothing is owed.
    */
   restored(template: boolean) {
+    // The machine's debt reaches its link at the restore's `loaded`.
     if (this.#owed) this.#owed.restored(template, this.#link);
     else this.#link?.renew(template);
   }
@@ -190,9 +191,12 @@ export class AgentActions {
     await this.#owed?.loaded();
   }
 
-  /** Whether the run's agent still owes a template's renewal (web/app/agent-link.ts `owesRenew`). */
+  /**
+   * Whether the guest's identity is still a template's: its run's link owes RENEW (web/app/agent-link.ts `owesRenew`),
+   * or the machine does (web/app/renew-owed.ts), with or without an agent. A save's flag (web/app/areas/snapshot-actions.ts).
+   */
   owesRenew(): boolean {
-    return !!this.#link?.owesRenew;
+    return !!this.#link?.owesRenew || !!this.#owed?.owes();
   }
 
   /**

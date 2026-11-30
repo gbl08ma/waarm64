@@ -1804,9 +1804,10 @@ test("a template's renewal is the machine's (web/app/renew-owed.ts): owed by eac
   owed.begin(a);
   assert.equal(a.owesRenew, false, 'a first boot owes nothing');
   owed.restored(true, a);
-  assert.equal(a.owesRenew, true);
+  assert.equal(a.owesRenew, false, 'owed from its `loaded`');
   await owed.loaded();
-  assert.deepEqual([writes, record.renewOwed], [[true], true], 'kept in the record before the guest runs');
+  assert.equal(a.owesRenew, true);
+  assert.deepEqual([writes, record.renewOwed], [[true], true], 'kept in the record before the guest runs (no boot overlay: `true`)');
   // Restart before RENEWED: the boot's link owes it too.
   const b = link();
   owed.begin(b);
@@ -1830,8 +1831,8 @@ test("a template's renewal is the machine's (web/app/renew-owed.ts): owed by eac
   const e = link();
   again.begin(e);
   again.restored(false, e);
-  assert.equal(e.owesRenew, false, "a plain snapshot's restore owes nothing");
   await again.loaded();
+  assert.equal(e.owesRenew, false, "a plain snapshot's restore owes nothing");
   const f = link();
   again.begin(f);
   assert.equal(f.owesRenew, false);
@@ -1862,6 +1863,90 @@ test("a transient machine's renewal is its disk's (web/app/renew-owed.ts): anoth
   owed.begin(c);
   assert.equal(c.owesRenew, true, "the template's disk owes it still");
   for (const l of [a, b, c]) l.close();
+});
+
+/** A stored machine's mark (web/app/renew-owed.ts `recordMark`) on a record kept here, its boot disk `disk()`. */
+function storedMark(record: { id: string; renewOwed?: string | true }, disk: () => string | undefined) {
+  const machine = { stored: { record } };
+  const store = { update: async (_kind: string, _id: string, f: (r: unknown) => unknown) => {
+    const next = f({ ...record }) as typeof record | undefined;
+    if (next) machine.stored.record = Object.assign(record, { renewOwed: next.renewOwed });
+    return next;
+  } };
+  return recordMark(machine as unknown as Parameters<typeof recordMark>[0], store as unknown as Parameters<typeof recordMark>[1], disk);
+}
+
+// Review console-renew-save-mic 1: a save's flag was the run's link's debt only, so a run without an agent (no link)
+// saved a template's identity unflagged, and that copy's restore cleared the machine's debt for good.
+test("a save's template flag (web/app/areas/agent-actions.ts `owesRenew`) is the machine's debt, also in a run without an agent", async (t) => {
+  const { AgentActions } = await import('../web/app/areas/agent-actions.ts');
+  const g = globalThis as unknown as { window?: unknown; document?: unknown };
+  const saved = { window: g.window, document: g.document };
+  g.document = { body: { dataset: {} } };
+  g.window = {};
+  t.after(() => Object.assign(g, saved));
+  const owed = new RenewOwed(storedMark({ id: 'm1', renewOwed: 'overlays/o1' }, () => 'overlays/o1'));
+  const actions = new AgentActions(() => undefined, () => undefined, undefined, undefined, undefined, undefined, owed);
+  assert.equal(actions.begin({ clipboard: false, agentStub: false }, () => undefined), undefined, 'no agent: no link');
+  assert.equal(actions.owesRenew(), true, "the machine owes: a save is flagged as a template's");
+  actions.end();
+});
+
+// Review console-renew-save-mic 5: `restored` set the run's link's debt at once, so a suspended copy that failed to
+// load after it and booted instead (the same run, the same link, no `loaded`) kept the copy's debt, not the machine's.
+test("a restore's debt (web/app/renew-owed.ts `restored`) reaches the run's link at its `loaded`: a restore that boots instead owes what the machine does", async () => {
+  const record: { id: string; renewOwed?: string | true } = { id: 'm1', renewOwed: 'overlays/o1' };
+  const owed = new RenewOwed(storedMark(record, () => 'overlays/o1'));
+  const a = new AgentLink(channel().port1, pageCaps(false));
+  owed.begin(a);
+  assert.equal(a.owesRenew, true);
+  owed.restored(false, a); // a suspended copy that is no template's
+  assert.equal(a.owesRenew, true, 'not loaded yet: the boot instead owes the renewal still');
+  await owed.loaded();
+  assert.equal(a.owesRenew, false, "loaded: the copy's identity is its own");
+  assert.equal(record.renewOwed, undefined);
+  a.close();
+});
+
+// Review console-renew-save-mic 7: a stored machine's debt was its record's whatever its boot disk, so another of the
+// disk's overlays chosen (another machine's) had its identity renewed at the next boot.
+test("a stored machine's renewal is its boot overlay's (web/app/renew-owed.ts `recordMark`): another overlay chosen owes nothing, the template's chosen again still does", async () => {
+  let disk = 'overlays/o1';
+  const record: { id: string; renewOwed?: string | true } = { id: 'm1' };
+  const mark = storedMark(record, () => disk);
+  const link = () => new AgentLink(channel().port1, pageCaps(false));
+  const owed = new RenewOwed(mark);
+  const a = link();
+  owed.begin(a);
+  owed.restored(true, a); // a template restored onto overlay o1, stopped before RENEWED
+  await owed.loaded();
+  assert.equal(record.renewOwed, 'overlays/o1', 'the record names the overlay that holds the identity');
+  disk = 'overlays/o2'; // the Disks tab: another overlay of the disk (another machine's)
+  const b = link();
+  owed.begin(b);
+  assert.equal(b.owesRenew, false, 'another overlay owes nothing');
+  b.renewal.onRenewed?.(); // its RENEWED is its own: o1's debt stays
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(record.renewOwed, 'overlays/o1');
+  // The page loaded again on o2, then o1 chosen back.
+  const again = new RenewOwed(mark);
+  const c = link();
+  again.begin(c);
+  assert.equal(c.owesRenew, false, 'o2 owes nothing at the next load');
+  disk = 'overlays/o1';
+  const d = link();
+  again.begin(d);
+  assert.equal(d.owesRenew, true, "the template's overlay owes it still");
+  d.renewal.onRenewed?.();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(record.renewOwed, undefined, 'renewed: cleared');
+  // A record from before the debt named its overlay (`true`) owes on whichever overlay.
+  record.renewOwed = true;
+  disk = 'overlays/o3';
+  const e = link();
+  new RenewOwed(mark).begin(e);
+  assert.equal(e.owesRenew, true);
+  for (const l of [a, b, c, d, e]) l.close();
 });
 
 test("a template (tools/snapshot-template.ts, web/snapshot-file.ts `asTemplate`): the header's flag set and dropped, the frames untouched", async () => {
