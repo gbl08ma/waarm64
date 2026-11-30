@@ -134,7 +134,7 @@ export class UsbActions {
     const e = entryOf(this.#entries.list(), identity);
     if (e) {
       if (p.connectorOf(e.id) !== -1) return;
-      if (e.atStart && !p.connectors[e.connector])
+      if (e.atStart && p.isFree(e.connector))
         return void this.#run
           .attach(e, { quiet: true })
           .catch((err: unknown) => this.#messages.notify(attachFailed(name, err), 'error'));
@@ -180,7 +180,7 @@ export class UsbActions {
   async #toggle(p: UsbPorts, on: number, device: UsbVirtual | (() => UsbVirtual), full: string, failed: Msg) {
     if (on >= 0) return p.detach(on);
     await failsAs(failed, async () => {
-      const free = p.connectors.findIndex((c, i) => !c && i !== KEYBOARD_CONNECTOR);
+      const free = p.connectors.findIndex((_, i) => p.isFree(i) && i !== KEYBOARD_CONNECTOR);
       if (free < 0) throw new MsgError(full);
       await p.attach(free, typeof device === 'function' ? device() : device).catch((err: unknown) => {
         throw msgOf(err)?.key === 'usb:usb-live.notAttached' && !(err instanceof UsbError) ? (err as Error).cause : err;

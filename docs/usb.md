@@ -874,7 +874,9 @@ the store's `BroadcastChannel`, with notes (`Store.tell`, `onNote`):
 - `usb-release` asks the holder to detach the device.
 
 Attaching a device that another machine holds names that machine and offers **[Detach it there](ui:usb:usb-attach.held.ok)**. The holder's page
-then detaches it and says so.
+then detaches it and says so. An attach refused before its connector has the device (`UsbPorts.attach`: the ports
+emptied for a save, or the connector taken, while the question was open) lets the lock go again, so the device isn't
+left held by a machine that doesn't have it.
 
 ### Attach and detach
 
@@ -924,6 +926,11 @@ meanwhile is refused (`UsbEmptiedError`). The page's own attaches wait instead: 
 The built-in keyboard is synced last. After a Suspend they are dropped without a word, because the next start attaches
 them. A user's attach meanwhile fails with [The machine is being saved. Try again when the save is
 done.](ui:usb:usb-live.saving)
+
+The devices come back one at a time, each waiting for the device worker. Until each is back, its connector is kept for
+it (`refill`'s reservations, `UsbPorts.isFree`): a game pad or Gadget Zero switched on meanwhile takes another free
+connector, and another device's attach there fails with [Connector {{connector}} is in
+use.](ui:usb:usb-live.connectorInUse) A device the user attached again first, from the USB tab, is left as it is.
 
 ### Gadget Zero on the page
 

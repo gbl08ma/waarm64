@@ -261,7 +261,7 @@
   },
   "usb-live.connectorInUse": {
     "message": "Connector {{connector}} is in use.",
-    "note": "Error when another device took the connector while this one waited for its lock (USB menu, Home page's USB tab). {{connector}} is the connector's number (from 1)."
+    "note": "Error when another device took the connector while this one waited for its lock, or when the connector is kept for a device a snapshot is attaching again (USB menu, Home page's USB tab). {{connector}} is the connector's number (from 1)."
   },
   "usb-live.stopped": {
     "message": "The machine stopped.",

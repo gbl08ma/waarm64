@@ -250,14 +250,25 @@ export class UsbRun {
   }
   async #plugBack(r: Run, was: Unplugged | undefined) {
     const p = r.usb;
-    p?.refill();
+    // Their connectors are kept for the devices coming back (a game pad switched on meanwhile takes another).
+    p?.refill((was ?? []).filter((c) => !isKeyboard(c)));
+    try {
+      await this.#plugBackIn(r, was);
+    } finally {
+      p?.unreserve();
+    }
+  }
+  async #plugBackIn(r: Run, was: Unplugged | undefined) {
+    const p = r.usb;
     const kept = this.#later;
     const later = kept && kept.ports === p ? kept.entries : [];
     if (later === kept?.entries) this.#later = undefined;
     const on = () => r.live() && this.running() && !!r.usb;
     for (const c of was ?? []) {
       if (!on()) return;
-      if (!isKeyboard(c)) await this.#again(r, c);
+      if (isKeyboard(c)) continue;
+      await this.#again(r, c);
+      p?.unreserve(c.connector);
     }
     for (const e of later) {
       if (!on()) return;
@@ -269,12 +280,14 @@ export class UsbRun {
     this.#view.refresh();
   }
   /**
-   * Attaches `c` again after a save, unless it is the host's pad that left meanwhile. A device another tab's machine
+   * Attaches `c` again after a save, unless it is the host's pad that left meanwhile, or it is on already (the user's
+   * Attach, a pad's switch, while the devices before it came back). A device another tab's machine
    * took during the save stays there, said as a quiet attach's is (`held.left`).
    */
   async #again(r: Run, c: Unplugged[number]) {
     const pad = padOf(c);
     if (pad !== undefined && !listPads().some((x) => x.index === pad)) return;
+    if (r.usb?.has(c.device)) return;
     const name = deviceName(c.device);
     try {
       await r.usb?.attach(c.connector, c.device, c.entry);
