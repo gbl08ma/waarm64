@@ -4,7 +4,6 @@
 import { msg, t, type Msg } from '../../i18n.ts';
 import type { SnapshotDisk } from '../../snapshot.ts';
 import { SNAPSHOT_VERSION } from '../../snapshot-file.ts';
-import type { ToGpuWorker } from '../../gpu-messages.ts';
 import { ask } from '../ask.svelte.ts';
 import { askPersist } from '../storage-report.ts';
 import type { FromWorker, ToWorker } from '../protocol.ts';
@@ -13,8 +12,6 @@ import { snapshotPath } from '../store.ts';
 import type { Core } from '../run/core.ts';
 import { progressText, withNote } from '../run/messages.ts';
 import type { Run } from '../run/run.ts';
-import type { Replies } from '../run/replies.ts';
-import { fromWire } from '../../msg.ts';
 import { download, savePicker } from './disk-export.ts';
 import { dropDownload, holdStaging, keepForDownload, removeStale } from '../../snapshot-stage.ts';
 import { messageBar } from './message-bar.svelte.ts';
@@ -29,9 +26,9 @@ export type SnapshotDeps = Core & {
   /** Snapshot and Suspend need the USB ports empty (web/app/areas/usb-actions.ts). */
   emptyPorts(r: Run, what: 'snapshot' | 'suspend'): Promise<Unplugged | undefined>;
   plugBack(r: Run, was: Unplugged | undefined): Promise<void>;
-  /** The bytes a snapshot would hold for the 3D resources (the GPU worker's count). */
-  askBytes(r: Run, post: (gpu: Worker, id: number) => void): Promise<number>;
-  /** The error a snapshot or a suspend would end with now for a device's reason (the worker's `snapshot-check`), or none. */
+  /** The bytes a snapshot would hold for the 3D resources (the GPU worker's count; web/app/areas/snapshot-asks.ts). */
+  askBytes(r: Run): Promise<number>;
+  /** The error a snapshot or a suspend would end with now for a device's reason (the worker's `snapshot-check`, snapshot-asks.ts), or none. */
   refusal(r: Run, what: 'snapshot' | 'suspend'): Promise<unknown>;
   /**
    * The guest agent (web/app/areas/agent-actions.ts): it sets the guest's clock (a save's pause held it still), and has
@@ -40,18 +37,6 @@ export type SnapshotDeps = Core & {
    */
   agent: { syncClock(): void; dropCaches(): Promise<void>; owesRenew(): boolean };
 };
-
-/**
- * `refusal` through the run's worker (`snapshot-check`): its device's reason as an error, or none; unanswered in time,
- * nothing is refused (the save decides).
- */
-export const workerRefusal =
-  (replies: Replies<FromWorker>): SnapshotDeps['refusal'] =>
-  async (r, what) => {
-    const post = (id: number) => r.worker.postMessage({ type: 'snapshot-check', id, what } satisfies ToWorker);
-    const m = await replies.ask(post, { ms: 3000, fallback: { type: 'snapshot-check', id: 0 } });
-    return m.type === 'snapshot-check' && m.refused ? fromWire(m.refused) : undefined;
-  };
 
 export const SNAPSHOT_SUFFIX = '.waarm64snap';
 /** Past this, a snapshot says how much the 3D state adds to it and asks first (docs/graphics.md "Snapshots with 3D in use"). */
@@ -77,6 +62,17 @@ export class SnapshotActions {
   /** The run `r`, still the page's, running and not busy: a snapshot can be taken of it. */
   #ready(r: Run) {
     return r.live() && !power.busy && isLive(power.state);
+  }
+  /**
+   * The USB ports emptied for a save (`emptyPorts`), if the run is still `#ready` after: what was detached. Undefined
+   * when the user said no, or the machine moved on during the question (a stop, another save): then what was detached
+   * is attached again at once, the built-in keyboard too.
+   */
+  async #emptied(r: Run, what: 'snapshot' | 'suspend') {
+    const unplugged = await this.#d.emptyPorts(r, what);
+    if (!unplugged || this.#ready(r)) return unplugged;
+    await this.#d.plugBack(r, unplugged);
+    return undefined;
   }
   /**
    * Right before a save: the guest's input is held until it ends (`#over`; web/input.ts `hold`): input during the pause
@@ -108,9 +104,7 @@ export class SnapshotActions {
 
   /** Whether to take the snapshot: yes, unless the 3D state is large and the user says no. */
   async #graphicsOk(r: Run) {
-    const bytes = await this.#d.askBytes(r, (gpu, id) =>
-      gpu.postMessage({ type: 'snapshotBytes', id } satisfies ToGpuWorker),
-    );
+    const bytes = await this.#d.askBytes(r);
     return (
       bytes < GRAPHICS_WARN ||
       ask.confirm(t('snapshots:snapshot-actions.large.confirm', { size: bytes }), {
@@ -212,9 +206,8 @@ export class SnapshotActions {
     };
     const handle = await savePicker(suggestedName, type);
     if (handle === false || !this.#ready(r)) return undefined; // cancelled, or the machine moved on while the picker was open
-    const unplugged = await this.#d.emptyPorts(r, 'snapshot');
-    if (!unplugged || !this.#ready(r)) return undefined;
-    return { handle, unplugged };
+    const unplugged = await this.#emptied(r, 'snapshot');
+    return unplugged && { handle, unplugged };
   }
 
   async #saveFile(
@@ -283,8 +276,8 @@ export class SnapshotActions {
     if (!r || !s || power.busy || !isLive(power.state)) return;
     if (await this.#refused(r, 'snapshot', t('snapshots:snapshot-actions.runsOn.nothingKept'))) return;
     if (!(await this.#graphicsOk(r)) || !this.#ready(r)) return;
-    const unplugged = await this.#d.emptyPorts(r, 'snapshot');
-    if (!unplugged || !this.#ready(r)) return;
+    const unplugged = await this.#emptied(r, 'snapshot');
+    if (!unplugged) return;
     power.saving = true;
     const id = newId();
     try {
@@ -346,8 +339,8 @@ export class SnapshotActions {
     if (!r || power.busy || !isLive(power.state)) return;
     if (await this.#refused(r, 'suspend', t('machine:snapshot-actions.runsOn'))) return;
     // Its devices are unplugged first; the next start attaches the ones attached at start (docs/usb.md "The page").
-    const unplugged = await this.#d.emptyPorts(r, 'suspend');
-    if (!unplugged || !this.#ready(r)) return;
+    const unplugged = await this.#emptied(r, 'suspend');
+    if (!unplugged) return;
     power.saving = true;
     this.#holdInput(r);
     await this.#dropCaches();

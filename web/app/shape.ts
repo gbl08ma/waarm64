@@ -180,6 +180,12 @@ export type MachineRecord = {
    */
   restoreFirst?: string;
   /**
+   * The guest's identity is still a template's (docs/devices.md "A template's identity"): restored from one, and its
+   * agent hasn't said RENEWED yet. Each run's agent is asked to renew it (RENEW) until it does, a boot's too
+   * (web/app/renew-owed.ts). Not in the shape or a definition.
+   */
+  renewOwed?: true;
+  /**
    * A restore of a snapshot committed and not yet loaded (docs/machines.md §5.2 "A restore's records"): per attachment it
    * changed, what it did and what undoing it takes. Written with the attachments it switched, in the one write that
    * commits the restore (web/app/snapshots.ts `commit`); cleared in one write once the worker says the snapshot loaded

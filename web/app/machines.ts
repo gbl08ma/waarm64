@@ -241,6 +241,7 @@ export async function updateMachine(store: Store, m: MachineRecord) {
     next.attachments = cur.attachments;
     next.restoring = cur.restoring;
     next.restoreFirst = cur.restoreFirst;
+    next.renewOwed = cur.renewOwed; // the agent's RENEWED clears it while the machine runs (web/app/renew-owed.ts)
     // The attached folders are the Shared folders tab's: the same (web/app/folders.ts).
     if (cur.folders) next.folders = cur.folders;
     else delete next.folders;

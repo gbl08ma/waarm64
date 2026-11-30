@@ -2,7 +2,7 @@
 // with the tests' agent end (`?agentstub`, web/app/run/dev-knobs.ts), a template restored, then saved before its agent
 // renewed the guest's identity (no HELLO yet: a visitor's Suspend in the restore's first second, a snapshot taken
 // meanwhile). The save carries the template's flag (its restore renews), the suspended copy's resume sends RENEW at
-// the agent's HELLO; once RENEWED came, a save is the guest's own (no flag).
+// the agent's HELLO; once RENEWED came, a save is the guest's own (no flag). A boot before RENEWED owes RENEW too.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, openAsBlob, readFileSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -79,8 +79,9 @@ async function fresh() {
   return { context, page };
 }
 
-test("a template saved or suspended before its agent renewed it keeps the renewal owed: the save flagged, the resume's RENEW at the HELLO; after RENEWED, the guest's own", { skip, timeout: 240_000 }, async () => {
-  // The template: Buildroot booted, saved, flagged (tools/snapshot-template.ts's way).
+/** The template, made once: Buildroot booted, saved, flagged (tools/snapshot-template.ts's way). */
+let made: Promise<string> | undefined;
+const templateFile = () => (made ??= (async () => {
   const a = await fresh();
   await a.page.goto(`${base}/web/app/?autostart=1&${QUERY}`);
   await state(a.page, 'running');
@@ -90,8 +91,12 @@ test("a template saved or suspended before its agent renewed it keeps the renewa
   await a.context.close();
   const template = join(dir, 'template.waarm64snap');
   await writeFile(template, (await asTemplate(await openAsBlob(plain.file))).stream());
+  return template;
+})());
 
-  // A visitor's restore; its agent hasn't said HELLO yet: RENEW owed.
+/** A visitor's page with the template restored; its agent hasn't said HELLO yet: RENEW owed. */
+async function restored() {
+  const template = await templateFile();
   const b = await fresh();
   await b.page.goto(`${base}/web/app/?autostart=1&${QUERY}`);
   await state(b.page, 'running');
@@ -100,6 +105,11 @@ test("a template saved or suspended before its agent renewed it keeps the renewa
   await b.page.evaluate(() => { (window as unknown as { __agentStub?: MessagePort }).__agentStub = undefined; });
   await b.page.setInputFiles('#load-snapshot-input', template);
   await b.page.waitForFunction(() => !!(window as unknown as { __agentStub?: MessagePort }).__agentStub && document.body.dataset.state === 'running', null, { timeout: 60_000, polling: 100 });
+  return b;
+}
+
+test("a template saved or suspended before its agent renewed it keeps the renewal owed: the save flagged, the resume's RENEW at the HELLO; after RENEWED, the guest's own", { skip, timeout: 240_000 }, async () => {
+  const b = await restored();
   const early = await save(b.page, 'early.waarm64snap');
   assert.equal(early.template, true, 'a snapshot taken while RENEW is owed is a template still');
 
@@ -119,5 +129,28 @@ test("a template saved or suspended before its agent renewed it keeps the renewa
   // Renewed: a save is the guest's own.
   const late = await save(b.page, 'late.waarm64snap');
   assert.equal(late.template, undefined, 'after RENEWED, no flag');
+  await b.context.close();
+});
+
+// Review template-gate-tidy-names 3: the renewal was owed by the restored run's link alone, so a boot before RENEWED
+// (here Restart; the guest's own reboot, Off then Start alike) ran on with the template's identity, for good.
+test('a template restored, then restarted before its agent renewed it: the boot owes RENEW, until RENEWED', { skip, timeout: 240_000 }, async () => {
+  const b = await restored();
+  await b.page.evaluate(() => { (window as unknown as { __agentStub?: MessagePort }).__agentStub = undefined; });
+  await b.page.locator('#restart').click();
+  await b.page.waitForFunction(() => !!(window as unknown as { __agentStub?: MessagePort }).__agentStub && document.body.dataset.state === 'running', null, { timeout: 120_000, polling: 100 });
+  await stub(b.page);
+  await openPort(b.page);
+  assert.deepEqual((await guestReads(b.page, PAGE_HELLO)).map((f) => f.type), [FRAME.HELLO]);
+  await guestWrites(b.page, encodeFrame(FRAME.HELLO, encodeHello({ version: 1, caps: CAP.RENEW })));
+  assert.deepEqual((await guestReads(b.page, RENEW_FRAME)).map((f) => f.type), [FRAME.RENEW], "the boot's renewal");
+  await guestWrites(b.page, encodeFrame(FRAME.RENEWED, new Uint8Array([RENEWED.ENTROPY | RENEWED.MACHINE_ID, 0])));
+  await b.page.waitForFunction(() => !!(window as unknown as { __agent?: { renewed?: unknown } }).__agent?.renewed, null, { timeout: 10_000, polling: 50 });
+
+  // Renewed: the next boot owes nothing.
+  await b.page.evaluate(() => { (window as unknown as { __agentStub?: MessagePort }).__agentStub = undefined; });
+  await b.page.locator('#restart').click();
+  await b.page.waitForFunction(() => !!(window as unknown as { __agentStub?: MessagePort }).__agentStub && document.body.dataset.state === 'running', null, { timeout: 120_000, polling: 100 });
+  assert.equal(await b.page.evaluate(() => (window as unknown as { __agent?: { owesRenew: boolean } }).__agent?.owesRenew), false, 'after RENEWED, a boot owes nothing');
   await b.context.close();
 });

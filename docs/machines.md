@@ -86,7 +86,10 @@ Since decided (the user, 2026-10-17):
   is written after its bytes and deleted before them, so a crash leaves unreferenced files, never a record without
   its files. At the page's start, `Store.dropCutFills` removes a cut-off import's or Import changes' `disks/<id>` or
   `overlays/<id>`: one still marked as filling (devices.md "blk"), checked under its own lock taken only if free (a
-  running job holds it, and clears the mark before it lets go) and with no record naming it. Then `Store.sweep` removes
+  running job holds it, and clears the mark before it lets go) and with no record naming it. Both are read first
+  without the lock, which it takes only for a marked one no record names: a hold of an overlay a machine has, for
+  moments, would read as open to what checks for use then (a restore's undo at the page's own boot, refused as pending;
+  a merge or a resize in another tab), and a restore's fork cut off by a closed tab is marked and has its record. Then `Store.sweep` removes
   the rest no record owns: id-named files under `overlays/`, `disks/`, `folders/`, `machines/` and
   `machines/*/snapshots/`, and the room connections the page made for a machine that is gone (`forMachine`, which no
   machine attaches: through the page's connections, with their state). Writers that make bytes before their record do
@@ -878,7 +881,8 @@ the storage full, the demo connection) leaves no machine and none of the disks o
 again makes one machine. `demoMachines` finds this browser's machines from a card (`mine`: "started
 before", the most recently changed first) and from the versions it replaces (`older`). `fromDemo` isn't in the shape or
 a definition; a copy drops it (the card would open a copy that starts cold, off the demo network: a copy is the user's
-own machine) and `restoreFirst` (the template is a snapshot of the original, not of the copy). A download cut off
+own machine) and `restoreFirst` (the template is a snapshot of the original, not of the copy), and keeps
+`renewOwed` (its disks hold the same template's identity: devices.md "A template's identity"). A download cut off
 partway is `machines:template.cutOff`; the storage full when the snapshot is kept, `machines:template.full`. The store's page, which makes
 these machines: [frontend.md](frontend.md) "The demo store". Tests: tests/demo-store.test.ts (Node), tests/demo-open.test.ts (Node), tests/page-template-first.test.ts (a store's
 demo made and restored at its first start in Chromium; a 3D template whose 3D fails booted instead).

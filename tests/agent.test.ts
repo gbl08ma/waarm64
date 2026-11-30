@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ACK, CAP, CHUNK, COPIED, decodeCopied, CREDIT, DATA_END, DATA_FAIL, decodeAck, decodeData, decodeHello, decodeMore, decodeOffer, decodeRequest, encodeAck, encodeConsole, encodeData, encodeFrame, encodeHello, encodeMore, encodeOffer, encodeRequest, encodeDisplay, encodeKeymap, encodeTime, DESKTOP, DROPPED, decodeGrown, encodeGrow, FRAME, GROWN_FS, GROWN_PART, LEASED, RENEWED, TRIMMED, FrameReader, MAX_PAYLOAD, TYPE_CHUNK, typePayloads, TYPED, UNKNOWN, VERSION, type Frame } from '../web/agent-frame.ts';
 import { AgentLink, pageCaps, RENEW_BYTES, WINDOW } from '../web/app/agent-link.ts';
+import { recordMark, RenewOwed } from '../web/app/renew-owed.ts';
 import { LeaseActions } from '../web/app/areas/lease-actions.ts';
 import { TrimActions } from '../web/app/areas/trim-actions.ts';
 import { answer, GrowActions, type Marks } from '../web/app/areas/grow-actions.ts';
@@ -1782,6 +1783,60 @@ test("the link: RENEW once after a template's restore, at the first HELLO of an 
   assert.notDeepEqual([...renews[1]], [...renews[0]]);
   link.close();
   port2.close();
+});
+
+// Review template-gate-tidy-names 3: the renewal was owed by one run's link, so a boot before RENEWED (Restart, the
+// guest's reboot, Off then Start, the tab closed) kept the template's identity for good.
+test("a template's renewal is the machine's (web/app/renew-owed.ts): owed by each run's link from the restore's load to RENEWED, kept in a stored machine's record for its next load", async () => {
+  const record: { id: string; renewOwed?: true } = { id: 'm1' };
+  const machine = { stored: { record: { ...record } } };
+  const store = { update: async (_kind: string, _id: string, f: (r: unknown) => unknown) => {
+    const next = f({ ...record }) as typeof record | undefined;
+    if (next) { record.renewOwed = next.renewOwed; writes.push(!!next.renewOwed); }
+    return next;
+  } };
+  const writes: boolean[] = [];
+  const mark = recordMark(machine as unknown as Parameters<typeof recordMark>[0], store as unknown as Parameters<typeof recordMark>[1]);
+  const link = () => new AgentLink(channel().port1, pageCaps(false));
+  const owed = new RenewOwed(mark);
+  // A run that restores a template: owed from `restored`, the machine's once it loaded.
+  const a = link();
+  owed.begin(a);
+  assert.equal(a.owesRenew, false, 'a first boot owes nothing');
+  owed.restored(true, a);
+  assert.equal(a.owesRenew, true);
+  await owed.loaded();
+  assert.deepEqual([writes, record.renewOwed], [[true], true], 'kept in the record before the guest runs');
+  // Restart before RENEWED: the boot's link owes it too.
+  const b = link();
+  owed.begin(b);
+  assert.equal(b.owesRenew, true, "a boot before RENEWED owes it");
+  // The page loaded again (the tab closed before RENEWED): the record says so.
+  machine.stored.record = { ...record };
+  const again = new RenewOwed(mark);
+  const c = link();
+  again.begin(c);
+  assert.equal(c.owesRenew, true, 'the next load owes it');
+  // RENEWED: the record cleared; the next boot owes nothing.
+  c.renewal.onRenewed?.();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual([writes, record.renewOwed], [[true, false], undefined]);
+  const d = link();
+  again.begin(d);
+  assert.equal(d.owesRenew, false, 'renewed: a boot owes nothing');
+  // A restore of a snapshot that is no template, while owed: its identity is its own, nothing owed after it.
+  again.restored(true, d);
+  await again.loaded();
+  const e = link();
+  again.begin(e);
+  again.restored(false, e);
+  assert.equal(e.owesRenew, false, "a plain snapshot's restore owes nothing");
+  await again.loaded();
+  const f = link();
+  again.begin(f);
+  assert.equal(f.owesRenew, false);
+  assert.deepEqual(writes, [true, false, true, false]);
+  for (const l of [a, b, c, d, e, f]) l.close();
 });
 
 test("a template (tools/snapshot-template.ts, web/snapshot-file.ts `asTemplate`): the header's flag set and dropped, the frames untouched", async () => {

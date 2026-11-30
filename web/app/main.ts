@@ -32,7 +32,8 @@ import { NetworkActions } from './areas/network-actions.ts';
 import { PageWindow } from './areas/page-window.ts';
 import { ScreenView } from './areas/screen-view.ts';
 import { SerialTerminal } from './areas/serial-terminal.ts';
-import { SnapshotActions, workerRefusal } from './areas/snapshot-actions.ts';
+import { SnapshotActions } from './areas/snapshot-actions.ts';
+import { gpuBytes, workerRefusal } from './areas/snapshot-asks.ts';
 import { isSnapshot, SnapshotRestore } from './areas/snapshot-restore.ts';
 import { UsbActions } from './areas/usb-actions.ts';
 import { UsbRun } from './areas/usb-attach.ts';
@@ -46,11 +47,10 @@ import { PageNetwork } from './net-live.ts';
 import { NetSettled } from './net-settled.ts';
 import { providePage, type Page } from './page.ts';
 import { installBenchHooks } from './run/bench-hooks.ts';
-import { params } from './run/knobs.ts';
 import { MemorySignal } from './run/memory-signal.ts';
 import { Messages, standingNote } from './run/messages.ts';
 import { diskFacts, machineTitle } from './run/page-disks.ts';
-import { lastMachine, loadStored, PageMachine } from './run/page-machine.svelte.ts';
+import { openChosen, PageMachine } from './run/page-machine.svelte.ts';
 import { PowerActions } from './run/power-actions.ts';
 import { Problems } from './run/problems.ts';
 import { Replies } from './run/replies.ts';
@@ -58,6 +58,7 @@ import type { FromWorker } from './protocol.ts';
 import { Runner } from './run/runner.ts';
 import { SizeActions, sizeOf } from './run/size-actions.ts';
 import { remember } from './settings.ts';
+import { RenewOwed, recordMark } from './renew-owed.ts';
 import { Store } from './store.ts';
 import { describe } from '../i18n.ts';
 import { openQuery } from './demos-route.ts';
@@ -66,18 +67,10 @@ import { openQuery } from './demos-route.ts';
 const build = document.querySelector('meta[name="waarm64-build"]')?.getAttribute('content');
 if (build) console.info(`waarm64: built from ${build}`);
 
-// A machine kept in this browser (docs/machines.md), by id: `?m=<id>`, else the one last opened on a page without a
-// query. Without one the machine is transient, made from the query (the tests' `?machine=`).
+// A machine kept in this browser (docs/machines.md), or a transient one made from the query (`openChosen`).
 const store = await Store.open();
-const chosenId = params.get('m') ?? (openQuery(location.search).size ? undefined : lastMachine());
-let storedError: unknown;
-const stored = chosenId
-  ? await loadStored(store, chosenId).catch((e: unknown) => {
-      if (params.get('m')) storedError = e;
-      return undefined;
-    })
-  : undefined;
-const machine = new PageMachine(store, stored, storedError);
+const chosen = await openChosen(store, openQuery(location.search).size > 0);
+const machine = new PageMachine(store, chosen.stored, chosen.error);
 current.follow({ ...diskFacts(machine), size: () => sizeOf(machine) });
 current.firmware = !!machine.spec.firmware;
 current.hasNetwork = !!machine.spec.network;
@@ -113,7 +106,7 @@ window.__folders = folders; // tools/screens.ts's hook
 void folders.refresh();
 void records.watch(store);
 // What a closed tab or a crash left in OPFS (an import cut off, bytes without their record) and the rooms of machines gone;
-// then the stored disks' bytes (after: the tidy holds each disk's lock while it checks it, which reads as in use: #337).
+// then the stored disks' bytes (after: the tidy holds a cut-off import's lock while it removes it).
 void store.tidy((id) => net.conns.delete(id)).then(() => fillStoredBytes(store));
 store.onChange((c) => {
   void net.refresh();
@@ -141,7 +134,15 @@ void import('./areas/names.svelte.ts').then((n) => n.startPageNames(messages, ne
 const clipboardActions = new ClipboardActions(machine, replies, () => screen.canvas);
 const growActions = new GrowActions(messages, store, () => machine.stored?.record.id);
 const shownByAgent = agentShown(power, status);
-const agentActions = new AgentActions(() => screen.sent, runLayout, shownByAgent, growActions, netSettled, terminal);
+const agentActions = new AgentActions(
+  () => screen.sent,
+  runLayout,
+  shownByAgent,
+  growActions,
+  netSettled,
+  terminal,
+  new RenewOwed(recordMark(machine, store)),
+);
 const leaseActions = new LeaseActions({
   whenConnected: (grace, cancelled) => netSettled.when(grace, cancelled),
   link: () => agentActions.link,
@@ -182,8 +183,9 @@ const runner = new Runner({
     begin: (ch, up) => clipboardActions.begin(trimActions.follow(agentActions.begin(ch, up)), ch.clipboard),
     end: () => [agentActions, leaseActions, trimActions].forEach((a) => a.end()),
     storageFull: () => void trimActions.full(),
+    loaded: () => agentActions.loaded(),
     restored: (template) => {
-      if (template) agentActions.renew();
+      agentActions.restored(template);
       void leaseActions.restored().then((r) => (document.body.dataset.lease = r)); // the tests' waits: nothing shown
     },
   },
@@ -244,10 +246,7 @@ const snapshots = new SnapshotActions({
   emptyPorts: (r, what) => usbRun.emptyPorts(r, what),
   plugBack: (r, was) => usbRun.plugBack(r, was),
   agent: agentActions,
-  askBytes: (r, post) => {
-    const gpu = r.gpu;
-    return gpu ? replies.bytes.ask((id) => post(gpu, id), { ms: 1000, fallback: 0 }) : Promise.resolve(0);
-  },
+  askBytes: gpuBytes(replies.bytes),
   refusal: workerRefusal(replies.worker),
 });
 const sizes = new SizeActions({ machine, power: powerActions, runner, messages, terminal });

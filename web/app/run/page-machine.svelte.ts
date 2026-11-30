@@ -67,6 +67,20 @@ export const lastMachine = () => {
     return undefined; // no storage: nothing remembered
   }
 };
+/**
+ * The stored machine the page opens, by id: `?m=<id>`, else the one last opened on a page without a query (`query`:
+ * the page has one); none: the machine is transient, made from the query (the tests' `?machine=`). `error`: why
+ * `?m=`'s can't be opened (the page says so); the last one's that can't is left unsaid.
+ */
+export async function openChosen(store: Store, query: boolean): Promise<{ stored?: Stored; error?: unknown }> {
+  const id = params.get('m') ?? (query ? undefined : lastMachine());
+  if (!id) return {};
+  try {
+    return { stored: await loadStored(store, id) };
+  } catch (e) {
+    return params.get('m') ? { error: e } : {};
+  }
+}
 /** Remembers `id` as the machine this page opens without a query. */
 export const rememberMachine = (id: string) => {
   try {

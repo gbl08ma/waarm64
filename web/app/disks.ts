@@ -234,8 +234,8 @@ export async function refreshStored(store: Store, id: string) {
 
 /**
  * The stored disks whose records don't say what they hold yet (made before `DiskRecord.bytes` was kept) read from their
- * files once, when the page opens, after its tidy (web/app/main.ts: `Store.dropCutFills` holds each disk's lock while
- * it checks it, which would read as in use here); those a machine has open now are left for their next refresh.
+ * files once, when the page opens, after its tidy (web/app/main.ts: `Store.dropCutFills` holds the lock of a cut-off
+ * import it removes); those a machine has open now are left for their next refresh.
  * Failures are logged, never thrown.
  */
 export async function fillStoredBytes(store: Store) {

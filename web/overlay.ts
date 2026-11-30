@@ -1313,11 +1313,18 @@ export async function fillCutOff(name: string) {
  * Deletes store or overlay `name` if a fill was cut off in it (its meta marked `filling`) and `unowned()` says no record
  * names it, both checked under its lock, taken only if free (a fill holds it while it runs, and clears the mark before
  * it lets go, so a mark found under it is one cut off). Whether it was deleted. From a page (the store's
- * `dropCutFills`).
+ * `dropCutFills`). Both are read first without the lock, which is taken only for a marked one no record names: a hold
+ * of a machine's overlay, even for moments, reads as "open" to what checks for use then (a restore's undo at a boot,
+ * a merge, a resize, in any tab), and a restore's fork cut off by a closed tab is marked and has its record.
  */
 export async function dropCutFill(name: string, unowned: () => Promise<boolean>) {
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a probe: no Web Locks in some contexts
   if (typeof navigator === 'undefined' || !navigator.locks) return false;
+  const marked = await overlayMeta(name).then(
+    (m) => !!m.filling,
+    () => true, // unread (a writer's moment): told under the lock
+  );
+  if (!marked || !(await unowned())) return false;
   return navigator.locks.request(overlayLock(name), { ifAvailable: true }, async (lock) => {
     if (!lock || !(await overlayMeta(name)).filling || !(await unowned())) return false;
     await removeFiles(name);

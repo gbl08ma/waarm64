@@ -23,7 +23,6 @@ import {
   decodeGrown,
   decodeHello,
   decodeOs,
-  decodeRenewed,
   encodeConsole,
   encodeDisplay,
   encodeFrame,
@@ -42,6 +41,7 @@ import {
   type GuestOs,
   type Hello,
 } from '../agent-frame.ts';
+import { Renewal } from './agent-renew.ts';
 import type { AgentFromDevice, AgentToDevice } from '../vsock-device.ts';
 import type { KeyboardLayout } from './keyboard.ts';
 
@@ -61,8 +61,7 @@ export const pageCaps = (clipboard: boolean, display = false) =>
   (clipboard ? CAP.TYPE | CAP.TEXT | CAP.IMAGE | CAP.COPY : 0) |
   (display ? CAP.DISPLAY : 0);
 
-/** RENEW's random bytes. */
-export const RENEW_BYTES = 64;
+export { RENEW_BYTES } from './agent-renew.ts';
 
 /** An answer's status: its first byte. */
 const first = (p: Uint8Array | 'gone' | undefined) => (p instanceof Uint8Array ? p[0] : undefined);
@@ -110,15 +109,8 @@ export class AgentLink {
   private size?: { width: number; height: number };
   /** The serial terminal's size last given (`console`): said again at each agent's HELLO. */
   private cells?: { cols: number; rows: number };
-  /**
-   * RENEW is owed (`renew`) until the agent's RENEWED: sent at the HELLO of an agent that renews, once a connection (one
-   * that ends before RENEWED, a reset or the agent's restart, sends it again at the next). A save meanwhile is flagged
-   * as a template (web/app/areas/snapshot-actions.ts). Read-only outside.
-   */
-  owesRenew = false;
-  private renewSent = false;
-  /** What the agent's RENEWED said (the tests read it). */
-  renewed?: { done: number; failed: number };
+  /** RENEW, owed (`renew`) until the agent's RENEWED (web/app/agent-renew.ts). */
+  readonly renewal = new Renewal();
   /** The answers awaited (`lease`'s LEASED, `trim`'s TRIMMED, `dropCaches`'s DROPPED, `copy`'s COPIED, `power`'s POWERED): their payload, or `gone` when the connection ends first. */
   private waiting: { type: number; done: (payload?: Uint8Array | 'gone') => void }[] = [];
   /** `hello`'s waiters, which the run's end (`close`) settles. */
@@ -180,18 +172,26 @@ export class AgentLink {
   }
 
   /**
-   * The guest was restored from a template (web/app/worker.ts says so): its agent makes the guest's identity its own
-   * (RENEW, with the host's random bytes), once: now if the agent can, else at its next HELLO that says it can.
+   * The guest's identity is a template's (a template restored, web/app/worker.ts says so; or a boot of a machine that
+   * still owes its renewal: web/app/renew-owed.ts): its agent makes it its own (RENEW, with the host's random bytes),
+   * once: now if the agent can, else at its next HELLO that says it can. `owed` false: nothing owed (a restore of a
+   * snapshot that is no template, its identity its own).
    */
-  renew() {
-    this.owesRenew = true;
-    this.renewSent = false;
+  renew(owed = true) {
+    this.renewal.owe(owed);
     this.sendRenew();
+  }
+  /** RENEW is owed (`renew`) until the agent's RENEWED. Read-only. */
+  get owesRenew() {
+    return this.renewal.owes;
+  }
+  /** What the agent's RENEWED said (the tests read it). */
+  get renewed() {
+    return this.renewal.renewed;
   }
 
   private sendRenew() {
-    if (!this.owesRenew || this.renewSent || !this.agent || !(this.agent.caps & CAP.RENEW)) return;
-    this.renewSent = this.send(FRAME.RENEW, crypto.getRandomValues(new Uint8Array(RENEW_BYTES)));
+    this.renewal.send(this.agent?.caps, (p) => this.send(FRAME.RENEW, p));
   }
 
   /** The agent's HELLO: now if it said it, else when it does, within `ms` (undefined past it). */
@@ -405,7 +405,7 @@ export class AgentLink {
     this.queue = [];
     this.inflight = 0;
     this.resetting = false;
-    this.renewSent = false;
+    this.renewal.opened();
     this.stale.clear();
     for (const w of [...this.waiting]) w.done('gone');
     this.setDesktop(DESKTOP.NONE);
@@ -459,10 +459,7 @@ export class AgentLink {
       if (os) this.onOs?.((this.os = os));
       const grown = f.type === FRAME.GROWN ? decodeGrown(f.payload) : undefined;
       if (grown) for (const g of [...this.onGrown]) g(grown);
-      if (f.type === FRAME.RENEWED) {
-        this.renewed = decodeRenewed(f.payload);
-        this.owesRenew = false;
-      }
+      if (f.type === FRAME.RENEWED) this.renewal.done(f.payload);
       this.onFrame?.(f);
     }
     // Out of step (a frame's length that can't be): the connection reset, once, so the agent connects again.

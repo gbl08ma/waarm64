@@ -156,6 +156,8 @@ export function workerHandlers(x: Runner, r: Run): Handlers<FromWorker> {
       // Its vCPUs run once the restore is recorded (`recorded`); a record refused stops the run instead.
       void x
         .loaded(r)
+        // A template's renewal owed is the machine's now (web/app/renew-owed.ts): kept before the guest runs.
+        .then(() => (x.d.machine.run === r ? x.d.agent.loaded() : undefined))
         .catch((e: unknown) => console.warn('waarm64: after a snapshot loaded:', e))
         .then(() => {
           if (x.d.machine.run === r) r.worker.postMessage({ type: 'recorded' } satisfies ToWorker);

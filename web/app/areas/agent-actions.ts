@@ -9,6 +9,7 @@
 // and the cards connected (CARDS, at each HELLO and change: docs/devices.md "A card nothing else manages").
 import { CAP, DESKTOP, type GuestOs } from '../../agent-frame.ts';
 import { AgentLink, pageCaps } from '../agent-link.ts';
+import type { RenewOwed } from '../renew-owed.ts';
 import type { KeyboardLayout } from '../keyboard.ts';
 import { clockSync, dropCaches } from '../settings.ts';
 import type { ClipboardShare } from '../clipboard.ts';
@@ -29,11 +30,15 @@ export type LinkFollower = { follow(link: AgentLink): void; end(): void };
 /** The serial terminal's fit (web/app/areas/serial-terminal.ts `follow`): each size it takes told, or 80×25 without. */
 export type ConsoleFit = { follow(tell: ((cols: number, rows: number) => void) | undefined): void; unfit(): void };
 
-/** What a run asks of its agent (web/app/run/runner.ts): its link begun and ended; a restore's renewals (`template`: its identity too). */
+/**
+ * What a run asks of its agent (web/app/run/runner.ts): its link begun and ended; a restore's renewals (`template`: its
+ * identity too), the identity's the machine's once the restore `loaded` (web/app/renew-owed.ts).
+ */
 export type RunAgent = {
   begin(ch: AgentChannels, up: () => void): ClipboardShare | undefined;
   end(): void;
   restored(template: boolean): void;
+  loaded(): Promise<void>;
   /** A disk's write found the browser's storage full (web/app/areas/trim-actions.ts `full`). */
   storageFull(): void;
 };
@@ -66,6 +71,8 @@ export class AgentActions {
   /** The run's adapters connected now, and their changes (web/app/net-settled.ts). */
   readonly #cards: CardsSource | undefined;
   readonly #console: ConsoleFit | undefined;
+  /** A template's renewal the machine owes, past one run (web/app/renew-owed.ts). */
+  readonly #owed: RenewOwed | undefined;
 
   constructor(
     size: () => Size | undefined,
@@ -74,6 +81,7 @@ export class AgentActions {
     follower?: LinkFollower,
     cards?: CardsSource,
     console?: ConsoleFit,
+    owed?: RenewOwed,
   ) {
     this.#size = size;
     this.#layout = layout;
@@ -81,6 +89,7 @@ export class AgentActions {
     this.#follower = follower;
     this.#cards = cards;
     this.#console = console;
+    this.#owed = owed;
     cards?.listen(() => this.cards());
   }
 
@@ -96,6 +105,7 @@ export class AgentActions {
     const link = (this.#link = port && new AgentLink(port, pageCaps(ch.clipboard, !!size)));
     window.__agent = link; // the tests' hooks
     window.__agentStub = ch.agentStub ? ch.agent?.port2 : undefined;
+    this.#owed?.begin(link); // a boot of a machine whose identity is still a template's owes RENEW too
     if (!link) return undefined;
     const desktop = (d: number) => {
       document.body.dataset.desktop = DESKTOP_WORDS[d] ?? 'none';
@@ -167,9 +177,17 @@ export class AgentActions {
     return this.#link;
   }
 
-  /** The guest was restored from a template: its agent renews its identity (web/app/agent-link.ts `renew`). */
-  renew() {
-    this.#link?.renew();
+  /**
+   * The guest was restored (a snapshot, a suspended copy): from a template (`template`), its agent renews its identity
+   * (web/app/agent-link.ts `renew`); from another, nothing is owed.
+   */
+  restored(template: boolean) {
+    if (this.#owed) this.#owed.restored(template, this.#link);
+    else this.#link?.renew(template);
+  }
+  /** The restore loaded: what it owes is the machine's (web/app/renew-owed.ts `loaded`). */
+  async loaded() {
+    await this.#owed?.loaded();
   }
 
   /** Whether the run's agent still owes a template's renewal (web/app/agent-link.ts `owesRenew`). */

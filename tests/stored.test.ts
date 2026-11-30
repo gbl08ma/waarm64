@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { startServer } from '../tools/serve.ts';
-import { openOverlay, overlay, overlayMeta, readMeta, writeMeta } from '../web/overlay.ts';
+import { locksInUse, openOverlay, overlay, overlayLock, overlayMeta, readMeta, writeMeta } from '../web/overlay.ts';
 import { openDisk } from '../web/qcow2.ts';
 import { blockSource, importImage, mergeOverlay, openStored, openStoredForWriting, storedEstimate, zeroDisk } from '../web/stored.ts';
 import { loggedFiles } from './logged-files.ts';
@@ -369,4 +369,33 @@ test("in Chromium (OPFS): a marked overlay's record says it holds nothing, whate
     await browser.close();
     server.close();
   }
+});
+
+// Review template-gate-tidy-names 4: the page's start-up tidy held each owned overlay's lock while it read its record,
+// which reads as "open" to what checks for use at that moment: a restore's undo at the page's own boot (refused as
+// "pending": web/app/snapshot-undo.ts), a merge or a resize in another tab. A restore's fork cut off by a closed tab
+// is marked as filling and has its record: the tidy only reads it, and holds nothing.
+test("the start-up tidy of cut-off fills holds no lock of an overlay a record names, filling or not", async () => {
+  const files = memoryFiles();
+  const store = new Store(memoryRecords(), files, { channel: false });
+  const ids = { fork: 'c0000000001a', plain: 'c0000000001b', cut: 'c0000000001c' };
+  for (const [kind, id] of Object.entries(ids)) {
+    files.write(`overlays/${id}/meta`, 48);
+    const f = await openOverlay(`overlays/${id}`, 'x');
+    writeMeta(f.meta, { generation: 1, merging: '', size: 0, ...(kind === 'plain' ? {} : { filling: true }) });
+    f.close();
+    await navigator.locks.request(`waarm64-overlay:overlays/${id}`, async () => {});
+  }
+  // The records' reads, each while the tidy may hold a lock: whose locks are held then.
+  const held: Record<string, boolean> = {};
+  const get = store.get.bind(store);
+  store.get = (async (kind: 'overlays', id: string) => {
+    const inUse = await locksInUse();
+    held[id] = inUse.has(overlayLock(`overlays/${id}`));
+    return id === ids.cut ? undefined : ((await get(kind, id)) ?? { id });
+  }) as typeof store.get;
+  assert.deepEqual(await store.dropCutFills(), [`overlays/${ids.cut}`], 'the cut-off fill no record names goes');
+  assert.equal(held[ids.fork], false, "a restore's cut-off fork (its record there): its lock not held while read");
+  assert.equal(held[ids.plain], undefined, 'an overlay not marked as filling: its record not even read');
+  assert.equal((await overlayMeta(`overlays/${ids.fork}`)).filling, true, 'the fork stays for its undo');
 });

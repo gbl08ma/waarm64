@@ -907,7 +907,9 @@ They work while the machine runs on this page, from the USB tab or the toolbar's
 
 With devices attached, Snapshot (kept or to a file) and Suspend ask once, naming the devices: the guest sees them
 unplugged. The page detaches them, saves, and attaches them again. Suspend instead leaves the *attach at start*
-entries to the next start, as with a restore.
+entries to the next start, as with a restore. A save the machine moved on from while the ports were being emptied (a
+stop, another save) attaches them again at once, the built-in keyboard too (web/app/areas/snapshot-actions.ts
+`#emptied`; tests/snapshot-ports.test.ts).
 
 ### Gadget Zero on the page
 
