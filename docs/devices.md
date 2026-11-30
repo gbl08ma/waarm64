@@ -1171,7 +1171,10 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   table and cluster the file names is in it (`readChanges`'s `check`, which unpacks a compressed cluster the file's end
   cuts into) before the overlay is touched; a failure after (another compressed cluster that doesn't unpack, the file unreadable, the storage full) leaves it marked, and the error says it was
   emptied (`cleared`). What a fill can't keep is a replaced overlay's own blocks (a replace without room for the
-  snapshot's blocks beside them, the page's own disk, a transient machine's): they are deleted when it starts. A stored
+  snapshot's blocks beside them, the page's own disk, a transient machine's): they are deleted when it starts. The
+  last two are the tests' transient machines only (`?machine=`, `?disk=`: machines.md §2), whose overlays keep fixed
+  names no record could point away from; a file opened on the page makes a stored machine (#320 has the design that
+  would fill them beside). A stored
   machine's replace with that room fills a new overlay instead and deletes the replaced one once the snapshot loaded
   (machines.md §5.2 "How a replace is made"). A merge writes into a disk that exists:
   it stays ordered.

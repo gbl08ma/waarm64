@@ -618,7 +618,8 @@ The file's format, what the core saves and the page's toolbar and header fields:
   image.](ui:snapshots:snapshot-restore.restore.keep.tight_one)). Decided once, when the restore is planned, for the
   question and the commit alike. Keeping the replaced overlay always (a replace refused for want of a fork's room)
   was rejected: a replace is what the user picks to need less than a fork. The page's own disk, Import changes onto
-  it and transient machines still fill in place (devices.md "blk").
+  it and transient machines still fill in place (devices.md "blk"): all three are the tests' transient machines
+  (§2), which no user's flow reaches.
 - **An attachment written in place since a snapshot taken under an overlay** (the shape doesn't include writing in
   place, so the snapshot isn't orphaned): the machine runs on the stored disk itself, not on the overlay its record
   still names, so that overlay is neither kept (the snapshot's RAM would land on the stored disk without the overlay's
