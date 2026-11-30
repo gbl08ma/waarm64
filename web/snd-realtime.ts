@@ -115,9 +115,11 @@ const JIFFY_MARGIN_MS = 30;
  * read as no progress, and its next write failed): none while nothing of the batch was given (a restored stream before
  * its vCPUs start, when there is nothing to take), and none while the vCPUs are paused (`hold`: a snapshot's own drain
  * takes them with the vCPUs out, then holds the clock). After a resume the wait starts once the vCPUs ran (`ran`, their
- * step count, moved since): the drain may have taken every completion, so no take is left to see, and a resume's
- * message can come before the vCPUs leave the pause. While paused nothing completes at all: a paused VM's RAM stays as
- * the pause left it (docs/platform.md "Pausing a VM").
+ * step count, moved since the pause): the drain may have taken every completion, so no take is left to see, and a
+ * resume's message can come before the vCPUs leave the pause, or after they ran and went idle (the resume wakes them
+ * as it posts the message, and this worker is shared with the disks), so the steps are taken at the pause, when they
+ * can't move. While paused nothing completes at all: a paused VM's RAM stays as the pause left it (docs/platform.md
+ * "Pausing a VM").
  */
 function completionBound(untaken?: () => number, ran?: () => number) {
   /** Bytes completed since the guest's last message. */
@@ -129,7 +131,9 @@ function completionBound(untaken?: () => number, ran?: () => number) {
   let given = 0;
   /** The vCPUs are paused (`hold`): what the core takes meanwhile isn't the guest's. */
   let paused = false;
-  /** The vCPUs' steps at the resume, until they moved: no take counts before. */
+  /** The vCPUs' steps at the pause (they don't move while paused). */
+  let pausedAt: number | undefined;
+  /** After a resume, the vCPUs' steps at the pause, until they moved: no take counts before. */
   let resumedAt: number | undefined;
   return {
     /** The guest posted a message: it saw what completed before. */
@@ -138,7 +142,9 @@ function completionBound(untaken?: () => number, ran?: () => number) {
     },
     /** The vCPUs paused (true) or resumed (false): the wait counts from a take seen after the resume. */
     hold(on: boolean) {
-      [paused, takenAt, resumedAt] = [on, undefined, on ? undefined : ran?.()];
+      if (on) [pausedAt, resumedAt] = [ran?.(), undefined];
+      else [resumedAt, pausedAt] = [pausedAt ?? ran?.(), undefined];
+      [paused, takenAt] = [on, undefined];
     },
     /**
      * A restored machine's stream: its held messages were posted again (`bytes` of them), and completions the old
@@ -501,7 +507,8 @@ function writeFrames(f32: Float32Array, from: number, n: number, p: SndParams, v
  * fills the microphone's ring (its heartbeat moved in the last `LIVE_MS`), a message completes once the ring has its
  * frames, at most a buffer behind (older frames are skipped: latency, not a backlog, after a stall); otherwise (no
  * page, no permission yet or refused, the microphone turned off) silence at the stream's rate by the clock (paused
- * while stopped), the clock starting afresh at each switch and START so neither side makes a burst. Both under `completionBound`.
+ * while stopped), the clock starting afresh at each switch, START and resume of the vCPUs (`hold(false)`: a snapshot
+ * holds the guest's clock) so neither side makes a burst. Both under `completionBound`.
  * START and its stop are said on `port` (the page opens and closes the microphone). `close` ends it for good. `now` and
  * `schedule: false` are for tests.
  */
@@ -606,7 +613,11 @@ export function micSource(
     },
     stop: halt,
     restored: (params: SndParams, bytes: number) => bound.restored(params, bytes),
-    hold: (on: boolean) => bound.hold(on),
+    hold(on: boolean) {
+      bound.hold(on);
+      // The pause wasn't the guest's time: the clock goes on from what was given, from now.
+      if (!on) [before, startedAt] = [given, now()];
+    },
     release() {
       halt();
       items = [];

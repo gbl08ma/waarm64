@@ -236,7 +236,7 @@ test("ring sink: the wait for the last period of a buffer counts no take made wh
   assert.deepEqual(s.ids(), [0, 1, 2, 3]);
 });
 
-test('ring sink and microphone: while the vCPUs are paused nothing completes (their RAM stays); the ring plays on, and what it played completes at the resume', () => {
+test('ring sink and microphone: while the vCPUs are paused nothing completes (their RAM stays); the ring plays on, and what it played completes at the resume; its own clock held for the microphone', () => {
   // review/sound-ending-console finding 5: a paused VM's RAM was written by the sink's and source's completions
   // (a status in each message, a captured period), from the device worker's timer, while a snapshot read it.
   const r = rig();
@@ -261,7 +261,64 @@ test('ring sink and microphone: while the vCPUs are paused nothing completes (th
   assert.deepEqual(got, [], 'recorded into the RAM while paused');
   src.hold(false);
   src.pump();
+  assert.deepEqual(got, [], "the microphone's own clock ran through the pause");
+  t += 43; // 2064 frames since the resume
+  src.pump();
   assert.deepEqual(got, [0, 1]);
+});
+
+test("ring sink: after a resume the last period's wait starts even if the vCPUs ran before the resume reached the device worker", () => {
+  // review/sound-renew-overlay-asks finding 5: the resume wakes the vCPUs as it posts `paused(false)` to the device
+  // worker (shared with the disks), so they may run, take what the snapshot's drain left and idle in WFI before
+  // `hold(false)`. Its steps sampled then never moved again, and a drain's last period waited for an unrelated wakeup.
+  let taken = 0;
+  let steps = 0;
+  const r = rig(P, () => r.done.length - taken, () => steps);
+  r.sink.start(P);
+  for (let k = 0; k < 4; k++) r.play(r.period(k * 1024));
+  Atomics.store(r.h, READ, 4096);
+  const pumpTo = (from: number, to: number) => {
+    for (let t = from; t <= to; t += 5) {
+      Atomics.add(r.h, QUANTA, 1);
+      r.at(t);
+    }
+  };
+  pumpTo(1000, 1000);
+  assert.deepEqual(r.ids(), [0, 1, 2]);
+  r.sink.hold(true);
+  taken = r.done.length; // the snapshot's drain
+  pumpTo(1005, 1500);
+  steps = 1000; // resumed: the vCPUs ran (and went idle) before the device worker had the message
+  r.sink.hold(false);
+  pumpTo(1505, 1575);
+  assert.deepEqual(r.ids(), [0, 1, 2]);
+  pumpTo(1580, 1580); // 72.7 ms after the resume, the vCPUs having run since the pause
+  assert.deepEqual(r.ids(), [0, 1, 2, 3], 'the last period waited for the steps to move again');
+});
+
+test("microphone: its own clock doesn't run while the vCPUs are paused, so a resume gives no burst of silence", () => {
+  // review/sound-renew-overlay-asks finding 1: the clock counted through the pause (a snapshot holds the guest's clock),
+  // and after it the guest got the whole pause's frames as fast as it posted again.
+  let t = 1000;
+  const src = micSource({ now: () => t, schedule: false });
+  const frames = 1024;
+  let got = 0;
+  const post = () =>
+    src.record(P, 4096, () => {
+      got += frames;
+      post(); // the guest posts each period again as it gets it
+    });
+  for (let k = 0; k < 4; k++) post();
+  src.start(P);
+  for (; t < 2000; t += 5) src.pump();
+  src.hold(true);
+  for (; t < 12000; t += 5) src.pump();
+  src.hold(false);
+  const before = got;
+  for (; t < 13000; t += 5) src.pump();
+  const second = got - before;
+  assert.ok(second <= P.rate + 4 * frames, `${second} frames in the second after a 10 s pause (the stream's rate is ${P.rate})`);
+  assert.ok(second >= P.rate - 4 * frames, `${second} frames in the second after the pause`);
 });
 
 test('ring sink: messages wait for room; the ring wraps', () => {

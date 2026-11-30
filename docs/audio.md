@@ -154,8 +154,10 @@ are shaped as they are.
   stream before its vCPUs start: nothing given reads as nothing untaken), and none while the vCPUs are paused (the
   machine worker tells the device worker at each pause and resume, `Backend.paused`: a snapshot's own drain takes the
   completions with the vCPUs out, then holds the clock), nor after a resume until the vCPUs ran (their step count,
-  which the device worker reads, moved since: the drain may have taken every completion, so no take is left to see,
-  and the resume's message can come before the vCPUs leave the pause). While paused nothing completes at all, the ring
+  which the device worker reads, moved since the pause: the drain may have taken every completion, so no take is left
+  to see, and the resume's message can come before the vCPUs leave the pause or after they ran and went idle, so the
+  steps compared are those at the pause, when they can't move). The microphone's own clock is held through a pause
+  too (it restarts at the resume). While paused nothing completes at all, the ring
   playing on (a paused VM's RAM stays as the pause left it, through a snapshot's RAM pass: platform.md "Pausing a
   VM"). Before, under load either let the last period of a buffer
   complete before the guest ran, in the saved machine and in the restored one: the guest's driver saw a whole buffer

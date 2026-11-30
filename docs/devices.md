@@ -1808,7 +1808,7 @@ guest share without copies (Venus's ring, its command streams, its reply buffers
   microphone) and stops (`capture-stop`). While the worklet's heartbeat moves, a message completes once the ring has
   its frames (converted from f32 stereo by `fromF32`; mono the mean), at most a buffer behind the newest (older frames
   are skipped); otherwise (no page, no permission, turned off) silence at the stream's rate by the clock, restarted at
-  each switch; both under the same bound as the ring sink (a buffer less a period since the guest's last message, the
+  each switch and at a resume of the vCPUs (a snapshot holds the guest's clock, so a pause gives no burst of silence); both under the same bound as the ring sink (a buffer less a period since the guest's last message, the
   rest after its next one or half a buffer's time and 30 ms after the core took the batch).
 - **The realtime sink** (`ringSink`, every realtime machine): a message's frames go into the **sound ring**
   (`web/audio-ring.ts`: a `SharedArrayBuffer` of 65,536 f32 stereo frames behind an i32 header, Atomics only; a mono
