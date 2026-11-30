@@ -23,7 +23,7 @@
 #   nor unshare, neither of which works in the x86_64 images container (kept for
 #   Buildroot's x86_64 toolchains) under emulation.
 # alpine-node: the JIT-in-a-JIT benchmark's root (images/alpine/node; docs/benchmarking.md "The paired A/B"):
-#   alpine's rootfs.ext4 plus Node (Alpine's package, the live repository's) and jitjit.js, with its local.d script
+#   alpine's rootfs.ext4 plus Node (Alpine's package, through the store: images/apk-store.sh) and jitjit.js, with its local.d script
 #   instead of the boot test's, as rootfs-node.ext4 (it boots alpine's Image and initramfs-virt). Built as alpine-user.
 # alpine-gl: the llvmpipe benchmark's root (images/alpine/gl): alpine's rootfs.ext4 plus
 #   Mesa (EGL, GLES, the Gallium drivers: llvmpipe), glcomp, a compositor's GLES load, and glquery (occlusion queries waited on)
@@ -104,11 +104,13 @@ KUT_COMMIT=5a221342a025948fa7d84f0c404748f6ba57f3ad # kvm-unit-tests master, 202
 ALPINE=3.24.2
 ALPINE_SHA256=9bf70a7f18ea44094cbb5f70c58f9af129c8214745743db0e68e5502cc2ce773 # minirootfs
 ALPINE_ISO_SHA256=a57ba668b5f6b17a670fcf8e799d5d7fe43766ed086d6ce2927b0625bf43dbf6 # alpine-virt ISO
-# Alpine's repositories keep only the latest build of each package, so pins on
-# them fail loudly (rather than drift) once superseded. A release's media stay on
-# the mirror for good: alpine comes only from them (the minirootfs, and the virt
-# ISO's kernel, initramfs, modloop and package repository), and the other images
-# take what they can from the ISO's repository (alpine_release) first.
+# Alpine's repositories keep only the latest build of each package. A release's
+# media stay on the mirror for good: alpine comes only from them (the minirootfs,
+# and the virt ISO's kernel, initramfs, modloop and package repository), and the
+# other images take what they can from the ISO's repository (alpine_release)
+# first. The rest comes through images/apk-store.sh, a store of the signed indexes
+# and the packages the builds took, so a pin that leaves the live repositories
+# still builds (docs/images.md "Gotchas").
 ALPINE_KERNEL=6.18.52-0-virt # the ISO's
 ALPINE_PKGS="openrc=0.63.2-r0" # from the ISO's repository
 USERLAND_PKGS="xz=5.8.4-r0 lua5.4=5.4.8-r0 sqlite=3.53.4-r0 openssl=3.5.8-r0" # openssl from the ISO's
@@ -118,8 +120,8 @@ GL_PKGS="mesa-egl=26.1.6-r0 mesa-gles=26.1.6-r0 mesa-dri-gallium=26.1.6-r0"
 GL_TOOLS="gcc=15.2.0-r5 musl-dev=1.2.6-r3 mesa-dev=26.1.6-r0"
 MESA=26.1.6
 MESA_SHA256=5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606
-VIRGL_TOOLS="build-base=0.5-r4 meson=1.11.1-r0 samurai=1.2-r8 python3=3.14.10-r1 py3-mako=1.3.12-r0 py3-yaml=6.0.3-r2 py3-packaging=26.2-r0 llvm22-dev=22.1.3-r1 libdrm-dev=2.4.134-r0 expat-dev=2.10.0-r0 zlib-dev=1.4-r0 zstd-dev=1.5.7-r2 bison=3.8.2-r3 flex=2.6.4-r8 linux-headers=7.0.0-r1 elfutils-dev=0.195-r0"
-KERNEL_TOOLS="gcc=15.2.0-r5 musl-dev=1.2.6-r3 make=4.4.1-r4 bc=1.08.2-r1 flex=2.6.4-r8 bison=3.8.2-r3 perl=5.42.3-r0 linux-headers=7.0.0-r1 diffutils=3.12-r0 findutils=4.10.0-r1 openssl-dev=3.5.9-r0"
+VIRGL_TOOLS="build-base=0.5-r4 meson=1.11.1-r0 samurai=1.2-r8 python3=3.14.10-r2 py3-mako=1.3.12-r0 py3-yaml=6.0.3-r2 py3-packaging=26.2-r0 llvm22-dev=22.1.3-r1 libdrm-dev=2.4.134-r0 expat-dev=2.11.0-r0 zlib-dev=1.4-r0 zstd-dev=1.6.0-r1 bison=3.8.2-r3 flex=2.6.4-r8 linux-headers=7.0.0-r1 elfutils-dev=0.195-r0"
+KERNEL_TOOLS="gcc=15.2.0-r5 musl-dev=1.2.6-r3 make=4.4.1-r4 bc=1.08.2-r1 flex=2.6.4-r8 bison=3.8.2-r3 perl=5.42.3-r0 linux-headers=7.0.0-r1 diffutils=3.12-r0 findutils=4.10.0-r1 openssl-dev=3.5.9-r1"
 LITMUS_TOOLS="ocaml=4.14.4-r0 dune=3.22.2-r1 ocaml-menhir=20220210-r6 ocaml-menhir-dev=20220210-r6 ocaml-zarith=1.14-r1 ocaml-findlib=1.9.6-r8 gmp-dev=6.3.0-r4 busybox-static=1.37.0-r31 gcc=15.2.0-r5 musl-dev=1.2.6-r3 make=4.4.1-r4 tar=1.35-r5"
 HERDTOOLS_TAG=7.58
 HERDTOOLS_COMMIT=1ca343e16a2038e406d1ac674e7e3a1b722b36c7
@@ -128,7 +130,7 @@ FPTEST_SOFTFLOAT=a0c6494cdc11865811dec815d5c0049fba9d82a8
 FPTEST_SOFTFLOAT_SHA256=1f719bcc8878be9627f6cfc44a0d6dbddf32bacc70ac81193bcbf2c62f97cbe9
 FPTEST_TESTFLOAT=a9c849f1b0eb0264b626d9686ffae167d996e3be
 FPTEST_TESTFLOAT_SHA256=54852fd1d11f0109011e54d69952cda097d3c49709ce46e4800353a6e8c764c3
-FPTEST_TOOLS="gcc=15.2.0-r5 musl-dev=1.2.6-r3 make=4.4.1-r4 python3=3.14.10-r1 busybox-static=1.37.0-r31 tar=1.35-r5"
+FPTEST_TOOLS="gcc=15.2.0-r5 musl-dev=1.2.6-r3 make=4.4.1-r4 python3=3.14.10-r2 busybox-static=1.37.0-r31 tar=1.35-r5"
 EDK2_TAG=edk2-stable202608
 EDK2_COMMIT=2970e5699ba6267f3384ffab20f96647578aebc8
 EDK2_CONTAINER=docker.io/library/debian@sha256:1808211ab6f37c6fc6a75368651697536f7bf47993f2797befa8908b1254979d # trixie, arm64
@@ -193,7 +195,7 @@ build_linux() {
   mkdir -p "$dst"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 dst=$root/$4
     for base in allnoconfig defconfig; do
       sfx= target=allnoconfig
@@ -249,7 +251,7 @@ alpine_release() {
   rm -rf "$d.tmp" && mkdir "$d.tmp"
   # bsdtar only reads the pinned ISO: unpinned.
   podman run --rm -v "$root:$root:z" -w "$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache libarchive-tools
+    . images/apk-store.sh && apk_add libarchive-tools
     bsdtar -xf "$1" -C "$2" apks boot/vmlinuz-virt boot/initramfs-virt boot/modloop-virt
     chmod -R u+w "$2" # read-only on the ISO
   ' - "$iso" "$d.tmp"
@@ -269,7 +271,7 @@ build_alpine() {
   # unsquashfs only reads the pinned modloop: unpinned.
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
     tar=$1 iso=$2 dst=$3 pkgs=$4 tools=$5 kver=$6
-    apk add -q --no-cache squashfs-tools
+    . images/apk-store.sh && apk_add squashfs-tools
     apk add -q --no-cache --repositories-file /dev/null -X "$iso/apks" $tools
     r=/tmp/r
     mkdir $r
@@ -306,14 +308,13 @@ build_alpine-user() {
   mkdir -p "$dst"
   alpine_release
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache -X "$4/apks" $3
+    . images/apk-store.sh && apk_add -X "$4/apks" $3
     r=/tmp/r
     mkdir $r
     debugfs -R "rdump / $r" "$1/alpine/rootfs.ext4" 2>/dev/null
-    cp /etc/resolv.conf "$r/etc/"
-    cp -r "$4/apks" "$r/tmp/apks"
-    chroot "$r" apk --no-progress --no-cache -q -X /tmp/apks add $2
-    rm -r "$r/etc/resolv.conf" "$r/tmp/apks" "$r/var/log/apk.log" "$r/etc/local.d/waarm64.start"
+    apk_stage "$r" tmp/apk-stage -X "$4/apks" $2
+    chroot "$r" apk --no-network --no-progress --no-cache -q --repositories-file /tmp/apk-stage/repositories add $2
+    rm -r "$r/tmp/apk-stage" "$r/var/log/apk.log" "$r/etc/local.d/waarm64.start"
     install -m 755 images/alpine/user/waarm64-user.start "$r/etc/local.d/"
     mkdir -p "$r/usr/local/share/waarm64"
     install -m 644 images/alpine/user/*.lua images/alpine/user/speed.sql "$r/usr/local/share/waarm64/"
@@ -332,13 +333,13 @@ build_alpine-node() {
   mkdir -p "$dst"
   alpine_release
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache -X "$4/apks" $3
+    . images/apk-store.sh && apk_add -X "$4/apks" $3
     r=/tmp/r
     mkdir $r
     debugfs -R "rdump / $r" "$1/alpine/rootfs.ext4" 2>/dev/null
-    cp /etc/resolv.conf "$r/etc/"
-    chroot "$r" apk --no-progress --no-cache -q add $2
-    rm "$r/etc/resolv.conf" "$r/var/log/apk.log" "$r/etc/local.d/waarm64.start"
+    apk_stage "$r" tmp/apk-stage $2
+    chroot "$r" apk --no-network --no-progress --no-cache -q --repositories-file /tmp/apk-stage/repositories add $2
+    rm -r "$r/tmp/apk-stage" "$r/var/log/apk.log" "$r/etc/local.d/waarm64.start"
     install -m 755 images/alpine/node/waarm64-node.start "$r/etc/local.d/"
     mkdir -p "$r/usr/local/share/waarm64"
     install -m 644 images/alpine/node/jitjit.js "$r/usr/local/share/waarm64/"
@@ -356,13 +357,13 @@ build_alpine-gl() {
   mkdir -p "$dst"
   alpine_release
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache -X "$5/apks" $3 $4
+    . images/apk-store.sh && apk_add -X "$5/apks" $3 $4
     r=/tmp/r
     mkdir $r
     debugfs -R "rdump / $r" "$1/alpine/rootfs.ext4" 2>/dev/null
-    cp /etc/resolv.conf "$r/etc/"
-    chroot "$r" apk --no-progress --no-cache -q add $2
-    rm "$r/etc/resolv.conf" "$r/var/log/apk.log" "$r/etc/local.d/waarm64.start"
+    apk_stage "$r" tmp/apk-stage $2
+    chroot "$r" apk --no-network --no-progress --no-cache -q --repositories-file /tmp/apk-stage/repositories add $2
+    rm -r "$r/tmp/apk-stage" "$r/var/log/apk.log" "$r/etc/local.d/waarm64.start"
     install -m 755 images/alpine/gl/waarm64-gl.start "$r/etc/local.d/"
     gcc -O2 -o "$r/usr/local/bin/glcomp" images/alpine/gl/glcomp.c -lEGL -lGLESv2
     gcc -O2 -o "$r/usr/local/bin/glquery" images/alpine/gl/glquery.c -lEGL -lGLESv2
@@ -384,7 +385,7 @@ build_alpine-virgl() {
   mkdir -p "$dst"
   alpine_release
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache -X "$5/apks" $3 $4
+    . images/apk-store.sh && apk_add -X "$5/apks" $3 $4
     r=/tmp/r
     mkdir $r
     debugfs -R "rdump / $r" "$1/alpine-gl/rootfs-gl.ext4" 2>/dev/null
@@ -413,7 +414,7 @@ build_linux-crypto() {
   mkdir -p "$dst"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 obj=$root/$2/build/linux-crypto dst=$root/$4
     mkdir -p "$obj"
     cat images/linux.fragment images/crypto/linux.fragment > "$obj/allconfig"
@@ -437,11 +438,11 @@ build_linux-gpu() {
   mkdir -p "$dst"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 obj=$root/$2/build/linux-gpu dst=$root/$4
     mkdir -p "$obj"
     cat images/linux.fragment images/gpu/linux.fragment > "$obj/allconfig"
-    k="make -s -C $src O=$obj ARCH=arm64 KBUILD_BUILD_TIMESTAMP=@$SOURCE_DATE_EPOCH KBUILD_BUILD_USER=waarm64 KBUILD_BUILD_HOST=waarm64"
+    k="make -s -C $src O=$obj ARCH=arm64 KBUILD_BUILD_TIMESTAMP=@$SOURCE_DATE_EPOCH KBUILD_BUILD_USER=waarm64 KBUILD_BUILD_HOST=waarm64 KBUILD_BUILD_VERSION=1" # the version (#1) pinned, as linux-snd
     $k KCONFIG_ALLCONFIG="$obj/allconfig" allnoconfig
     missing=$(grep "^CONFIG_" "$obj/allconfig" | grep -vxFf "$obj/.config" || true)
     [ -z "$missing" ] || { echo "linux-gpu: not applied:" >&2; echo "$missing" >&2; exit 1; }
@@ -461,7 +462,7 @@ build_linux-snd() {
   mkdir -p "$dst"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 obj=$root/$2/build/linux-snd dst=$root/$4
     mkdir -p "$obj"
     cat images/linux.fragment images/snd/linux.fragment > "$obj/allconfig"
@@ -487,7 +488,7 @@ build_linux-usb() {
   mkdir -p "$dst"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 obj=$root/$2/build/linux-usb dst=$root/$4
     mkdir -p "$obj"
     cat images/linux.fragment images/usb/linux.fragment > "$obj/allconfig"
@@ -512,7 +513,7 @@ build_linux-usbhost() {
   mkdir -p "$dst"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 obj=$root/$2/build/linux-usbhost dst=$root/$4
     mkdir -p "$obj"
     cat images/linux.fragment images/usb/linux.fragment images/usbhost/linux.fragment > "$obj/allconfig"
@@ -539,7 +540,7 @@ build_litmus() {
   [ "$(git -C "$ht" rev-parse HEAD)" = "$HERDTOOLS_COMMIT" ] || { echo "herdtools7: not $HERDTOOLS_COMMIT" >&2; exit 1; }
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     ht=$root/$2 b=$root/$3/build/litmus dst=$root/$4 src=$root/$3/build/linux-$5
     (cd "$ht" && sh ./version-gen.sh /usr > /dev/null && dune build -j"$(nproc)" --profile release herd/herd.exe litmus/litmus.exe gen/diyone.exe)
     bin=$ht/_build/default
@@ -600,7 +601,7 @@ build_fptest() {
   done
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     b=$2 dst=$3 src=$4/build/linux-$5 cfg=Linux-ARM-VFPv2-GCC
     make -s -C "$b/softfloat/build/$cfg" -j"$(nproc)"
     make -s -C "$b/testfloat/build/$cfg" -j"$(nproc)" SOFTFLOAT_DIR=../../../softfloat LINK="gcc -static -s -o \$@" testfloat_gen
@@ -634,7 +635,7 @@ build_intro() {
   mkdir -p "$dst" "$out/dl" "$out/build"
   linux_src
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH -e root="$root" "$USERLAND_CONTAINER" sh -euc '
-    apk add -q --no-cache $1
+    . images/apk-store.sh && apk_add $1
     src=$root/$2/build/linux-$3 obj=$root/$2/build/intro dst=$root/$4 i=images/intro
     # The packages are the ones the licences file names the sources of.
     built() { awk -v p="P:$1" "BEGIN { RS=\"\" } index(\$0, p \"\n\") { print }" /lib/apk/db/installed | sed -n "s/^c://p"; }
@@ -711,8 +712,8 @@ build_alpine-demo() {
   agent_openrc > "$w/waarm64-agent"
   podman run --rm -v "$root:$root:z" -w "$root" -e SOURCE_DATE_EPOCH "$USERLAND_CONTAINER" sh -euc '
     out=$1 w=$2 iso=$3 dst=$4 del=$5
-    apk add -q --no-cache -X "$iso/apks" $6
-    apk add -q --no-cache $7
+    . images/apk-store.sh && apk_add -X "$iso/apks" $6
+    apk_add $7
     qemu-img convert -O raw $w/base.qcow2 $w/in.raw
     # The published layout, checked: EFI at 1 MiB (185 MiB in 3.24.4; 96 MiB in 3.24.2), "/" after it.
     sfdisk -d $w/in.raw | grep -q "in.raw1 : start=        2048, size=      378880, .*name=\"EFI\"" || { echo "alpine-demo: not the EFI partition expected" >&2; exit 1; }
@@ -846,8 +847,8 @@ build_agent() {
   # What the page fetches and hands to fw_cfg as it is (web/app/guest-agent.ts): zopfli's gzip, in the image as root
   # (apk; rootless, so the file is still the user's). Without Podman, gzip -9 (a HOST-BUILD anyway).
   if command -v podman >/dev/null; then
-    podman run --rm -v "$root/$dst:/a:z" "$AGENT_CONTAINER" \
-      sh -c "apk add -q --no-cache $AGENT_TOOLS && zopfli -c /a/waarm64-agent > /a/waarm64-agent.gz"
+    podman run --rm -v "$root:$root:z" -w "$root" "$AGENT_CONTAINER" \
+      sh -c ". images/apk-store.sh && apk_add $AGENT_TOOLS && zopfli -c $dst/waarm64-agent > $dst/waarm64-agent.gz"
   else
     gzip -9nc "$dst/waarm64-agent" > "$dst/waarm64-agent.gz"
   fi
@@ -906,6 +907,8 @@ inputs() {
   [ "$1" = agent ] && files=(agent/Cargo.toml agent/Cargo.lock agent/rust-toolchain.toml agent/.cargo/config.toml agent/no-unwind.ld $(find agent/src -type f | sort)) && pins='^AGENT_'
   [ "$1" = venus ] && files=(vk/build.sh) && pins='^VENUS_'
   [ "$1" = ltp ] && files+=(images/buildroot.defconfig $(find images/overlay images/ltp -type f | sort))
+  # The ones whose packages come from Alpine's repositories, through the store.
+  [[ " linux alpine alpine-user alpine-node alpine-gl alpine-virgl linux-crypto linux-gpu linux-snd linux-usb linux-usbhost litmus fptest intro alpine-demo agent " == *" $1 "* ]] && files+=(images/apk-store.sh)
   { cat "${files[@]}"; grep -E '^(BUILDROOT|LINUX|KUT|export SOURCE)' images/build.sh; grep -E "$pins" images/build.sh; declare -f "build_$1"; if [[ $1 == buildroot || $1 == ltp ]]; then declare -f buildroot; fi; if [[ $1 == linux || $1 == ltp || $1 == linux-crypto || $1 == linux-gpu || $1 == linux-snd || $1 == linux-usb || $1 == linux-usbhost || $1 == fptest || $1 == intro ]]; then declare -f linux_src; fi; if [[ $1 == alpine* ]]; then declare -f alpine_release; fi; if [ "$1" = agent ]; then command -v podman >/dev/null && echo podman || echo host; fi; if [ "$1" = venus ]; then vk/build.sh --inputs; fi; if [ "$1" = alpine-demo ]; then agent_openrc; fi; } |
     sha256sum | cut -c1-16
 }

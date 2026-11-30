@@ -35,7 +35,9 @@ console-input 36539832
 edk2-shell 543696198
 edk2-shell-again 541011003
 # The gpu test kernel (M8 graphics G1; images/gpu/init.c): KMS on a virtio-gpu, a display event, a new mode.
-gpu 36503183
+# Its build count pinned (KBUILD_BUILD_VERSION=1: the banner says #1, as the snd and usb kernels do; its kept tree had it
+# move with every rebuild).
+gpu 36503187
 # The snd test kernel (audio S1; images/snd/init.c): ALSA on a virtio-snd, a waveform through the deterministic sink,
 # then (audio S4) a recording from the deterministic source.
 snd 36521619

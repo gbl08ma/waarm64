@@ -190,7 +190,7 @@ export const AREAS: Record<string, Area> = {
   // ---- what the rest of the tree is
   images: {
     // The guest images (built in Podman: images/build.sh). A push also runs the scripts that use the image.
-    src: ['images/**'],
+    src: ['images/**', 'tests/apk-store.test.ts'],
   },
   'build-rust': {
     // The Rust dependencies, toolchain and build configuration: every crate and every heavy file; scripts/ci.sh is the
