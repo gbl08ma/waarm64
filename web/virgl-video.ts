@@ -784,7 +784,7 @@ export function delayedDecoder(f: DecoderFactory, ms: number): DecoderFactory {
     return {
       decode: (data, key, timestamp) => d.decode(data, key, timestamp),
       flush: async () => {
-        await d.flush();
+        await d.flush(); // after `f`'s decoder output all it held (webCodecsDecoder's: copied out), so `last` has them
         await last;
       },
       close: () => {
@@ -848,8 +848,11 @@ export const webCodecsDecoder: DecoderFactory = (config, output, error, shape) =
         if (!closed) error(String(e));
       }
     },
-    flush() {
-      return d.flush().catch(() => {});
+    // Resolves once the frames output before it are copied out too: `VideoDecoder.flush` resolves after its output
+    // callbacks ran, while their copies (above) may still be out, and a destroyed codec's decoder is closed then.
+    async flush() {
+      await d.flush().catch(() => undefined);
+      await copies;
     },
     close() {
       closed = true;

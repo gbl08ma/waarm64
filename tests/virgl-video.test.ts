@@ -7,7 +7,7 @@ import { decodeCaps } from '../web/virgl.ts';
 import { capsBacked, capsFromGl, withVideo } from '../web/virgl-caps.ts';
 import { CallQueue, type WorkerCall } from '../web/virgl-host.ts';
 import { VirglRenderer } from '../web/virgl-renderer.ts';
-import { decodeVideoCaps, delayedDecoder, encodeVideoCaps, FORMAT_NV12, fillEdges, padPlane, PROFILE, probeVideo, VideoContext, videoStats, type DecodedPicture, type DecoderConfig, type DecoderFactory, type PictureShape, type VideoStats } from '../web/virgl-video.ts';
+import { decodeVideoCaps, delayedDecoder, webCodecsDecoder, encodeVideoCaps, FORMAT_NV12, fillEdges, padPlane, PROFILE, probeVideo, VideoContext, videoStats, type DecodedPicture, type DecoderConfig, type DecoderFactory, type PictureShape, type VideoStats } from '../web/virgl-video.ts';
 import { mockGl } from './virgl-mock-gl.ts';
 
 const H264 = { profile: PROFILE.AVC_HIGH, maxLevel: 51, maxWidth: 4096, maxHeight: 2304 };
@@ -576,6 +576,59 @@ test('delayedDecoder (?gpu=videodelay=): pictures come out later, in order; flus
   d.close();
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(got, [1, 2], 'a picture due after close is dropped');
+});
+
+test('webCodecsDecoder: flush resolves after the copies of the frames it output, alone and under delayedDecoder (review/crash-videodelay-spin finding 3)', async () => {
+  // A stand-in for WebCodecs: flush outputs what the decoder holds and resolves, while each frame's copyTo resolves a
+  // task or more later (a hardware frame's readback). A destroyed codec's decoder is closed once its flush resolves.
+  const g = globalThis as Record<string, unknown>;
+  const saved = { VideoDecoder: g.VideoDecoder, EncodedVideoChunk: g.EncodedVideoChunk };
+  g.EncodedVideoChunk = class {
+    timestamp: number;
+    constructor(i: { timestamp: number }) {
+      this.timestamp = i.timestamp;
+    }
+  };
+  g.VideoDecoder = class {
+    state = 'configured';
+    held: number[] = [];
+    out: (f: unknown) => void;
+    constructor(i: { output: (f: unknown) => void }) {
+      this.out = i.output;
+    }
+    configure() {}
+    decode(c: { timestamp: number }) {
+      this.held.push(c.timestamp);
+    }
+    flush() {
+      for (const ts of this.held.splice(0))
+        this.out({
+          timestamp: ts,
+          format: 'I420',
+          visibleRect: { width: 2, height: 2 },
+          copyTo: (_b: Uint8Array, o: { layout: { offset: number; stride: number }[] }) =>
+            new Promise((r) => setTimeout(() => r(o.layout), 5)),
+          close() {},
+        });
+      return Promise.resolve();
+    }
+    close() {
+      this.state = 'closed';
+    }
+  };
+  try {
+    for (const f of [webCodecsDecoder, delayedDecoder(webCodecsDecoder, 1)]) {
+      const got: number[] = [];
+      const d = f({ codec: 'vp09', hardware: true, width: 2, height: 2 }, (ts) => void got.push(ts), (e) => assert.fail(e));
+      d.decode(new Uint8Array(1), true, 1);
+      d.decode(new Uint8Array(1), false, 2);
+      await d.flush();
+      d.close();
+      assert.deepEqual(got, [1, 2], 'what the decoder held is out when its flush resolves');
+    }
+  } finally {
+    Object.assign(g, saved);
+  }
 });
 
 test('CallQueue: a call waits only if it could see a pending picture; the rest runs, in order', () => {
