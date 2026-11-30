@@ -73,8 +73,8 @@ quoted exactly).
 Loops 1-31 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332, #273, #154, #268, #337, #338;
 loops 8, 11, 14, 16-23, 25, 26 and 28-31 fixed review findings): each loop's commit and its issue's comment hold the detail. Review
 branches with rows left below (deleted when their rows are done): `review/resume-snapcopy-x11`,
-`review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
-ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next: the review due after loop 30, then loop 32, row 1.
+`review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks` (after loop 30). #334 and #335 (JIT-stress's spin variants barely run compiled code;
+ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 33. Next: loop 32, row 1.
 
 ## The queue (the first is next)
 
@@ -85,45 +85,48 @@ area so that rows of one area share a CI topic script and can share a push tier.
 **Flakes**: none queued.
 
 **Bugs, Medium**
-1. #320 the page's own disk, Import changes and transient restores still filling in place.
-2. #299 Alpine's package pins breaking when the live repository drops them.
-3. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes; and the intro's guest worker swallowing a failed `vm.pause()` (`web/app/intro/guest-worker.ts`: shown paused while the guest runs on; loop 22's report), with `review/names-pause-suspend` findings P3 and P4 (a resume during a pause in flight; an introduction stopped while paused spawning workers after `close()`).
-4. #164 the audit of thrown `MsgError`s that are only a cause.
-5. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
+1. `review/sound-renew-overlay-asks` findings 2, 3 and 4 (every unstored machine sharing the renewal key `''` in `renew-owed.ts`; a Suspend failing after its pause not calling `syncClock()`; two saves started at once before `power.saving` is set) (ci-machines.sh).
+2. `review/sound-renew-overlay-asks` findings 1 and 5 (the microphone's clock running through a pause; a drain's end stalling when `hold(false)` samples the steps after the vCPUs ran) (ci-audio.sh).
+3. #320 the page's own disk, Import changes and transient restores still filling in place.
+4. #299 Alpine's package pins breaking when the live repository drops them.
+5. #146, #147 the introduction's Pause and its shell by keyboard alone, with #145, #150 its small fixes; and the intro's guest worker swallowing a failed `vm.pause()` (`web/app/intro/guest-worker.ts`: shown paused while the guest runs on; loop 22's report), with `review/names-pause-suspend` findings P3 and P4 (a resume during a pause in flight; an introduction stopped while paused spawning workers after `close()`).
+6. #164 the audit of thrown `MsgError`s that are only a cause.
+7. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
 
 **Bugs, Low: the tests**
-6. `review/resume-snapcopy-x11` findings 3-5 (the agent's X11 harness: two processes racing for a display, `free()` removing a fresh lock, `start_with`'s directory before its guard, the stale-lock rule untested) and 6 (a native snapshot run's input points after a cut budget).
-7. #333 the tests' Chromium runs leaving empty `org.chromium.Chromium.*url_fetcher*` directories in `/tmp`.
+8. `review/resume-snapcopy-x11` findings 3-5 (the agent's X11 harness: two processes racing for a display, `free()` removing a fresh lock, `start_with`'s directory before its guard, the stale-lock rule untested) and 6 (a native snapshot run's input points after a cut budget).
+9. #333 the tests' Chromium runs leaving empty `org.chromium.Chromium.*url_fetcher*` directories in `/tmp`.
 
 **Bugs, Low: the CPU and platform** (ci-jit.sh where the JIT is touched)
-8. `review/names-jithost-suspend` findings 8, 9 and 10 (jit-host: an idle machine's modules never pruned, `gone` moving backwards on modules out of order, local compiles counted in `worker_installs`).
-9. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
-10. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
-11. #201 a guest suspend aborted after the devices' suspend.
+10. `review/names-jithost-suspend` findings 8, 9 and 10 (jit-host: an idle machine's modules never pruned, `gone` moving backwards on modules out of order, local compiles counted in `worker_installs`).
+11. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
+12. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
+13. #201 a guest suspend aborted after the devices' suspend.
 
 **Bugs, Low: devices, firmware, USB, clipboard, shares**
-12. `review/device-errors-suspend-start` finding 5 (the doorbell's served word using -1 as its failure marker).
-13. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
-14. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
-15. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
-16. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
+14. `review/device-errors-suspend-start` finding 5 (the doorbell's served word using -1 as its failure marker).
+15. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
+16. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
+17. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
+18. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
 
 **Bugs, Low: machines and disks** (ci-machines.sh)
-17. #32 overlays identifying their base by path and size only.
-18. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
-19. #178 growing a disk's leftovers.
-20. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
-21. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
+19. #32 overlays identifying their base by path and size only.
+20. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
+21. #178 growing a disk's leftovers.
+22. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
+23. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
 
 **Bugs, Low: the network** (ci-net.sh)
-22. #336 a names test failing on seed 13, with `review/names-pause-suspend` findings N3-N8 (names past the store's bound never resolving for the own guest, forged share replies, a failed run sending `have`, call backs outliving `gone`, a refused sync left unanswered, `stop()` keeping `synced`, `seal_bare`'s heads).
-23. #218 `isPrivateRoom` on a public ID shaped like a private one.
-24. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
-25. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
+24. `review/sound-renew-overlay-asks` findings 6 and 7 (a first lookup's queued share rounds sent after its reply or end; a sync run whose `get` answers were dropped for room counted good).
+25. #336 a names test failing on seed 13, with `review/names-pause-suspend` findings N3-N8 (names past the store's bound never resolving for the own guest, forged share replies, a failed run sending `have`, call backs outliving `gone`, a refused sync left unanswered, `stop()` keeping `synced`, `seal_bare`'s heads).
+26. #218 `isPrivateRoom` on a public ID shaped like a private one.
+27. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
+28. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
 
 **Bugs, Low: the page and graphics**
-26. #200 Back from a connection's page.
-27. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
+29. #200 Back from a connection's page.
+30. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
 
 **Not queued** (the kickoff's scope): the `vulkan` issues (VK4), `needs-human` and `upstream` ones (#35, #40, #42,
 #45, #47, #50, #172, #234, #303–#313, #321, #322), the cloud-only #36 and #280, Firefox's #168.
