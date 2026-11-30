@@ -122,8 +122,9 @@ function check({ lines, pauses, compiled }: { lines: Line[]; pauses: number[]; c
   // poll).
   for (const l of lines.filter((l) => l.form === 'alias' || l.form === 'calls' || l.form === 'xpage')) assert.ok(l.inside >= ROUNDS / 2, `${l.env} ${l.form}: ${l.inside} of ${ROUNDS} pings taken inside the shape\n${all}`);
   // The timer has no setter: its bound is the chunk's steps (with long chunks, spin.c's ping after 50 ms), whose
-  // time JIT-check's checker (a hash at every transfer) stretches to milliseconds.
-  if (!long && jit === 1) bounded("the spinner's own timer, late", lines, (l) => l.timer, all);
+  // time JIT-check's checker (a hash at every transfer) stretches to milliseconds. It comes due 5 ms into the shape,
+  // past CPU 1's own JIT work there (#342; docs/testing.md "Spin tests").
+  if (!long && jit === 1) bounded("the spinner's own timer, late (CPU 1's chunk when it came due ran long: its own JIT work, or the host took its core)", lines, (l) => l.timer, all);
   assert.ok(median(pauses) <= PAUSE_MS, `pause: median ${median(pauses).toFixed(2)} ms (bound ${PAUSE_MS})\n${all}`);
 }
 

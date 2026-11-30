@@ -540,8 +540,8 @@ member at 0x100 of the next VA page (a lower PA, found by the VA it was queued a
 the head's key, so every lap goes up a page through the same compiled blocks (MMU on only)), each at EL1 with the MMU off and on and
 at EL0 (text pages read-only at both ELs, the rest read-write at both: an EL0-writable page is privileged
 execute-never). CPU 0 times 8 IPI round trips (SGI 1 there, SGI 2 back) and 8 TLBI VMALLE1IS + DSB ISH a shape, then
-in a quiet second pass CPU 1 its own timer's lateness (with long chunks CPU 0 pings it after 50 ms: nothing but the
-chunk's steps ends a chunk for a timer); last, CPU 1 spins while the host pauses the machine 8 times (the host's words
+in a quiet second pass CPU 1 its own timer's lateness, due 5 ms into the shape (with long chunks CPU 0 pings it after
+50 ms: nothing but the chunk's steps ends a chunk for a timer); last, CPU 1 spins while the host pauses the machine 8 times (the host's words
 at 0x40a0_0000; the test marks a host present before the guest runs, and the guest then waits for its hello however
 late it comes and prints whether it got it, which the test asserts; with no host it moves on after 10 ms of the counter). The guest checks only completion (it
 runs on the oracles and the deterministic runners too); `tests/spin.test.ts` runs it in parallel under the JIT, and
@@ -572,7 +572,16 @@ at every check, CPU 0's wait loop at every back-edge and CPU 1 at every entry of
 words under it; a check that waits can't poll, and CPU 0 waited until it won the lock. A TLBI IS stayed fast, CPU 0
 sleeping in its DSB, out of the lock. Now each vCPU's table keeps copies of the checked blocks' words and checks a
 block that still matches without the lock (docs/jit.md "Preemption", the checker): 22 runs, 10 missed a bound before
-and 0 after, the `alias` shape's median round trip 6.1 ms before, 61 µs after (worst 271 ms, 72 µs). Every variant runs
+and 0 after, the `alias` shape's median round trip 6.1 ms before, 61 µs after (worst 271 ms, 72 µs). The timer is
+seen between chunks, so its lateness is the chunk CPU 1 is in when it comes due, and that chunk holds CPU 1's own JIT
+work: a module it emits (the first in a process 4-6 ms, V8 compiling the core's emitter lazily on its first call; gone
+with `--no-wasm-lazy-compilation`; later ones 0.1-2 ms), or up to a chunk's 32768 steps interpreted while it waits for a
+module from the compile worker (~1 ms early in a process). Due 1 ms into the shape, the first shapes' timers took that:
+with the host's page cache full (free memory at the kernel's low watermark, as after ci.sh's steps), 40 runs alone had
+the first shape 0.4-8.9 ms late in 12 (one past the 5 ms bound, as in #342's ci.sh run) and a shape past 1.5 ms in 15.
+Due 5 ms in (FIX loop 44), the same 40 runs: the first shape past 0.4 ms in 1 (2.4 ms), a shape past 1.5 ms in 1;
+alone with the cache dropped, no shape past 0.93 ms (the debug interpreter's) in 40, where 9 had been past 1.5 ms. Two
+copies at once still reach 2-3 ms now and then: the host's cores. Every variant runs
 once, no rerun. Under the plain JIT the first shape's timer (`el1-off loop`) came 9.5-17 ms late in 32 of 40 runs
 alone (once 55 ms in ci.sh; in one more run another shape's, 14 ms), the others' under ~1 ms (#328, FIX loop 6): both vCPU workers were out of the core
 ~11 ms in their first event-loop turn, waiting for the compile worker's first module, which the worker had posted

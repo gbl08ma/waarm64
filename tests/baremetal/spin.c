@@ -15,7 +15,7 @@
 // not at its lap's check. Meanwhile CPU 0 times IPI round trips
 // (SGI 1 to CPU 1, whose handler sends SGI 2 back; and the ping's leg, CPU 1 stamping its arrival) and TLBI VMALLE1IS +
 // DSB ISH; then, in a second pass with nothing
-// else going on, CPU 1 its timer's lateness (1 ms after it starts to spin, when the shape is compiled already); it
+// else going on, CPU 1 its timer's lateness (5 ms after it starts to spin, when the shape's JIT work is done: #342); it
 // prints the medians in µs (tests/spin.test.ts holds them to bounds in parallel SMP, with long chunks too, where only
 // the stop word ends one early). Last, CPU 1 spins while the host pauses the machine: CPU 0 waits for the host's
 // release at a fixed address (0x40a0_0000: the phase, the host's hello, the release), or 10 ms of the counter if no
@@ -431,10 +431,13 @@ void secondary_main(void) {
     u64 c = cmd & ~TIMED, env = c == CMD_STOP ? 1 : (c - 1) >> 8, form = c == CMD_STOP ? 0 : (c - 1) & 0xff;
     if (env >= 1 && !(sysreg(SCTLR_EL1) & 1)) mmu_on();
     g.in = 0;
-    // Its timer, due once it spins with nothing else going on (the IRQ's lateness is the measure).
+    // Its timer, due once it spins with nothing else going on (the IRQ's lateness is the measure). 5 ms on: a timer
+    // is seen between chunks, and in a shape's first ms CPU 1 may still do JIT work in its chunk (emit a module, interpret
+    // while it waits for one), which holds the timer up to a few ms early in a process (#342: due 1 ms on, the first
+    // shapes' timers were 0.4-9 ms late in a third of the runs with the host's page cache full).
     g.timer = 0;
     if (cmd & TIMED) {
-      set_sysreg(cntv_tval_el0, sysreg(CNTFRQ_EL0) / 1000); // 1 ms
+      set_sysreg(cntv_tval_el0, sysreg(CNTFRQ_EL0) / 200);
       set_sysreg(cntv_ctl_el0, 1);
     }
     // Shape 7: a breakpoint armed for EL1 and EL0 at an address never executed (the host's words: execute-never).
