@@ -7,7 +7,7 @@ import type { UsbIdentity, UsbVirtual } from '../../usb-device.ts';
 import { ask } from '../ask.svelte.ts';
 import { listPads } from '../gamepads.ts';
 import { KEYBOARD_CONNECTOR, type UsbEntry } from '../shape.ts';
-import { findDevices, isGranted, UsbError, UsbHeldError, UsbPorts, type Api } from '../usb-live.ts';
+import { findDevices, isGranted, UsbEmptiedError, UsbError, UsbHeldError, UsbPorts, type Api } from '../usb-live.ts';
 import { deviceName, identityKey, identityOf as usbIdentity, usbLock } from '../usb-ports.ts';
 import type { Messages } from '../run/messages.ts';
 import { usbDetails } from '../run/messages.ts';
@@ -49,6 +49,11 @@ export class UsbRun {
   /** The last device that was unplugged while attached (re-enumeration: the next new device takes its connector). */
   lastGone: { connector: number; api: Api; atStart: boolean; name: string; at: number } | undefined;
   #keyboardSync: Promise<void> = Promise.resolve();
+  /**
+   * The quiet attaches (at start, a device plugged in) that came while a save held the ports empty (`emptyPorts`):
+   * made when it gives them back (`plugBack`).
+   */
+  #later: { ports: UsbPorts; entries: UsbEntry[] } | undefined;
   /** Re-plugs the device just gone, from its offer (web/app/areas/usb-actions.ts). */
   replug: (api: Api, o: { connector: number; atStart: boolean }) => Promise<void> = () => Promise.resolve();
 
@@ -89,8 +94,22 @@ export class UsbRun {
     return p;
   }
 
-  /** Attaches entry `e` on its connector; a device another machine holds is offered to be detached there first (`quiet`: skipped, with a note). */
+  /**
+   * Attaches entry `e` on its connector; a device another machine holds is offered to be detached there first (`quiet`:
+   * skipped, with a note). While a save holds the ports empty, a quiet one waits for the save to give them back
+   * (`plugBack`); another fails, saying so.
+   */
   async attach(e: UsbEntry, o: { quiet?: boolean } = {}) {
+    try {
+      await this.#attach(e, o);
+    } catch (err) {
+      const p = this.#m.run?.usb;
+      if (!(err instanceof UsbEmptiedError && o.quiet && p)) throw err;
+      if (this.#later?.ports !== p) this.#later = { ports: p, entries: [] };
+      if (!this.#later.entries.some((x) => x.id === e.id)) this.#later.entries.push(e);
+    }
+  }
+  async #attach(e: UsbEntry, o: { quiet?: boolean }) {
     const p = this.#m.run?.usb;
     const name = deviceName(e);
     if (!p || !this.running())
@@ -143,7 +162,7 @@ export class UsbRun {
   syncKeyboard(r: Run) {
     this.#keyboardSync = this.#keyboardSync.then(async () => {
       const p = r.usb;
-      if (!p || !r.live() || !this.running()) return;
+      if (!p || !r.live() || !this.running() || p.emptied) return; // a save's ports: `plugBack` syncs it after
       const c = p.connectors[KEYBOARD_CONNECTOR];
       if (keys.live && isKeyboard(c))
         await p.detach(KEYBOARD_CONNECTOR).catch(() => undefined); // the guest has its own
@@ -163,7 +182,7 @@ export class UsbRun {
     const entries = this.#entries.list();
     const found = await findDevices(entries);
     for (const e of entries) {
-      if (!r.live()) return;
+      if (!r.live() || !this.running()) return; // it stopped by itself (a Suspend): nothing to attach to
       if (!found.has(e.id)) {
         if (!isGranted(identityKey(e)))
           usb.offer({
@@ -206,19 +225,36 @@ export class UsbRun {
       return undefined;
     return p.detachAll();
   }
-  /** Attaches again what `emptyPorts` detached (the machine runs on after a snapshot). */
+  /**
+   * The save gives the ports back (the machine runs on after a snapshot): what `emptyPorts` detached is attached again,
+   * then what would have been meanwhile (`attach`'s quiet ones), then the built-in keyboard as the guest needs it.
+   */
   async plugBack(r: Run, was: Unplugged | undefined) {
+    const p = r.usb;
+    p?.refill();
+    const kept = this.#later;
+    const later = kept && kept.ports === p ? kept.entries : [];
+    if (later === kept?.entries) this.#later = undefined;
+    const on = () => r.live() && this.running() && !!r.usb;
     for (const c of was ?? []) {
-      if (!r.live() || !this.running() || !r.usb) return;
-      if (isKeyboard(c)) {
-        await this.syncKeyboard(r);
-        continue;
-      }
-      const pad = padOf(c);
-      if (pad !== undefined && !listPads().some((x) => x.index === pad)) continue; // the host's pad left meanwhile
-      await r.usb
-        .attach(c.connector, c.device, c.entry)
-        .catch((err: unknown) => this.#messages.notify(attachFailed(deviceName(c.device), err, true), 'error'));
+      if (!on()) return;
+      if (!isKeyboard(c)) await this.#again(r, c);
     }
+    for (const e of later) {
+      if (!on()) return;
+      await this.attach(e, { quiet: true }).catch((err: unknown) =>
+        this.#messages.notify(attachFailed(deviceName(e), err), 'error'),
+      );
+    }
+    if (on()) await this.syncKeyboard(r);
+    this.#view.refresh();
+  }
+  /** Attaches `c` again after a save, unless it is the host's pad that left meanwhile. */
+  async #again(r: Run, c: Unplugged[number]) {
+    const pad = padOf(c);
+    if (pad !== undefined && !listPads().some((x) => x.index === pad)) return;
+    await r.usb
+      ?.attach(c.connector, c.device, c.entry)
+      .catch((err: unknown) => this.#messages.notify(attachFailed(deviceName(c.device), err, true), 'error'));
   }
 }

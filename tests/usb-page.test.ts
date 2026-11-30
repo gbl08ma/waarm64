@@ -15,7 +15,7 @@ import { errorText, t } from '../web/i18n.ts';
 import { msg, msgOf, MsgError, toWire } from '../web/msg.ts';
 import { deviceName, freeConnector, hasTwins, identityAt, identityKey, matchDevices, newEntry, usbLock, validDefinitionUsb } from '../web/app/usb-ports.ts';
 import { errorLines, errorView, problemText, wordsText, type HostOs } from '../web/app/usb-problems.ts';
-import { filterFor, UsbError, UsbLocks, UsbPorts } from '../web/app/usb-live.ts';
+import { filterFor, UsbEmptiedError, UsbError, UsbLocks, UsbPorts } from '../web/app/usb-live.ts';
 
 const entry = (over: Partial<UsbEntry>): UsbEntry => ({ id: 'e00000000001', api: 'usb', vendorId: 0x2e8a, productId: 0x000a, connector: 0, atStart: true, ...over });
 
@@ -138,6 +138,10 @@ test('the ports: attach, refuse, detach all and attach again, a device unplugged
     assert.equal(ports.attached().length, 0);
     assert.equal(await locksB.take(usbLock(pico)), true, 'detached: its lock is free');
     locksB.drop(usbLock(pico));
+    // Held empty until the save gives them back: an attach meanwhile is refused, nothing goes on.
+    await assert.rejects(ports.attach(2, { api: 'virtual', kind: 'gadget-zero' }), (e) => e instanceof UsbEmptiedError && errorText(e) === t('usb:usb-live.saving'));
+    assert.equal(ports.attached().length, 0);
+    ports.refill();
     for (const c of was) await ports.attach(c.connector, c.device, c.entry);
     assert.equal(ports.attached().length, 2);
     // A refusal says why, with the remedy, and frees the connector and the lock.

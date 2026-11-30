@@ -149,8 +149,9 @@ test(`a 3D template whose 3D can't start in this browser (${when === 'fails' ? '
   if (when === 'fails') assert.deepEqual(starts.map((s) => s.snapshot), [false], 'one start, a boot: the 3D snapshot never reaches a 2D machine');
   else
     assert.deepEqual(
-      starts.map((s) => [s.snapshot, s.three, s.caps || s.capsAfter, s.ended]),
-      [[true, true, false, true], [false, false, false, false]],
+      // The boot's own end is the stand-in's "off" (a stopped machine's workers end), not the restore's: left out.
+      starts.map((s, i) => [s.snapshot, s.three, s.caps || s.capsAfter, ...(i ? [] : [s.ended])]),
+      [[true, true, false, true], [false, false, false]],
       'the 3D restore went without its caps and was ended without them; then a boot without 3D',
     );
   const after = await page.evaluate(async (id) => {

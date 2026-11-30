@@ -151,6 +151,17 @@ export class UsbError extends MsgError {
   }
 }
 
+/**
+ * The ports are emptied for a save (`UsbPorts.detachAll`, Snapshot and Suspend: docs/usb.md "Snapshot and Suspend"):
+ * nothing goes on them until it gives them back (`refill`).
+ */
+export class UsbEmptiedError extends UsbError {
+  constructor() {
+    super('usb:usb-live.saving');
+    this.name = 'UsbEmptiedError';
+  }
+}
+
 /** Another machine (in another tab) holds the device's lock: the page asks to take it (web/app/areas/usb-attach.ts `attach`). */
 export class UsbHeldError extends Error {
   constructor() {
@@ -171,6 +182,8 @@ export class UsbPorts {
   private port: MessagePort;
   private locks: UsbLocks;
   private pending = new Map<number, Pending>();
+  /** Emptied for a save (`detachAll`) until `refill`: an attach meanwhile fails with a `UsbEmptiedError`. */
+  emptied = false;
   onChange: () => void = () => undefined;
   /** The guest set the LEDs of the keyboard on connector `c` (the built-in one's: bit 0 Num, 1 Caps, 2 Scroll Lock). */
   onLeds: (c: number, leds: number) => void = () => undefined;
@@ -275,12 +288,18 @@ export class UsbPorts {
 
   /**
    * Attaches `device` on `connector` (taking its lock first: a `UsbHeldError` when another machine has it). Rejects with
-   * the device worker's reason, in words.
+   * the device worker's reason, in words; with a `UsbEmptiedError` while a save holds the ports empty.
    */
   async attach(connector: number, device: UsbIdentity | UsbVirtual, entry?: string, ms = 30_000): Promise<void> {
+    if (this.emptied) throw new UsbEmptiedError();
     const busy = this.connectors[connector];
     if (busy) throw new UsbError('usb:usb-live.connectorTaken', { connector: connector + 1, name: busy.name });
     if (device.api !== 'virtual' && !(await this.locks.take(usbLock(device)))) throw new UsbHeldError();
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a save's `detachAll` during the lock's wait
+    if (this.emptied) {
+      if (device.api !== 'virtual') this.locks.drop(usbLock(device));
+      throw new UsbEmptiedError();
+    }
     if (this.connectors[connector]) {
       if (device.api !== 'virtual') this.locks.drop(usbLock(device));
       throw new UsbError('usb:usb-live.connectorInUse', { connector: connector + 1 });
@@ -314,14 +333,23 @@ export class UsbPorts {
     }
   }
 
-  /** Detaches everything (Snapshot, Suspend: docs/usb.md "The page"); returns what was attached, to attach it again. */
+  /**
+   * Empties the ports for a save (Snapshot, Suspend: docs/usb.md "Snapshot and Suspend") and keeps them so until
+   * `refill`; returns what was attached or being attached, to attach it again.
+   */
   async detachAll(): Promise<{ connector: number; device: UsbIdentity | UsbVirtual; entry?: string }[]> {
+    this.emptied = true;
     const was = this.attached()
-      .filter((c) => c.state === 'attached')
+      .filter((c) => c.state !== 'detaching')
       .map((c) => ({ connector: c.connector, device: c.device, entry: c.entry }));
     // A device that fails to detach is let go of anyway (the run stops or resumes without it): nothing to report.
     await Promise.all(this.connectors.flatMap((c, i) => (c ? [this.detach(i).catch(() => undefined)] : [])));
     return was;
+  }
+
+  /** The save that emptied the ports (`detachAll`) gives them back: devices can be attached again. */
+  refill() {
+    this.emptied = false;
   }
 
   /** The machine stopped: nothing is attached any more; the locks go. */

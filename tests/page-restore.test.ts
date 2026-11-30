@@ -58,7 +58,8 @@ const standIn = (page: Page, failing = 0, unrecorded = 0) => page.addInitScript(
     postMessage(m: unknown, t?: unknown) {
       if (!this.#fake) return super.postMessage(m as never, t as never);
       const msg = m as { type?: string; disks?: { overlay?: string; size?: number; source: Record<string, unknown> }[]; plan?: unknown; snapshot?: unknown };
-      const answer = (data: unknown) => setTimeout(() => this.onmessage?.(new MessageEvent('message', { data })));
+      // Dispatched as a real worker's: `Run.close` listens for `stopped` beside `onmessage`.
+      const answer = (data: unknown) => setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data })));
       if (msg.type === 'start') {
         starts.push({ disks: (msg.disks ?? []).map((d) => ({ overlay: d.overlay, size: d.size, source: Object.fromEntries(Object.entries(d.source).filter(([, v]) => typeof v !== 'object')) })), plan: msg.plan, snapshot: !!msg.snapshot });
         if (msg.snapshot && fails-- > 0)

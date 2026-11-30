@@ -1338,7 +1338,11 @@ after the run began to close (`Run.save`: a crash during the save's cache drop, 
 snapshot waits for the store's lock): it fails at once, as nothing would end it, and a kept snapshot lets go of the
 store's write lock. Before, the worker lived on with the guest's RAM (1.3 GiB after Buildroot's power-off or
 Suspend, of 1.36 GiB that `measureUserAgentSpecificMemory` counted) and its framebuffer's animation frames and status
-timer (2–8% of a core in its threads, and the compositor's frames). The canvas keeps the last frame the worker drew. Its own
+timer (2–8% of a core in its threads, and the compositor's frames). The machine's lock and its folders go only once
+the worker has closed the machine (`stopped`, or the close's timeout), as at a stop: a panicked guest's disks stay open
+in the worker through its tail and the shutdown, and Home (any tab) sees the machine running until then. A stop
+meanwhile (Restart) takes the run over and lets them go after the same close, so the tail's end leaves the next start's
+lock alone (tests/snapshot-ports.test.ts). The canvas keeps the last frame the worker drew. Its own
 workers (the vCPUs', the compile worker, the device worker and its inflate pool, the RAM scanner, a save's pool) end
 with it: the stop closes the machine as the worker's end (`Vm.close({ ending: true })`), which leaves them to it
 rather than terminating them (docs/host-code.md §2.1), since Chromium otherwise kept the old machine's workers and RAM

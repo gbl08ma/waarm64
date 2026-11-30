@@ -5,7 +5,9 @@
 // (review/sound-renew-overlay-asks finding 4); a Suspend that fails sets the guest's clock as a snapshot's resume does
 // (finding 3); a save that fails after the machine stopped by itself (the guest powered off) doesn't say it runs on
 // (review/console-renew-save-mic finding 2); a crash during a Suspend fails it on a run that ended, whose close waits
-// for the save's stop (review/intro-close-errors findings 1 and 2). In Chromium over a made-up run, no guest. ~3 s.
+// for the save's stop (review/intro-close-errors findings 1 and 2); the start's USB attaches wait while a save holds the
+// ports empty, and a machine that stops by itself keeps its lock until its worker closed it (review/crash-videodelay-spin
+// findings 1 and 2). In Chromium over a made-up run, no guest. ~8 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -296,5 +298,173 @@ test("a crash during a Suspend: the suspend's failure sees a run that ended (no 
   );
   assert.equal(r.terminated, false);
   assert.equal(r.saving, false);
+  await page.close();
+});
+
+// review/crash-videodelay-spin finding 1: the start's attach loop (`attachAtStart`) and the built-in keyboard's
+// (`syncKeyboard`) going on while a save holds the ports empty. Two attach-at-start devices: the first's attach still
+// opening when the save empties the ports, the loop going on to the second; a keyboard message during the save's cache
+// drop. The real UsbRun, ports and SnapshotActions over a fake device worker, WebUSB's devices faked.
+for (const what of ['kept', 'suspend'] as const) {
+  test(`the start's USB attaches during a ${what === 'kept' ? 'kept snapshot' : 'Suspend'}: the ports stay empty for the save, ${what === 'kept' ? 'and every device goes on after' : 'and nothing is said after it'}`, { timeout: 30_000 }, async () => {
+    const page = await browser.newPage();
+    await page.goto(`${base}/tests/browser/core.html`);
+    const r = await page.evaluate(async (what) => {
+      const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
+      const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-live.ts' as string);
+      const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
+      const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
+      const { keys } = await import('/web/app/areas/keys.svelte.ts' as string);
+      const { said: words } = await import('/web/i18n.ts' as string);
+      const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+      const noop = () => undefined;
+      const entry = (id: string, connector: number) => ({ id, api: 'usb', vendorId: 0x2e8a, productId: 0xa, serialNumber: id, connector, atStart: true });
+      const entries = [entry('e1', 0), entry('e2', 1)];
+      (navigator as unknown as { usb: { getDevices: unknown } }).usb.getDevices = async () =>
+        entries.map((e) => ({ vendorId: e.vendorId, productId: e.productId, serialNumber: e.serialNumber, productName: e.id }));
+      // The device worker: the first attach on connector 0 stays opening (a slow device); the rest answer at once.
+      const mc = new MessageChannel();
+      let held = true;
+      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number }>) => {
+        const m = e.data;
+        if (m.type === 'usb-attach' && m.connector === 0 && held) return void (held = false);
+        const state = m.type === 'usb-attach' ? 'attached' : 'detached';
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page' }), 2);
+      };
+      const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
+      const ports = new UsbPorts(mc.port1, locks);
+      const onPorts = () => ports.attached().map((c: { connector: number }) => c.connector).sort();
+      const notes: string[][] = [];
+      const messages = { stateText: noop, notify: (m: unknown) => notes.push([words(m).headline, ...words(m).details]), setState: noop };
+      const seen: number[][] = [];
+      const run = {
+        live: () => true,
+        usb: ports,
+        input: { hold: noop },
+        save: (m: { type: string }, o: { done: (d: unknown) => void }) => {
+          void (async () => {
+            for (let i = 0; i < 20; i++, await tick()) seen.push(onPorts()); // the save's pause
+            if (m.type === 'suspend') {
+              // `suspended`: the machine stopped (web/app/run/worker-messages.ts `state`, web/app/run/runner.ts `ended`).
+              power.saving = power.paused = false;
+              power.state = 'suspended';
+              ports.close();
+            } else o.done({ type: 'snapshot-done', pins: [], bytes: 1, pausedMs: 1 });
+          })();
+        },
+      };
+      const machine = {
+        run,
+        name: 'm',
+        stored: { record: { id: 'm1', name: 'm' }, disks: new Map() },
+        about: async () => ({ shape: {}, shapeHash: 'h', urls: [] }),
+        store: { writing: (f: () => Promise<unknown>) => f(), put: async () => undefined },
+      };
+      const usbRun = new UsbRun({ machine, messages, view: { refresh: noop, pads: { rumble: noop } }, entries: { list: () => entries, locks } });
+      usb.follow({ on: () => true, running: () => !!machine.run.usb && isLive(power.state) });
+      const actions = new SnapshotActions({
+        machine,
+        messages,
+        // The guest's keyboard driver goes away during the cache drop: the built-in keyboard would be plugged in.
+        agent: { syncClock: noop, dropCaches: async () => { keys.live = false; await usbRun.syncKeyboard(run); }, owesRenew: () => false },
+        refusal: async () => undefined,
+        askBytes: async () => 0,
+        emptyPorts: (r: unknown, w: 'snapshot' | 'suspend') => usbRun.emptyPorts(r, w),
+        plugBack: (r: unknown, was: unknown) => usbRun.plugBack(r, was),
+      });
+      power.state = 'running';
+      power.switching = power.saving = power.paused = false;
+      keys.live = true; // the guest's virtio keyboard is live: no built-in one
+      const start = usbRun.attachAtStart(run, async () => undefined);
+      for (let i = 0; i < 200 && !ports.connectors[0]; i++) await tick(); // e1 opening
+      const ask = (await import('/web/app/ask.svelte.ts' as string)).ask;
+      ask.confirm = async () => true; // "the devices will be unplugged": OK
+      await (what === 'kept' ? actions.keep('k') : actions.suspend());
+      for (let i = 0; i < 100 && power.saving; i++) await tick();
+      await start;
+      for (let i = 0; i < 20; i++) await tick();
+      const after = onPorts();
+      if (what === 'kept') ports.close();
+      mc.port2.close();
+      return { during: [...new Set(seen.map((s) => s.join()))], after, notes, saving: power.saving };
+    }, what);
+    assert.deepEqual(r.during, [''], 'nothing on the ports during the save');
+    if (what === 'kept') assert.deepEqual(r.after, [0, 1, 3], 'both devices, and the built-in keyboard, on after it');
+    assert.deepEqual(what === 'kept' ? r.notes.length : r.notes, what === 'kept' ? 1 : [], what === 'kept' ? 'only the saved notice' : 'no error after the Suspend');
+    assert.equal(r.saving, false);
+    await page.close();
+  });
+}
+
+// review/crash-videodelay-spin finding 2: a machine that stops by itself keeps its lock (Home, any tab: running) and its
+// folders until its worker has closed it, as a stop does: a panic's for its tail and the worker's stop, an `off`'s
+// until `stopped`. A stop during a panic's tail takes the run over: the tail's end doesn't drop the next start's lock.
+test("a machine that stops by itself keeps its lock and folders until its worker closed it; a stop and a start during a panic's tail keep the new lock", { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`);
+  const r = await page.evaluate(async () => {
+    const { Runner } = await import('/web/app/run/runner.ts' as string);
+    const { Run } = await import('/web/app/run/run.ts' as string);
+    const { isRunning } = await import('/web/app/machines.ts' as string);
+    const noop = () => undefined;
+    const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const out: Record<string, unknown> = {};
+    for (const how of ['panic', 'off', 'panic-then-start'] as const) {
+      const id = `m-${how}-${crypto.randomUUID()}`;
+      // A machine worker that says `stopped` only when told (its stop shutting a panicked VM down).
+      const worker = Object.assign(new EventTarget(), { postMessage: noop, terminate: noop });
+      const stopped = () => worker.dispatchEvent(new MessageEvent('message', { data: { type: 'stopped' } }));
+      const machine: Record<string, unknown> = { name: 'm', stored: { record: { id, name: 'm', attachments: [] }, disks: new Map() } };
+      const ch = { serial: new MessageChannel(), display: new MessageChannel(), netLinks: [] };
+      const input = { hold: noop, detach: noop, mouseLock: noop, held: () => false };
+      const run = new Run(machine, { worker, input, ch, usb: { close: noop } });
+      machine.run = run;
+      const ended: number[] = [];
+      const runner = new Runner({
+        machine,
+        messages: { stateText: noop, notify: noop, setState: noop },
+        agent: { end: noop },
+        alive: { clear: noop },
+        audio: { detach: noop },
+        folders: { end: () => void ended.push(Date.now()) },
+        later: { problems: () => ({ table: {}, retry: {} }) },
+      });
+      const owned = await runner.own();
+      const seen: Record<string, unknown> = { owned };
+      runner.ended(run, how === 'off' ? {} : { problem: 'panic' });
+      await tick(50);
+      seen.justAfter = { running: await isRunning(id), foldersEnded: ended.length };
+      if (how === 'panic-then-start') {
+        // Restart during the tail: the stop waits for the worker's close, then a start owns the machine again.
+        const stop = runner.stop();
+        stopped();
+        await stop;
+        seen.restarted = await runner.own();
+        await tick(2200); // past the panic's tail: its close is the one already done
+        seen.afterTail = { running: await isRunning(id), foldersEnded: ended.length };
+        runner.lock.drop();
+      } else {
+        if (how === 'panic') {
+          await tick(2100); // the tail: then the worker is told to stop
+          seen.tail = { running: await isRunning(id), foldersEnded: ended.length };
+        }
+        stopped();
+        await tick(50);
+        seen.closed = { running: await isRunning(id), foldersEnded: ended.length };
+      }
+      ch.serial.port1.close();
+      ch.display.port1.close();
+      out[how] = seen;
+    }
+    return out;
+  });
+  const held = { running: true, foldersEnded: 0 };
+  const gone = { running: false, foldersEnded: 1 };
+  assert.deepEqual(r, {
+    panic: { owned: true, justAfter: held, tail: held, closed: gone },
+    off: { owned: true, justAfter: held, closed: gone },
+    'panic-then-start': { owned: true, justAfter: held, restarted: true, afterTail: { running: true, foldersEnded: 1 } },
+  });
   await page.close();
 });

@@ -41,7 +41,8 @@ export const standIn = (page: Page, live = false, gpu: false | 'fails' | 'failsA
       super.terminate();
     }
     postMessage(m: unknown, t?: unknown) {
-      const answer = (data: unknown) => setTimeout(() => this.onmessage?.(new MessageEvent('message', { data })));
+      // Dispatched as a real worker's: `Run.close` listens for `stopped` beside `onmessage`.
+      const answer = (data: unknown) => setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data })));
       if (this.#gpu) {
         if ((m as { type?: string }).type !== 'init') return;
         const reply = gpu === 'readyAfter' ? { type: 'ready', caps: new Uint8Array(4), renderer: 'the test' } : { type: 'failed', reason: 'the test says no' };

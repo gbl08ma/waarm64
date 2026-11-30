@@ -174,7 +174,8 @@ const standIn = (page: Page) => page.addInitScript(() => {
     }
     postMessage(m: unknown, t?: unknown) {
       if (!this.#fake) return super.postMessage(m as never, t as never);
-      const answer = (data: unknown) => setTimeout(() => this.onmessage?.(new MessageEvent('message', { data })));
+      // Dispatched as a real worker's: `Run.close` listens for `stopped` beside `onmessage`.
+      const answer = (data: unknown) => setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data })));
       const type = (m as { type?: string }).type;
       if (type === 'start') answer({ type: 'state', state: 'off' });
       if (type === 'stop') answer({ type: 'stopped' });

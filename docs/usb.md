@@ -911,6 +911,14 @@ entries to the next start, as with a restore. A save the machine moved on from w
 stop, another save) attaches them again at once, the built-in keyboard too (web/app/areas/snapshot-actions.ts
 `#emptied`; tests/snapshot-ports.test.ts).
 
+The ports stay empty until the save gives them back (`UsbPorts.detachAll` to `refill`, at `plugBack`). A device still
+being attached when they are emptied counts as attached, and it is attached again after. An attach that comes
+meanwhile is refused (`UsbEmptiedError`). The page's own attaches wait instead: the start's *attach at start* loop
+(which can still be running when Snapshot is pressed) and a plugged-in entry's. They are made when the ports come back.
+The built-in keyboard is synced last. After a Suspend they are dropped without a word, because the next start attaches
+them. A user's attach meanwhile fails with [The machine is being saved. Try again when the save is
+done.](ui:usb:usb-live.saving)
+
 ### Gadget Zero on the page
 
 `?usbzero=1` adds a [Gadget Zero](ui:usb:UsbMenu.zero) toggle to the USB menu. It attaches the virtual `{api: 'virtual', kind:

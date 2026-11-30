@@ -267,6 +267,10 @@
     "message": "The machine stopped.",
     "note": "Error of an attach or a detach still waiting when the machine stopped (USB menu, Home page's USB tab, message bar)."
   },
+  "usb-live.saving": {
+    "message": "The machine is being saved. Try again when the save is done.",
+    "note": "Why an attach failed (USB menu, Home page's USB tab, message bar, under the attach's headline) when it was asked while a snapshot or a Suspend is being saved: the page empties the USB ports for the save and attaches nothing until it ends."
+  },
   "usb.noWebUsb": {
     "message": "WebUSB isn't available to the machine.",
     "note": "Detail of an attach's error (message bar, USB menu): the machine's device worker has no WebUSB to open the device with. A full sentence: it is a line under a headline."
