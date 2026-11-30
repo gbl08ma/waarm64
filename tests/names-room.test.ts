@@ -16,7 +16,7 @@ import { serviceFetch } from '../web/names-fetch.ts';
 import { type NamesConn } from '../web/names.ts';
 import { namesOp } from '../web/names-ops.ts';
 import { TsClient, type TsEvent } from '../web/ts-client.ts';
-import { aged, DAY, nowS, point, routeServices, statusOf, TEST_WASM, testAgent, testModule, type Asked } from './net/names-agent.ts';
+import { aged, DAY, nowS, point, routeServices, statusOf, steadyClock, TEST_WASM, testAgent, testModule, type Asked } from './net/names-agent.ts';
 import { startNostrRelay, type NostrRelay } from './net/nostr-relay.ts';
 import { startOtsCalendar, type OtsCalendar } from './net/ots-calendar.ts';
 import { dnsQuery, udp } from './net/packets.ts';
@@ -30,6 +30,8 @@ const skip = process.env.WAARM64_TAILCAT !== '1' ? 'SKIPPED: set WAARM64_TAILCAT
   : undefined;
 const script = `${ROOT}tests/net/tailcat.sh`;
 
+// The wall clock steps back on the dev VM (tests/net/names-agent.ts `steadyClock`): the agent's asks scheduled at now.
+steadyClock();
 let cal: OtsCalendar;
 /** Every fetch a node asked of the page, and whether that node was a server. */
 const fetches: { url: string; server: boolean }[] = [];

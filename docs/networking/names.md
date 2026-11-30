@@ -870,7 +870,7 @@ the pretend services of `tests/net/ots-calendar.ts` (`mine(n, time)` puts a bloc
   Lock, lost titles, forks and pasted exports, the dialog's check, Let it go (before the claim is public too, and
   another copy's taken in; cut short, finished by the next pass), New name's choice kept and finished across a reload,
 only compiled services fetched, the asks for a pending proof against N0b's 80 stamps, a
-  claim its calendars lost made again),
+  claim its calendars lost made again; on a steady `Date.now`, `steadyClock`: docs/testing.md "Waiting in tests"),
   `tests/names-room.test.ts` (opt-in `WAARM64_TAILCAT=1`: real servers through the rig's derper, a renewal finished
   with the page closed, a fork settled, a lost name), `tests/names-browser.test.ts` (Chromium: the worker, IndexedDB,
   routes, an export into another profile), `tests/names-page.test.ts` (the words, the dialog's outcomes, a domain

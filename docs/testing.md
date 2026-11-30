@@ -1098,6 +1098,15 @@ action waits for the action's own end (`tests/page-demos-tour.test.ts`: the page
 module put on `window` first), not a settle. `page.waitForFunction` with an `async` predicate passes at once: the
 promise it returns is truthy; read a value already on `window` in a plain function.
 
+The wall clock steps back: on the dev VM, lima-guestagent's SyncTime sets it to the host's whenever they differ by
+~100 ms, about once a minute, ~110 ms back each time (`journalctl | grep SyncTime`). A test that schedules at
+`Date.now()` and acts once that isn't in the future (the names agent on the tests' `retryMs` 0: a pending proof's first
+ask at its stamp's own time) skips the act when a step lands between the two:
+[#344](https://github.com/gbl08ma/waarm64/issues/344)'s claim stayed Reserved after its anchor, once in a
+`scripts/ci.sh` run. The Node files that run the agent make `Date.now` steady first (`steadyClock` in
+`tests/net/names-agent.ts`: the monotonic clock from the wall clock's now); with the steps sped up to every 150 ms
+(a preload over `Date.now`), `tests/names-agent.test.ts` failed 8 runs in 40 before, none in 40 after.
+
 On the page, `loading` isn't live: a test that goes on to check a machine runs (`document.body.dataset.state` read
 once as `booting` or `running`) waits for `booting` or `running` first, not for `loading` too. `tests/page-modal.test.ts`'s
 Start in a new tab read `loading` once in `scripts/ci.sh` ([#329](https://github.com/gbl08ma/waarm64/issues/329)):

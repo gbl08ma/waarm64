@@ -93,3 +93,16 @@ export async function statusOf(backend: NamesBackend, t: TitleRecord): Promise<T
 
 export const DAY = 86400;
 export const nowS = () => Math.floor(Date.now() / 1000);
+
+/**
+ * The process's `Date.now` made steady: the monotonic clock from the wall clock's now, so it never steps back. The agent
+ * on the tests' `retryMs` 0 schedules a pending proof's first ask (and a remake) at the stamp's own `Date.now()` and
+ * asks once that isn't in the future; a wall clock stepped back between the two skips the ask, and a claim the test just
+ * anchored stays Reserved ([#344](https://github.com/gbl08ma/waarm64/issues/344)). The dev VM's clock is stepped back
+ * ~110 ms about once a minute (lima-guestagent's SyncTime). Production waits minutes: a step there delays an ask by its
+ * size. For the Node files that run the agent here (not the page tests' processes: Playwright's own clock).
+ */
+export function steadyClock() {
+  const origin = Date.now() - performance.now();
+  Date.now = () => Math.floor(origin + performance.now());
+}

@@ -17,13 +17,15 @@ import { localBackend, mergeIds, type IdsAnswer, type NamesBackend } from '../we
 import { TsClient, type NamesIds, type TsEvent } from '../web/ts-client.ts';
 import { memoryState } from '../web/app/connection-memory.ts';
 import { subdomainOk } from '../web/app/names-view.ts';
-import { aged, DAY, fakePublish, nowS, point, routeServices, statusOf, TEST_WASM, testAgent, testModule, type Asked } from './net/names-agent.ts';
+import { aged, DAY, fakePublish, nowS, point, routeServices, statusOf, steadyClock, TEST_WASM, testAgent, testModule, type Asked } from './net/names-agent.ts';
 import { startOtsCalendar, type OtsCalendar } from './net/ots-calendar.ts';
 
 const skip = existsSync(TEST_WASM) ? false : 'no target/net/ts-test.wasm (net/ts/build.sh --test-params)';
 const LINK = 'waarm64-room:names%20agent?nostr=ws%3A%2F%2F127.0.0.1%3A9&derp=127.0.0.1%3A9';
 const conn = (identityKey = 'conn-a') => ({ identityKey, link: LINK });
 
+// The wall clock steps back on the dev VM (tests/net/names-agent.ts `steadyClock`): the agent's asks scheduled at now.
+steadyClock();
 let cal: OtsCalendar;
 let asked: Asked;
 let restore = () => {};
@@ -754,7 +756,7 @@ test('the next renewal is made ahead: a visit that finds one due only stamps it 
   await aged(cal, v1.agent, conn(), 'ahead', nowS() - 10 * DAY);
   let [t] = await store.titles();
   let st = await statusOf(v1.backend, t);
-  assert.equal((await v1.agent.titles())[0].state, 'active');
+  assert.equal((await v1.agent.titles())[0].state, 'active', `${log.join('\n')}\n${JSON.stringify({ collect: t.collect, now: Date.now(), entries: st.entries })}`);
   assert.equal(st.entries.length, 1, 'nothing stamped: not due');
   assert.equal(t.ahead?.prev, st.owner?.ids.at(-1), 'made ahead, after the claim');
   // Six days on (16 after the claim): due. The page opens for a visit: it stamps the renewal made ahead (no proof of
