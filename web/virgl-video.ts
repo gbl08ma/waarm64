@@ -761,6 +761,41 @@ function concat(parts: Uint8Array[]) {
 }
 
 /**
+ * `?gpu=videodelay=<ms>`: each picture comes out of `f`'s decoders that much later, in order (an experiment: a decoder
+ * that holds pictures, as a hardware one may, makes the call queue's waits plain: docs/graphics.md "The call queue").
+ */
+export function delayedDecoder(f: DecoderFactory, ms: number): DecoderFactory {
+  return (config, output, error, shape) => {
+    let closed = false;
+    let last: Promise<void> = Promise.resolve();
+    const d = f(
+      config,
+      (ts, p) => {
+        const at = performance.now() + ms;
+        last = last
+          .then(() => new Promise<void>((r) => setTimeout(r, Math.max(0, at - performance.now()))))
+          .then(() => {
+            if (!closed) output(ts, p);
+          });
+      },
+      error,
+      shape,
+    );
+    return {
+      decode: (data, key, timestamp) => d.decode(data, key, timestamp),
+      flush: async () => {
+        await d.flush();
+        await last;
+      },
+      close: () => {
+        closed = true;
+        d.close();
+      },
+    };
+  };
+}
+
+/**
  * Decoders from WebCodecs (the GPU worker's): `optimizeForLatency`, in hardware for the profiles `probeVideo` found
  * there (else in software, so the H.264 stream matches the decoder: `buildSps`). Each frame's visible rectangle is
  * copied out (`copyTo`, exact) in the shape of the planes it goes into (`copyPicture`).

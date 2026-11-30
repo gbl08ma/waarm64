@@ -722,3 +722,27 @@ Dev tools: `bench/gpu/ab-mac.sh`'s `GPU_<arm>` (an arm's `?gpu=`), `bench/gpu/gu
 
 CI at this loop's commit, on the dev VM: scripts/ci.sh (732 s), ci-graphics.sh (319 s) and ci-debian.sh (263 s), all
 passed.
+
+## FIX loop 43: the "one frame back" in the guest's Chromium was the screencast's order (2026-11-30)
+
+`bench/gpu/chromium-flicker.ts` on the dev VM (SwiftShader, Chromium 155.0.8059.84 headless; the desktop image's
+Chromium 156.0.8078.79, Mesa 26.3.1, sway 1.12; `target/arch/desktop-new.qcow2`: the older desktop image's Chromium
+no longer starts, libsimdutf.so.36), PHASE_S 120-400 s. `?gpu=videodelay=40` holds every decoded picture 40 ms (the
+2026-10-22 experiment's slowed decoder, now a knob). JSON in `bench/gpu/results/2026-11-30-chromium-flicker/`.
+
+| Run | Counter frames | Back (event order) | Back (capture order) | Reordered | Page's own read: changes, back |
+|---|---|---|---|---|---|
+| base3 (120 s) | 5,141 | 0 | – | – | – |
+| slow1 (120 s, delay 40) | 5,544 | 2 (1) | – | – | – |
+| slow3 (400 s, delay 40) | 13,884 | 2 (1) | – | – | – |
+| slow4 (400 s, delay 40) | 13,813 | 1 (1) | 0 (the 1 out of timestamp order) | – | 11,079, 0 |
+| fixed-slow1 (400 s, delay 40) | 18,290 | – | 0 | 5 | 13,589, 0 |
+| fixed-normal1 (400 s) | 17,778 | – | 0 | 1 | 13,342, 0 |
+
+In slow3 and slow4 the GPU worker also read row A back from every present and from the scanout resource at every
+scanout call (a diagnostic, removed): never a step back. slow4's step back was a screencast frame delivered after a
+later one: `3676@.1688 3675@.1595` (A@capture timestamp). A plain page (no emulator, 16 grays stepped per animation
+frame, 120 s) gives the same: 0 of 3,600 frames out of order idle, 39 of 7,198 with seven busy workers, every step back
+one of them (#341). The detector now sorts by `metadata.timestamp`. Two plants didn't make steps back this setup sees:
+the call queue's cross-context rule taken out (with the delay: 0 in 6,549; the guest's Chromium 156 no longer lets the
+old hazard show here) and every 300th present drawing the other sway buffer (it already holds the next frame by then).

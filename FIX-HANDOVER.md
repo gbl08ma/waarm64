@@ -70,11 +70,11 @@ quoted exactly).
 
 ## State (2026-11-30)
 
-Loops 1-42 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332, #273, #154, #268, #337, #338, #299, #339, #145, #146, #147, #150, #164;
+Loops 1-43 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332, #273, #154, #268, #337, #338, #299, #339, #145, #146, #147, #150, #164, #41;
 loops 8, 11, 14, 16-23, 25, 26, 28-33, 36, 37, 39 and 41 fixed review findings): each loop's commit and its issue's comment hold the detail. Review
 branches with rows left below (deleted when their rows are done): `review/resume-snapcopy-x11`,
 `review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
-ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 45. Next: loop 43, row 1.
+ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 45. Next: loop 44, row 1.
 
 ## The queue (the first is next)
 
@@ -82,10 +82,8 @@ Ordered: the flakes (the ones `ci.sh` hits first), then the bugs by the user's p
 area so that rows of one area share a CI topic script and can share a push tier. Rows on one line are one loop
 (small, same code). Each row names its issues only: their text is on GitHub.
 
-**Flakes**: none queued.
-
-**Bugs, Medium**
-1. #41 Chromium in the guest stepping back one frame on 3D (SwiftShader first; the Mac's GPU if it needs one).
+**Flakes**
+1. #342 spin.test.ts: the first shape's timer 9 ms late again under the plain JIT (ci.sh's spin step; #328's place).
 
 **Bugs, Low: the tests**
 2. `tests/page-intro.test.ts` past the smoke set's 20 s (~90 s with loop 39's path test): split it or move its slow cases to heavy.
@@ -128,4 +126,4 @@ area so that rows of one area share a CI topic script and can share a push tier.
 29. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
 
 **Not queued** (the kickoff's scope): the `vulkan` issues (VK4), `needs-human` and `upstream` ones (#35, #40, #42,
-#45, #47, #50, #172, #234, #303–#313, #321, #322), the cloud-only #36 and #280, Firefox's #168, and #320 (test-only machines: its follow-up is on the issue, for triage).
+#45, #47, #50, #172, #234, #303–#313, #321, #322, #341), the cloud-only #36 and #280, Firefox's #168, and #320 (test-only machines: its follow-up is on the issue, for triage).

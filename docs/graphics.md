@@ -95,7 +95,8 @@ gfxstream driver is Vulkan only.
 - **The switches:** the Machine menu's Graphics (3D or 2D, a restart applies it); on the query, `?gpu=2d`, `virgl`,
   `virgl-null` (the null renderer: streams walked and counted, nothing drawn, fences at once), `nopace` and `q<N>`
   (the flush pacing and the queue size, for measurements), `novideo`, `swvideo`, `waitattached` (the call queue's old,
-  coarser wait: a context waits while it has any pending picture's plane attached; A/B), `debug` (the renderer's trace),
+  coarser wait: a context waits while it has any pending picture's plane attached; A/B), `videodelay=<ms>` (each
+  decoded picture comes out that much later: the call queue's waits made plain), `debug` (the renderer's trace),
   `checkprograms` (every part of a draw's program key read again at each draw, a stale kept one refusing the draw),
   `noattachcache` and `nodrawcache` (every framebuffer attachment, vertex array and uniform set again at each use: "The
   renderer") and `capture` (devices.md "Captures"), comma-separated; `?displaystats` turns on the display's counters (commands by
@@ -425,8 +426,13 @@ regions of the window from different frames, flickering between later and earlie
 YouTube in the guest's Chromium; Firefox waits on its fences before handing sway a frame, so it never showed it).
 `bench/gpu/chromium-flicker.ts` (a frame counter read through Chromium's screencast) counted 20–22 frames stepping back
 in 30 s with the decoder slowed to ~50 ms a picture under the old rule, 0–1 under this one; the page's frame rate
-didn't move (JSON in `bench/gpu/results/2026-10-22-chromium-flicker/`). A single one-frame step back now and then is
-still seen ([#41](https://github.com/gbl08ma/waarm64/issues/41)).
+didn't move (JSON in `bench/gpu/results/2026-10-22-chromium-flicker/`). **The single one-frame steps back still counted
+after it weren't on the screen** ([#41](https://github.com/gbl08ma/waarm64/issues/41)): under load headless Chromium's
+screencast delivers some frames out of their capture order ([#341](https://github.com/gbl08ma/waarm64/issues/341),
+reproduced on a plain page), and each such frame read in event order looked like a step back. The GPU worker's every
+present read back and the page's own read of the canvas at each animation frame never stepped back in the same runs;
+the tool now takes the frames by their capture timestamp (`reordered` counts the others) and reads the canvas itself
+too (`pageBack`). `?gpu=videodelay=<ms>` delays every decoded picture, as the old experiment did by hand.
 
 ## The renderer
 

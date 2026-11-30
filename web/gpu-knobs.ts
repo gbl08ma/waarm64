@@ -23,6 +23,8 @@ export type GpuWorkerKnobs = {
   video?: boolean;
   /** `?gpu=swvideo`: every codec decoded in software, H.264 offered (experiments on a host with hardware decoders). */
   softwareVideo?: boolean;
+  /** `?gpu=videodelay=<ms>`: each decoded picture comes out that much later (web/virgl-video.ts `delayedDecoder`; the call queue's experiments). */
+  videoDelayMs?: number;
   /** `?gpu=waitattached`: a submit waits while its context has any pending picture's plane attached, not only one it can touch (web/virgl-renderer.ts `submitTouches`; A/B). */
   waitAttached?: boolean;
   /** `?gpu=vkbitmap`, `vkcanvas` or `vkreadback`: how Vulkan's frames reach virgl (web/venus-share.ts), that way only, instead of the probe's choice and the check's fallbacks. */
@@ -100,6 +102,7 @@ export function parseGpuKnobs(query: URLSearchParams, shaderMiB?: number): GpuWo
     probe: query.has('avprobe'),
     video: !list.includes('novideo'),
     softwareVideo: list.includes('swvideo'),
+    videoDelayMs: knobNumber('videodelay='),
     waitAttached: list.includes('waitattached'),
     vkShare: (['readback', 'canvas', 'bitmap'] as const).find((w) => list.includes(`vk${w}`)),
     vkBreak: knobs('vkbreak=') as ShareMode[],

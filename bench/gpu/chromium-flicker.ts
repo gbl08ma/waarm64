@@ -3,7 +3,10 @@
 // the host through waarm64-va) beside a frame counter drawn as two rows of 16 black or white blocks: row A the frame's
 // number, row B the number over 16 (a region damaged once every 16 frames). The host watches the screen through
 // Chromium's screencast and counts, over PHASE_S seconds, the frames where A went back (an older frame shown) and those
-// where B isn't A over 16 (two regions of one frame from different times: what a lost partial redraw leaves).
+// where B isn't A over 16 (two regions of one frame from different times: what a lost partial redraw leaves). The
+// screencast's frames are taken in the order of their capture (`metadata.timestamp`): under load headless Chromium
+// delivers some out of it, and each looked like a frame stepping back (#41; `reordered` counts them). The page also
+// reads row A itself at each of its animation frames (`#screen`, the canvas the GPU worker draws: `pageBack`).
 //   node bench/gpu/chromium-flicker.ts <image.qcow2> [outdir]
 // VIRGL_GPU the page's `?gpu=` (default `virgl`); CR_FLAGS more flags for the guest's Chromium (e.g.
 // `--ui-disable-partial-swap`); WARM_S seconds after the counter first shows (20), PHASE_S the phase (30); VIDEO the
@@ -79,13 +82,39 @@ const read = (jpeg: string) => decoder.evaluate(async ([b64, pts, n]) => {
   return { a, b, clean };
 }, [jpeg, points, BLOCKS] as const) as Promise<Read>;
 
+// The page's own look at the screen (`#screen`, the GPU worker's canvas placeholder): row A read at each of the page's
+// animation frames, what the compositor would show, against the screencast's (which may differ: a host-side cause).
+const probe = () => page.evaluate(([gw, row, n]) => {
+  const w = window as unknown as { __flick?: { on: boolean; seen: [number, number][] } };
+  const st = (w.__flick = { on: true, seen: [] as [number, number][] });
+  const c = new OffscreenCanvas(gw, 1).getContext('2d', { willReadFrequently: true })!;
+  const tick = () => {
+    if (!st.on) return;
+    const src = document.querySelector('#screen') as HTMLCanvasElement | null;
+    if (src && src.width === gw) {
+      c.drawImage(src, 0, row + 32, gw, 1, 0, 0, gw, 1);
+      const d = c.getImageData(0, 0, gw, 1).data;
+      let a = 0, clean = true;
+      for (let k = 0; k < n; k++) {
+        const x = 20 + 80 * k + 32, l = (d[x * 4] + d[x * 4 + 1] + d[x * 4 + 2]) / 3;
+        if (l > 60 && l < 195) clean = false;
+        a = (a << 1) | (l >= 128 ? 1 : 0);
+      }
+      if (clean && (!st.seen.length || st.seen.at(-1)![1] !== a)) st.seen.push([performance.now(), a]);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}, [GW, ROW_A, BLOCKS] as const);
+const probed = () => page.evaluate(() => { const w = window as unknown as { __flick: { on: boolean; seen: [number, number][] } }; w.__flick.on = false; return w.__flick.seen; });
+
 const cdp = await page.context().newCDPSession(page);
-const frames: { t: number; r: Read }[] = [];
+const frames: { t: number; ts?: number; r: Read }[] = [];
 let decoding = Promise.resolve();
-cdp.on('Page.screencastFrame', (f: { data: string; sessionId: number }) => {
+cdp.on('Page.screencastFrame', (f: { data: string; sessionId: number; metadata?: { timestamp?: number } }) => {
   void cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
-  const t = Date.now();
-  decoding = decoding.then(async () => { frames.push({ t, r: await read(f.data) }); });
+  const t = Date.now(), ts = f.metadata?.timestamp;
+  decoding = decoding.then(async () => { frames.push({ t, ts, r: await read(f.data) }); });
 });
 const vp = page.viewportSize()!;
 await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: vp.width, maxHeight: vp.height, everyNthFrame: 1 });
@@ -95,8 +124,9 @@ for (;;) {
   await page.waitForTimeout(2000);
   const last = frames.slice(-5);
   if (last.length === 5 && last.every((f) => f.r.clean) && last[4].r.a !== last[0].r.a) break;
-  if (Date.now() - t0 > 600_000) {
+  if (Date.now() - t0 > 180_000) {
     await page.screenshot({ path: `${out}/start-timeout.png` });
+    log('chromium.log', await run('tail -20 /tmp/chromium.log'));
     throw new Error(`the counter never showed (${out}/start-timeout.png)`);
   }
 }
@@ -105,29 +135,47 @@ log('chromium up', results.startS, 's');
 await page.waitForTimeout(WARM_S * 1000);
 await s.display();
 frames.length = 0;
+await probe();
 await page.waitForTimeout(PHASE_S * 1000);
+const pageSeen = await probed();
 await decoding;
 const d = await s.display();
 await page.screenshot({ path: `${out}/screen.png` });
 await cdp.send('Page.stopScreencast');
 
 // Back: A less than the most A shown so far (mod 2^16, within half the range). Split: B isn't A over 16.
-const seen = frames.filter((f) => f.r.clean);
+// In capture order (a stable sort: frames without a timestamp keep their place).
+let reordered = 0;
+for (let k = 1; k < frames.length; k++) if ((frames[k].ts ?? Infinity) < (frames[k - 1].ts ?? -Infinity)) reordered++;
+const seen = frames.filter((f) => f.r.clean).sort((x, y) => (x.ts ?? 0) - (y.ts ?? 0));
 let back = 0, split = 0, maxBack = 0, top = seen[0]?.r.a ?? 0;
 const examples: string[] = [];
-for (const { r } of seen) {
+for (const [k, { r }] of seen.entries()) {
   const behind = (top - r.a) & 0xffff;
   if (behind > 0 && behind < 0x8000) {
     back++;
     maxBack = Math.max(maxBack, behind);
-    if (examples.length < 10) examples.push(`back ${behind}: A ${r.a} after ${top}`);
+    // The frames around it: A, and each frame's capture timestamp (s).
+    const around = seen.slice(Math.max(0, k - 3), k + 3).map((f) => `${f.r.a}@${f.ts?.toFixed(4)}`).join(' ');
+    if (examples.length < 10) examples.push(`back ${behind}: A ${r.a} after ${top} (${around})`);
   } else top = r.a;
   if (r.b !== r.a >> 4) {
     split++;
     if (examples.length < 10) examples.push(`split: A ${r.a} (over 16: ${r.a >> 4}), B ${r.b}`);
   }
 }
+// The page's look: the same count over the values it saw change.
+let pageBack = 0, pageTop = pageSeen[0]?.[1] ?? 0;
+const pageExamples: string[] = [];
+for (const [k, [, a]] of pageSeen.entries()) {
+  const behind = (pageTop - a) & 0xffff;
+  if (behind > 0 && behind < 0x8000) {
+    pageBack++;
+    if (pageExamples.length < 10) pageExamples.push(`back ${behind}: A ${a} after ${pageTop} (${pageSeen.slice(Math.max(0, k - 3), k + 3).map(([t, v]) => `${v}@${t.toFixed(1)}`).join(' ')})`);
+  } else pageTop = a;
+}
+Object.assign(results, { reordered, pageSeen: pageSeen.length, pageBack, pageExamples });
 Object.assign(results, { frames: frames.length, clean: seen.length, counted: seen.length ? ((seen.at(-1)!.r.a - seen[0].r.a) & 0xffff) : 0, back, maxBack, split, examples, display: d, log: await run('grep -i -c -E "error|fail" /tmp/chromium.log') });
-log(JSON.stringify({ frames: results.frames, clean: seen.length, counted: results.counted, back, maxBack, split, video: d.renderer?.video }));
+log(JSON.stringify({ frames: results.frames, clean: seen.length, counted: results.counted, back, maxBack, split, reordered, pageSeen: pageSeen.length, pageBack, video: d.renderer?.video }));
 writeFileSync(`${out}/results.json`, JSON.stringify({ ...results, warnings: Object.fromEntries(s.warnings) }, null, 1));
 await s.close();

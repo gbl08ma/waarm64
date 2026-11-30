@@ -7,7 +7,7 @@ import { decodeCaps } from '../web/virgl.ts';
 import { capsBacked, capsFromGl, withVideo } from '../web/virgl-caps.ts';
 import { CallQueue, type WorkerCall } from '../web/virgl-host.ts';
 import { VirglRenderer } from '../web/virgl-renderer.ts';
-import { decodeVideoCaps, encodeVideoCaps, FORMAT_NV12, fillEdges, padPlane, PROFILE, probeVideo, VideoContext, videoStats, type DecodedPicture, type DecoderConfig, type DecoderFactory, type PictureShape, type VideoStats } from '../web/virgl-video.ts';
+import { decodeVideoCaps, delayedDecoder, encodeVideoCaps, FORMAT_NV12, fillEdges, padPlane, PROFILE, probeVideo, VideoContext, videoStats, type DecodedPicture, type DecoderConfig, type DecoderFactory, type PictureShape, type VideoStats } from '../web/virgl-video.ts';
 import { mockGl } from './virgl-mock-gl.ts';
 
 const H264 = { profile: PROFILE.AVC_HIGH, maxLevel: 51, maxWidth: 4096, maxHeight: 2304 };
@@ -559,6 +559,23 @@ const pendingOf = (pending: Set<number>, attached: Map<number, Set<number>>) => 
   res: (id: number) => pending.has(id),
   shared: (a: number, b: number) => [...attached.get(a) ?? []].some((r) => attached.get(b)?.has(r)),
   holds: (ctx: number, res: number) => !!attached.get(ctx)?.has(res),
+});
+
+test('delayedDecoder (?gpu=videodelay=): pictures come out later, in order; flush waits for them; none after close', async () => {
+  const inner: DecoderFactory = (_c, output) => ({ decode: (_d, _k, ts) => output(ts, {} as DecodedPicture), flush: async () => {}, close: () => {} });
+  const got: number[] = [];
+  const d = delayedDecoder(inner, 30)({ codec: 'vp09', hardware: false, width: 16, height: 16 }, (ts) => void got.push(ts), () => {});
+  const t0 = performance.now();
+  d.decode(new Uint8Array(1), true, 1);
+  d.decode(new Uint8Array(1), false, 2);
+  assert.deepEqual(got, [], 'nothing at once');
+  await d.flush();
+  assert.deepEqual(got, [1, 2]);
+  assert.ok(performance.now() - t0 >= 29, 'out after the delay');
+  d.decode(new Uint8Array(1), false, 3);
+  d.close();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(got, [1, 2], 'a picture due after close is dropped');
 });
 
 test('CallQueue: a call waits only if it could see a pending picture; the rest runs, in order', () => {

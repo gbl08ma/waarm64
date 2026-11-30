@@ -30,7 +30,7 @@ import { VirglRenderer } from './virgl-renderer.ts';
 import type { GpuWorkerKnobs } from './gpu-knobs.ts';
 import { MsgError, toWire } from './msg.ts';
 import { flashProbe, glInfo, Screen } from './virgl-screen.ts';
-import { probeVideo, profileName, webCodecsDecoder } from './virgl-video.ts';
+import { delayedDecoder, probeVideo, profileName, webCodecsDecoder } from './virgl-video.ts';
 import { venusPipelines, type FromGpuWorker, type ToGpuWorker, type VulkanReport } from './gpu-messages.ts';
 
 let ram: Uint8Array[] = [];
@@ -107,7 +107,10 @@ self.onmessage = async (e: MessageEvent<ToGpuWorker>) => {
           }
         }
       : undefined,
-    video: decoders && { decoders: webCodecsDecoder, hardware: decoders.hardware },
+    video: decoders && {
+      decoders: knobs.videoDelayMs ? delayedDecoder(webCodecsDecoder, knobs.videoDelayMs) : webCodecsDecoder,
+      hardware: decoders.hardware,
+    },
     checkPrograms: knobs.checkPrograms,
     noAttachCache: knobs.noAttachCache,
     noDrawCache: knobs.noDrawCache,

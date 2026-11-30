@@ -15,7 +15,7 @@ function oldGpuInit(params: URLSearchParams, shaderMiB?: number) {
   const knobList = (prefix: string) => knobs(prefix).flatMap((k) => k.split(/[+ ]/)).filter(Boolean);
   return {
     stats: params.has('displaystats'), debug: gpuKnobs.includes('debug'), checkPrograms: gpuKnobs.includes('checkprograms'), noAttachCache: gpuKnobs.includes('noattachcache'), noDrawCache: gpuKnobs.includes('nodrawcache'), probe: params.has('avprobe'), video: !gpuKnobs.includes('novideo'),
-    softwareVideo: gpuKnobs.includes('swvideo'), waitAttached: gpuKnobs.includes('waitattached'),
+    softwareVideo: gpuKnobs.includes('swvideo'), videoDelayMs: knobNumber('videodelay='), waitAttached: gpuKnobs.includes('waitattached'), // videoDelayMs added with the knob (docs/graphics.md "The call queue")
     vkShare: (['readback', 'canvas', 'bitmap'] as const).find((w) => gpuKnobs.includes(`vk${w}`)), vkBreak: knobs('vkbreak='), vkVendor: knob('vkvendor='),
     vkPoll: gpuKnobs.includes('vkpoll=timeout') ? 'timeout' : gpuKnobs.includes('vkpoll=pump') ? 'pump' : undefined,
     vkSyncPipelines: gpuKnobs.includes('vkpipelines=sync'), vkPipeDelayMs: knobNumber('vkpipedelay='), vkNoCache: gpuKnobs.includes('vkcache=off'),
@@ -55,7 +55,7 @@ function oldWorker(query: URLSearchParams) {
 
 const QUERIES = [
   '', 'gpu=', 'gpu=,', 'gpu=2d', 'gpu=2d,canvas2d', 'gpu=2d,gl2d', 'gpu=canvas2d', 'gpu=nopace', 'gpu=nopace,q4', 'gpu=pace60', 'gpu=virgl-null,pace90,q32', 'gpu=q32', 'gpu=virgl', 'gpu=virgl-null',
-  'gpu=virgl-null,capture', 'gpu=virgl,debug', 'gpu=virgl,video', 'gpu=virgl,novideo,swvideo,waitattached', 'gpu=vulkan', 'gpu=vulkan,nowatch',
+  'gpu=virgl-null,capture', 'gpu=virgl,debug', 'gpu=virgl,video', 'gpu=virgl,novideo,swvideo,waitattached', 'gpu=virgl,videodelay=40', 'gpu=vulkan', 'gpu=vulkan,nowatch',
   'gpu=virgl,vulkan,vkbitmap', 'gpu=vkcanvas', 'gpu=vkreadback', 'gpu=vkbreak=bitmap,vkbreak=canvas', 'gpu=vkvendor=nvidia', 'gpu=vkpoll=timeout',
   'gpu=vkpoll=pump', 'gpu=vkpipelines=sync', 'gpu=vkpipedelay=200', 'gpu=vkcache=off', 'gpu=vkimport=rewrite', 'gpu=vkpremake=on', 'gpu=vkqueues=2',
   'gpu=vknudge=0', 'gpu=vkgputime', 'gpu=vktick=3', 'gpu=vkidle=40', 'gpu=vkhold=float32-filterable,vkhold=bgra8unorm-storage', 'gpu=vkformats=held',
