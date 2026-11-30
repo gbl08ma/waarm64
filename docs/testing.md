@@ -1161,8 +1161,15 @@ harness pages start from it with `restore=` (~1 s; the guest gets a newline to s
 Parallel test files wait for one maker (a lock directory beside the file). `WAARM64_DEBIAN_FIXTURES=0` boots instead.
 
 **A command on the serial console** (`tests/serial-console.ts` `run`) is sent with its end line typed ahead
-(`stty -echo; echo __BEGIN$((40+2))__; cmd`, then `echo __END$((40+2))__`) and answers what came between the markers,
-less the shell's prompt for the end line (`commandOutput`, `tests/serial-console.test.ts`). `stty -echo` keeps the
+(`stty -echo; echo __BEGIN$((n-1+1))__; ( cmd` and `) </dev/null`, then `echo __END$((n-1+1))__`) and answers what came
+between its markers, less the shell's prompt for the end line (`commandOutput`). Each call's `n` is its own, so a
+late end marker of an earlier command (one whose `run` timed out while it ran on) isn't taken for this one's; the
+subshell's stdin is /dev/null, so a command that reads stdin (`head`, `read`, `ssh` without `-n`) can't take the end
+line and leave `run` waiting out its timeout; and the subshell isn't interactive, so a job started with `&` puts no
+`[1] <pid>` or `[1]+ Done` in the answer. So `cd` and variables don't carry from one `run` to the next, a job that
+stays (a server) is started detached with its output redirected (what it writes later lands in a later answer), and a
+command must be whole (an unbalanced quote takes the end line in). `tests/serial-console.test.ts` runs `run` against an
+interactive bash in a pty (`script`), as the guest's console has one. `stty -echo` keeps the
 terminal from echoing the end line while the command runs, which put it among the output under load; it also stops
 readline echoing it, so the prompt alone ends the console there, and a command that printed nothing must give '' rather
 than the prompt (#287: the tailcat upload's answer read as the line after it). `loginRoot` sets `dmesg -n 1`: a

@@ -19,31 +19,44 @@ export async function shows(page: Page, re: RegExp, ms: number, from = 0, contex
   }
 }
 
+// Each call's markers are its own (a module's base, random, and a count), so an end marker an earlier command printed
+// late (one whose `run` timed out while it ran on) is never taken for this one's.
+const MARKER_BASE = 100_000 + Math.floor(Math.random() * 800_000);
+let calls = 0;
+
 /**
- * Runs a shell command on the serial console; resolves with its output. The markers are built by
- * the shell (`$((40+2))`), so the echoed command line never matches them, only what ran (bash
- * echoes the second line after the first has run, so the output can't be cut by the echo). That
- * echo, the prompt and `echo __END$((40+2))__` after the output, isn't the output: it's cut off, so a
- * command that prints nothing gives '' (it used to give the prompt's line, which a wait for a
- * non-empty answer took for one: tests/net-tailcat.test.ts's lease under load).
+ * Runs a shell command on the serial console; resolves with its output. The markers are built by the shell
+ * (`$((n-1+1))`), so the echoed command line never matches them, only what ran (bash echoes the end line after the
+ * command has run, so the output can't be cut by the echo). That echo, the prompt and the end line after the output,
+ * isn't the output: it's cut off, so a command that prints nothing gives '' (it used to give the prompt's line, which a
+ * wait for a non-empty answer took for one: tests/net-tailcat.test.ts's lease under load).
+ *
+ * The command runs in a subshell with its stdin from /dev/null: a command that reads stdin (`head`, `read`, `ssh`
+ * without `-n`) would otherwise read the end line typed ahead, and `run` waited out its timeout; and the subshell isn't
+ * interactive, so a job it starts with `&` prints no `[1] <pid>` or `[1]+ Done` into the answer. So `cd` and variables
+ * don't carry to the next `run`. A job left running past the command still writes to the console; start one that
+ * stays (a server) detached, its output redirected. `cmd` must be whole: an unbalanced quote takes the end line in.
  */
 export async function run(page: Page, cmd: string, ms = 60_000, context?: () => Promise<string>) {
+  const n = MARKER_BASE + ++calls;
   const from = (await output(page)).length;
   // `stty -echo` first: the end line typed ahead arrives while the command runs, when the terminal (not readline) would
   // echo what comes in, so a slow guest put part of it among the output ("D$((40+2))__", seen under ci-net.sh's load);
-  // readline still echoes each line it reads.
-  await page.evaluate((c) => (window as never as { harness: { send(s: string): void } }).harness.send(c), `stty -echo 2>/dev/null; echo __BEGIN$((40+2))__; ${cmd}\necho __END$((40+2))__\n`);
-  await shows(page, /__END42__\r?\n/, ms, from, context);
+  // readline doesn't echo the lines it reads then either (`commandOutput`).
+  const marker = (what: string) => `echo __${what}$((${n - 1}+1))__`;
+  await page.evaluate((c) => (window as never as { harness: { send(s: string): void } }).harness.send(c), `stty -echo 2>/dev/null; ${marker('BEGIN')}; ( ${cmd}\n) </dev/null\n${marker('END')}\n`);
+  await shows(page, new RegExp(`__BEGIN${n}__\\r?\\n[\\s\\S]*__END${n}__\\r?\\n`), ms, from, context);
   const out = (await output(page)).slice(from).replace(/\r/g, '').replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
-  return commandOutput(out.slice(out.lastIndexOf('__BEGIN42__\n') + 12, out.lastIndexOf('__END42__')));
+  const begin = out.indexOf(`__BEGIN${n}__\n`) + `__BEGIN${n}__\n`.length;
+  return commandOutput(out.slice(begin, out.indexOf(`__END${n}__`, begin)));
 }
 
-const END_ECHO = 'echo __END$((40+2))__';
+const END_ECHO = 'echo __END$((';
 /**
  * What `run`'s command printed, from what the console showed between its markers: without the shell's prompt for the
  * end line that follows it, on a line of its own or after output that didn't end its line. With `stty -echo` readline
  * doesn't echo that line, so the prompt ends the last line (`root@localhost:~# ` and the newline readline writes when
- * it reads it); a shell that echoes puts `echo __END$((40+2))__` after the prompt. Left in, the prompt was a command's
+ * it reads it); a shell that echoes puts `echo __END$((n-1+1))__` after the prompt. Left in, the prompt was a command's
  * answer when it printed nothing.
  */
 export function commandOutput(between: string): string {

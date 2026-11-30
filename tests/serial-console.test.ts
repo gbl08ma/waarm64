@@ -1,7 +1,12 @@
 // What `run` (tests/serial-console.ts) takes for a command's output, from consoles as Debian's shell writes them.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { commandOutput } from './serial-console.ts';
+import type { Page } from 'playwright-core';
+import { commandOutput, run, shows } from './serial-console.ts';
 
 const P = 'root@localhost:~# ';
 
@@ -13,10 +18,72 @@ test("a command's output is what it printed, without the prompt for the end line
   assert.equal(commandOutput(`no newline${P}\n`), 'no newline');
   assert.equal(commandOutput(`a\nb\nroot@localhost:/tmp# \n`), 'a\nb\n');
   // A shell that echoes: the end line after the prompt.
-  assert.equal(commandOutput(`${P}echo __END$((40+2))__\n`), '');
-  assert.equal(commandOutput(`2097152 abc\n${P}echo __END$((40+2))__\n`), '2097152 abc\n');
-  assert.equal(commandOutput(`no newline${P}echo __END$((40+2))__\n`), 'no newline');
+  assert.equal(commandOutput(`${P}echo __END$((123455+1))__\n`), '');
+  assert.equal(commandOutput(`2097152 abc\n${P}echo __END$((123455+1))__\n`), '2097152 abc\n');
+  assert.equal(commandOutput(`no newline${P}echo __END$((123455+1))__\n`), 'no newline');
   // Output that only looks like a prompt mid-way stays.
   assert.equal(commandOutput(`${P}\nafter\n`), `${P}\nafter\n`);
   assert.equal(commandOutput(''), '');
+});
+
+// `run` against a real interactive bash in a pty (`script`), as the guest's serial console runs one: what a stale end
+// marker, a command reading stdin and a background job do to an answer.
+type Shell = { page: Page; end(): Promise<void> };
+async function shell(): Promise<Shell> {
+  const dir = mkdtempSync(join(tmpdir(), 'serial-console-'));
+  writeFileSync(join(dir, 'rc'), "PS1='root@localhost:~# '; PS2='> '\n");
+  const sh = spawn('script', ['-qfec', `bash --noprofile --rcfile ${dir}/rc -i`, '/dev/null'], { env: { PATH: process.env.PATH, TERM: 'dumb', HOME: dir } });
+  let out = '';
+  sh.stdout.on('data', (d: Buffer) => (out += d.toString()));
+  const harness = { output: () => out, error: () => undefined, send: (s: string) => sh.stdin.write(s) };
+  const page = {
+    evaluate: async (f: string | ((a: unknown) => unknown), arg?: unknown) => {
+      if (typeof f === 'string') return f === 'window.harness.output()' ? harness.output() : undefined;
+      (globalThis as { window?: unknown }).window = { harness };
+      return f(arg);
+    },
+    waitForTimeout: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+  } as unknown as Page;
+  await shows(page, /root@localhost:~# $/, 10_000);
+  return {
+    page,
+    end: async () => {
+      // The shell's end of input ends it (and `script`) at once; a SIGTERM keeps `script` up for 2 s.
+      const exited = new Promise((r) => sh.once('exit', r));
+      sh.stdin.end();
+      const kill = setTimeout(() => sh.kill('SIGKILL'), 5_000);
+      await exited;
+      clearTimeout(kill);
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("an answer is its own command's, not an earlier command's late end", async () => {
+  const s = await shell();
+  try {
+    await assert.rejects(run(s.page, 'sleep 1; echo late', 200), /timed out/);
+    assert.equal(await run(s.page, 'sleep 0.3; echo mine', 10_000), 'mine\n');
+  } finally {
+    await s.end();
+  }
+});
+
+test("a command that reads stdin doesn't take the end line", async () => {
+  const s = await shell();
+  try {
+    assert.equal(await run(s.page, 'head -c 1 >/dev/null; echo ok', 5_000), 'ok\n');
+    assert.equal(await run(s.page, 'read -r x; echo "got [$x]"', 5_000), 'got []\n');
+  } finally {
+    await s.end();
+  }
+});
+
+test("a background job's notices aren't in the answer", async () => {
+  const s = await shell();
+  try {
+    assert.equal(await run(s.page, 'sleep 0.2 & echo started; wait; echo done', 5_000), 'started\ndone\n');
+  } finally {
+    await s.end();
+  }
 });
