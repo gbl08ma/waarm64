@@ -1268,7 +1268,10 @@ Page → worker:
   the overlay) is closed once it's there. The page then terminates the worker and the GPU worker (after 4 s without
   an answer, anyway: `CLOSE_MS`, the devices' 2.5 s to close, and 1.5 s more: `Run.close`, once per run). The page stops a run this way too when it can't go on from the page's side (an uncaught error
   in the machine worker or the GPU worker, a lost WebGL context: `Runner.crash`), and says `crashed`: nothing runs on
-  unseen with the machine's lock and disks; a restart meanwhile waits for that stop.
+  unseen with the machine's lock and disks; a restart meanwhile waits for that stop. A save in progress fails with the
+  crash's error only after the run was said crashed and its stop began: its handler (a Suspend's runs at once) sees a
+  run that ended, so it says nothing of the machine running on, sets no clock and attaches no device again, and the
+  close waits for the worker's stop as long as that stop waits for the save (`SAVE_STOP_MS`, below).
 
 Worker → page:
 - `state {state, error?, note?, problem?}`: `loading` (fetching the wasm, kernel, initrd), `booting`

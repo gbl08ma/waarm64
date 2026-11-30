@@ -140,7 +140,10 @@ export class Run {
     if (end) this.#jobs.delete(id);
     return j?.job;
   }
-  /** Every save in progress fails with `e` (the worker failed, or ended). */
+  /**
+   * Every save in progress fails with `e` (the worker failed, or ended): after `close` began (a crash's stop), whose
+   * wait for the worker's stop counts the saves it waits for.
+   */
   failJobs(e: unknown) {
     for (const { job } of this.#jobs.values()) job.error(e);
     this.#jobs.clear();

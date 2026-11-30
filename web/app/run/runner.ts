@@ -358,13 +358,15 @@ export class Runner {
   /**
    * The run can't go on (its machine worker failed, its GPU worker failed or lost its context): said crashed, and
    * stopped as a stop does (the worker lands its disks if it still can), so the guest doesn't run on unseen holding the
-   * machine's lock and disks. A restart meanwhile waits for that stop (`stop`).
+   * machine's lock and disks. A restart meanwhile waits for that stop (`stop`). The saves in progress fail last: their
+   * handlers (a Suspend's runs at once) see a run that ended, said crashed (none says it runs on, sets its clock or
+   * attaches its devices again), and the run's close has timed its wait for the worker's stop with them (`Run.close`).
    */
   crash(r: Run, error: MsgError) {
     if (!r.live()) return;
-    r.failJobs(error);
     this.d.messages.setState('crashed', error, this.d.later.problems().table.emulator);
     void this.stop();
+    r.failJobs(error);
   }
 
   #stopping: Promise<void> = Promise.resolve(); // the stop under way (a crash's): the next stop waits for it

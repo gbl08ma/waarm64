@@ -4,7 +4,8 @@
 // (review/template-gate-tidy-names finding 6); a second save asked before the first's starts is none
 // (review/sound-renew-overlay-asks finding 4); a Suspend that fails sets the guest's clock as a snapshot's resume does
 // (finding 3); a save that fails after the machine stopped by itself (the guest powered off) doesn't say it runs on
-// (review/console-renew-save-mic finding 2). In Chromium over a made-up run, no guest. ~3 s.
+// (review/console-renew-save-mic finding 2); a crash during a Suspend fails it on a run that ended, whose close waits
+// for the save's stop (review/intro-close-errors findings 1 and 2). In Chromium over a made-up run, no guest. ~3 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -219,6 +220,81 @@ test('a save that fails after the machine stopped by itself says no "still runni
   assert.deepEqual(r.runsOn, [], 'none says the machine runs on');
   assert.deepEqual(r.states, [], "the stopped state's message and actions stay");
   assert.equal(r.synced, 0, 'no clock to set');
+  assert.equal(r.saving, false);
+  await page.close();
+});
+
+test("a crash during a Suspend: the suspend's failure sees a run that ended (no \"still running\", no clock, no devices back), and the run's close waits for the save's stop", { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`);
+  const r = await page.evaluate(async () => {
+    const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
+    const { Runner } = await import('/web/app/run/runner.ts' as string);
+    const { Run, SAVE_STOP_MS } = await import('/web/app/run/run.ts' as string);
+    const { power } = await import('/web/app/areas/power.svelte.ts' as string);
+    const { said: words, t } = await import('/web/i18n.ts' as string);
+    const { MsgError } = await import('/web/msg.ts' as string);
+    const noop = () => undefined;
+    // A machine worker that never says `stopped` (its stop waits for the save: web/app/worker.ts `stop`).
+    const worker = Object.assign(new EventTarget(), { terminated: false, postMessage: noop, terminate: () => void (worker.terminated = true) });
+    const machine: Record<string, unknown> = { name: 'm', stored: { record: { id: 'm1', name: 'm', attachments: [] }, disks: new Map() } };
+    const ch = { serial: new MessageChannel(), display: new MessageChannel(), netLinks: [] };
+    const input = { hold: noop, detach: noop, mouseLock: noop, held: () => false };
+    const run = new Run(machine, { worker, input, ch, usb: { close: noop } });
+    machine.run = run;
+    const said = { states: [] as string[], notes: [] as string[][], synced: 0, plugged: [] as boolean[] };
+    const messages = {
+      stateText: noop,
+      notify: (m: unknown) => said.notes.push(words(m).details),
+      setState: (s: string) => said.states.push(s),
+    };
+    const agent = { syncClock: () => void said.synced++, dropCaches: async () => undefined, owesRenew: () => false, end: noop };
+    const actions = new SnapshotActions({
+      machine,
+      messages,
+      agent,
+      refusal: async () => undefined,
+      askBytes: async () => 0,
+      emptyPorts: async () => ['stick'],
+      plugBack: async (r: { live(): boolean }) => void said.plugged.push(r.live()),
+    });
+    const runner = new Runner({
+      machine,
+      messages,
+      agent,
+      alive: { clear: noop },
+      audio: { detach: noop },
+      folders: { end: noop },
+      later: { problems: () => ({ table: { emulator: [] } }) },
+    });
+    power.state = 'running';
+    power.switching = power.saving = false;
+    await actions.suspend();
+    // The GPU worker fails during the save: the run crashes. The close's timer is what it waits for the worker's stop.
+    const delays: number[] = [];
+    const set = window.setTimeout;
+    window.setTimeout = ((f: () => void, ms?: number) => (delays.push(ms ?? 0), set(f, ms))) as typeof setTimeout;
+    runner.crash(run, new MsgError('display:runner.gpuWorkerFailed'));
+    window.setTimeout = set;
+    await new Promise((resolve) => set(resolve, 10));
+    ch.serial.port1.close();
+    ch.display.port1.close();
+    const runsOn = t('machine:snapshot-actions.runsOn');
+    return {
+      ...said,
+      runsOn: said.notes.flat().filter((l) => l === runsOn).length,
+      waitsForSave: delays.some((ms) => ms >= SAVE_STOP_MS),
+      terminated: worker.terminated,
+      saving: power.saving,
+    };
+  });
+  // No "still running", the crash's state and actions stay, no clock set and no device attached again on the ended run;
+  // its close waits as long as the save its worker's stop waits for.
+  assert.deepEqual(
+    { runsOn: r.runsOn, states: r.states, synced: r.synced, pluggedLive: r.plugged.includes(true), waitsForSave: r.waitsForSave },
+    { runsOn: 0, states: ['crashed'], synced: 0, pluggedLive: false, waitsForSave: true },
+  );
+  assert.equal(r.terminated, false);
   assert.equal(r.saving, false);
   await page.close();
 });
