@@ -3,7 +3,8 @@
 // each in bounded time. tests/baremetal/spin.c spins CPU 1 in twelve shapes (one block, a 20-block chain, BR, the transfer
 // cache's miss function, a by-VA link, VA aliases, nested calls, the debug interpreter, a loop with no memory access,
 // one page at successive VAs whose region edge goes down in PA, three times) at EL1 with the MMU off and on and at EL0, and prints the medians it timed; this
-// file pauses the machine while CPU 1 spins and holds the numbers to bounds. Each JIT mode (JIT; JIT-stress and JIT-check in scripts/ci-jit.sh) runs twice: with the default
+// file pauses the machine while CPU 1 spins and holds the numbers to bounds, and measures each shape's share run compiled
+// before its pings (a shape that ran interpreted would leave its polls untested). Each JIT mode (JIT; JIT-stress and JIT-check in scripts/ci-jit.sh) runs twice: with the default
 // chunk (the timer's bound is the chunk's steps, as before the stop word), and with chunks of 2^30 steps
 // (`vm_set_chunk`), where only the stop word's setters end one early, so a missing setter shows as milliseconds (a
 // `vm_run_cpu` call's 100M steps) instead of microseconds. A missing poll hangs the shape: the run fails at `MAX_MS`.
@@ -24,8 +25,9 @@ import { runToPowerOff } from '../web/test-guests.ts';
 const WASM = readFileSync(new URL(`../${process.env.WAARM64_CORE ?? 'target/wasm32-unknown-unknown/release/waarm64_core.wasm'}`, import.meta.url));
 const KERNEL = readFileSync(new URL('baremetal/spin.bin', import.meta.url));
 /**
- * spin.c's host words (guest PA 0x40a0_0000: the phase, the host's hello, the release, and a host is here, which this
- * file sets before the guest runs: the guest then waits for the hello however late it comes) and its phase's value.
+ * spin.c's host words (guest PA 0x40a0_0000: the phase, the host's hello, the release, a host is here, which this
+ * file sets before the guest runs: the guest then waits for the hello however late it comes, and the shape to measure
+ * and the host's answer, below) and its phase's value.
  */
 const HOST = 0xa0_0000, PHASE_STOP = 0x5709n;
 const PAUSES = 8;
@@ -41,35 +43,77 @@ const ROUNDS = 8;
  */
 const MEDIAN_US = 1000, SHAPE_US = 5000, STRESS_SHAPE_US = 10_000;
 /**
- * The share of CPU 1's steps run compiled, at least, by variant: in 20 runs each, the JIT 91-97%, JIT-check 95% (19.97-
- * 21% with long chunks: its checked code runs few steps in the time the alias, calls and xpage shapes interpret theirs
- * before their modules arrive). JIT-stress ran 0.06-1.5%: its 4-region cache, flushed ~25,000 times a run by the two
- * vCPUs' compiles, leaves CPU 1 interpreting, so only some compiled steps are asked of it (#334).
+ * Each shape's compiled share, measured before CPU 0 pings it (`HOST` words 4 and 5: spin.c asks, the host answers):
+ * the host pauses the machine at a window's ends (a pause publishes CPU 1's counters whole) and reads the share of the
+ * steps CPU 1 ran in the window, in the shape alone, that it ran compiled. While the share is under `COMPILED` (the
+ * shape's modules on their way: in 1 of 60 JIT-check runs the first four shapes were still interpreted ~3 ms in), it
+ * measures another window, for `WARM_MS` at most. One ratio over the whole run couldn't tell: the stop phase and the
+ * timer's pass spin compiled code, and an interpreted shape runs fewer steps, so with the alias, calls and xpage shapes
+ * kept from compiling (a planted change) CPU 1 still ran 90% of its steps compiled (FIX loop 49).
  */
-const compiledAtLeast = (jit: 1 | 2 | 3, long: boolean) => (jit === 2 ? 1e-6 : jit === 3 && long ? 0.1 : 0.8);
+const WINDOW_MS = 3, WARM_MS = 1000;
+/**
+ * The share of a shape's steps run compiled, at least, under the JIT and JIT-check (every shape but the debug
+ * interpreter's, never compiled). In 30 runs a window measured after the pings found at least 95.5% (the JIT's
+ * `alias`), 99.4% under JIT-check; the shapes kept from compiling ran 0-0.45%. JIT-stress's 4-region cache, flushed
+ * ~25,000 times a run by the two vCPUs' compiles, leaves CPU 1 interpreting (#334): only its whole run is asked for
+ * some compiled steps.
+ */
+const COMPILED = 0.8;
+/** spin.c's debug interpreter's shape (`form`). */
+const DEBUG = 7;
 /** The pauses' (ms): the median of `PAUSES`. */
 const PAUSE_MS = 5;
 /** spin.c's shapes: 12 forms at 3 ELs and MMU settings, but the aliases (shapes 5 and 9-11) with the MMU off. */
 const LINES = 12 * 3 - 4;
 const MAX_MS = Number(process.env.WAARM64_SPIN_MAX_MS ?? 60_000);
 
-type Line = { env: string; form: string; rtt: number; ping: number; tlbi: number; timer: number; inside: number };
+type Line = { env: string; form: string; rtt: number; ping: number; tlbi: number; timer: number; inside: number; share: Share };
 
 const opts = (jit: 1 | 2 | 3 | 4): BootOptions => ({ ramSize: 16 << 20, kernel: KERNEL, kernelOffset: 0, cmdline: '', ncpus: 2, parallel: true, idleLimitMs: 30_000, jit });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
+/** A shape's last window: CPU 1's steps, those run compiled, and the windows it took. */
+type Share = { steps: number; jit: number; windows: number };
+
 async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
-  let host!: Promise<{ ms: number[]; cpu1: ReturnType<Vm["stats"]> }>;
+  let host!: Promise<{ ms: number[]; cpu1: ReturnType<Vm["stats"]>; shapes: Map<number, Share> }>;
   const r = await runToPowerOff(WASM, opts(jit), 1e12, (vm) => {
     if (long) vm.setChunk(2 ** 30);
-    const words = () => new BigUint64Array(vm.memory.buffer, vm.ram + HOST, 4);
+    const words = () => new BigUint64Array(vm.memory.buffer, vm.ram + HOST, 6);
     Atomics.store(words(), 3, 1n);
-    // The host's side of the stop phase: say hello, time the pauses while CPU 1 spins, release it.
+    const counts = async () => {
+      assert.equal(await vm.pause(), true);
+      const s = vm.cpuStats()[1];
+      vm.resume();
+      return { steps: s.steps, jit: s.jit.steps };
+    };
+    // The host's side: measure each shape it's asked to (`WINDOW_MS`); in the stop phase, say hello, time the pauses
+    // while CPU 1 spins, release it.
     host = (async () => {
       const t0 = performance.now();
+      const shapes = new Map<number, Share>();
       while (Atomics.load(words(), 0) !== PHASE_STOP) {
         if (performance.now() - t0 > MAX_MS) throw new Error('no stop phase');
+        const cmd = Atomics.load(words(), 4);
+        if (cmd !== 0n && !shapes.has(Number(cmd))) {
+          // Windows until the shape ran compiled (its modules may still be on their way), for `WARM_MS` at most; one
+          // for the debug interpreter's shape, never compiled, and where no share is asked.
+          const least = jit === 1 || jit === 3 ? COMPILED : 0;
+          const once = least === 0 || ((Number(cmd) - 1) & 0xff) === DEBUG;
+          const t = performance.now();
+          let b = await counts(), share: Share, n = 0;
+          do {
+            const a = b;
+            await sleep(WINDOW_MS);
+            b = await counts();
+            share = { steps: b.steps - a.steps, jit: b.jit - a.jit, windows: ++n };
+          } while (!once && share.jit < least * share.steps && performance.now() - t < WARM_MS);
+          shapes.set(Number(cmd), share);
+          Atomics.store(words(), 5, cmd);
+          continue;
+        }
         await sleep(1);
       }
       Atomics.store(words(), 1, 1n);
@@ -84,7 +128,7 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
       // CPU 1's counters once it has spun every shape (it spins on until the release).
       const cpu1 = vm.cpuStats()[1];
       Atomics.store(words(), 2, 1n);
-      return { ms, cpu1 };
+      return { ms, cpu1, shapes };
     })();
     host.catch(() => {}); // a run that failed first reports that
 
@@ -92,9 +136,13 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
   assert.equal(r.x[1], 0n, r.console);
   // The pauses were timed while CPU 1 spun: the guest heard the hello before it moved on.
   assert.match(r.console, /^spin stop hello$/m, r.console);
-  const { ms: pauses, cpu1 } = await host;
-  const lines: Line[] = [...r.console.matchAll(/^spin (\S+) (\S+) rtt (\d+) ping (\d+) tlbi (\d+) timer (\d+) inside (\d+)/gm)].map((m) => ({ env: m[1], form: m[2], rtt: +m[3], ping: +m[4], tlbi: +m[5], timer: +m[6], inside: +m[7] }));
+  const { ms: pauses, cpu1, shapes } = await host;
+  const lines: Line[] = [...r.console.matchAll(/^spin (\S+) (\S+) rtt (\d+) ping (\d+) tlbi (\d+) timer (\d+) inside (\d+)/gm)].map((m) => ({ env: m[1], form: m[2], rtt: +m[3], ping: +m[4], tlbi: +m[5], timer: +m[6], inside: +m[7], share: { steps: 0, jit: 0, windows: 0 } }));
   assert.equal(lines.length, LINES, r.console);
+  // The lines come in spin.c's order (`runs`), each shape's command `(env << 8 | form) + 1`.
+  const cmds = [...shapes.keys()].sort((a, b) => a - b);
+  assert.equal(cmds.length, LINES, `shapes measured: ${cmds.length}`);
+  lines.forEach((l, i) => (l.share = shapes.get(cmds[i])!));
   return { lines, pauses, compiled: cpu1.jit.steps / cpu1.steps };
 }
 
@@ -106,13 +154,14 @@ function bounded(what: string, lines: Line[], x: (l: Line) => number, all: strin
 
 /** The bounds on one run's numbers. */
 function check({ lines, pauses, compiled }: { lines: Line[]; pauses: number[]; compiled: number }, jit: 1 | 2 | 3 | 4, long: boolean) {
-  const all = lines.map((l) => `${l.env} ${l.form}: rtt ${l.rtt} (ping ${l.ping}) tlbi ${l.tlbi} timer ${l.timer} inside ${l.inside}`).join('\n') + `\npauses (ms): ${pauses.map((p) => p.toFixed(2)).join(' ')}\nCPU 1 compiled: ${(100 * compiled).toFixed(2)}% of its steps`;
+  const pct = (x: number) => (100 * x).toFixed(2);
+  const all = lines.map((l) => `${l.env} ${l.form}: rtt ${l.rtt} (ping ${l.ping}) tlbi ${l.tlbi} timer ${l.timer} inside ${l.inside} compiled ${pct(l.share.jit / l.share.steps)}% of ${l.share.steps} (window ${l.share.windows})`).join('\n') + `\npauses (ms): ${pauses.map((p) => p.toFixed(2)).join(' ')}\nCPU 1 compiled: ${pct(compiled)}% of its steps`;
   if (process.env.WAARM64_SPIN_PRINT) console.log(all);
   // The JITs ran the shapes compiled (the bounds alone hold interpreted too: the block interpreter's run, below): a JIT
-  // off or every module parked would leave the polls untested.
-  if (jit !== 4) {
-    const least = compiledAtLeast(jit, long);
-    assert.ok(compiled >= least, `CPU 1 ran ${(100 * compiled).toFixed(2)}% of its steps compiled (bound ${+(100 * least).toPrecision(2)}%)\n${all}`);
+  // off, a shape's modules parked or its blocks never compiled would leave its polls untested.
+  if (jit === 2) assert.ok(compiled > 0, `CPU 1 ran no step compiled\n${all}`);
+  else if (jit !== 4) {
+    for (const l of lines.filter((l) => l.form !== 'debug')) assert.ok(l.share.jit >= COMPILED * l.share.steps, `${l.env} ${l.form}: ${pct(l.share.jit / l.share.steps)}% of its ${l.share.steps} steps compiled in its window ${l.share.windows} (bound ${pct(COMPILED)}%)\n${all}`);
   }
   const shape = jit === 2 ? STRESS_SHAPE_US : SHAPE_US;
   bounded('IPI round trip', lines, (l) => l.rtt, all, shape);

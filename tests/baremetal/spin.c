@@ -19,7 +19,7 @@
 // prints the medians in µs (tests/spin.test.ts holds them to bounds in parallel SMP, with long chunks too, where only
 // the stop word ends one early). Last, CPU 1 spins while the host pauses the machine: CPU 0 waits for the host's
 // release at a fixed address (0x40a0_0000: the phase, the host's hello, the release), or 10 ms of the counter if no
-// host says hello. The guest checks only that everything completes (it passes on the oracles and the deterministic
+// host says hello. A host (host[3]) also measures each shape's compiled share before its pings (host[4], host[5]). The guest checks only that everything completes (it passes on the oracles and the deterministic
 // runners too, where the numbers mean nothing).
 // smp: 2
 #include "lib.h"
@@ -504,6 +504,16 @@ static void run(u64 env, u64 form) {
   // loop calling f1 may stay interpreted: the dispatcher's looks at the stop word land there too, at the lap's end).
   // Interpreted, they'd be stopped at the dispatcher's next look, at the lap's end too: more laps than that, cheap ones.
   if (form == 5 || form == 6 || form >= 9) WAIT(__atomic_load_n(&g.laps, __ATOMIC_SEQ_CST) >= (form == 6 ? 400 : 200), 60 + form);
+  // A host (`host[3]`) measures the shape's own code now, CPU 1 in it with nothing else going on, before CPU 0 pings
+  // it: it says so in host[4], and the host pauses the machine at a window's ends to read CPU 1's counters (a window
+  // more while the shape is still interpreted, its modules on their way: tests/spin.test.ts), then answers in host[5].
+  volatile u64 *host = (volatile u64 *)HOST;
+  if (host[3]) {
+    u64 t = now(), f = sysreg(CNTFRQ_EL0);
+    __atomic_store_n(&host[4], cmd, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&host[5], __ATOMIC_SEQ_CST) != cmd)
+      if (now() - t > 30 * f) power_off(70 + form);
+  }
   u64 r[ROUNDS], p[ROUNDS], in = 0;
   for (int i = 0; i < ROUNDS; i++) {
     delay(gap);
@@ -561,9 +571,10 @@ int main(void) {
   gic_cpu_init(0);
   write_shapes();
   tables();
-  // host[3]: a host is here (tests/spin.test.ts sets it before the guest runs), which says hello in the stop phase.
+  // host[3]: a host is here (tests/spin.test.ts sets it before the guest runs), which measures each shape (`run`) and
+  // says hello in the stop phase.
   volatile u64 *host = (volatile u64 *)HOST;
-  host[0] = host[1] = host[2] = 0;
+  host[0] = host[1] = host[2] = host[4] = host[5] = 0;
   check(psci(PSCI_CPU_ON, 1, (u64)secondary_start, (u64)(g.stack1 + sizeof g.stack1)) == 0, 2);
   __asm__ volatile("msr daifclr, #2" ::: "memory");
   for (u64 env = 0; env < ENVS; env++) {

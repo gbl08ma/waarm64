@@ -550,10 +550,18 @@ setter ends a chunk early: the medians over the 32 shape runs (12 shapes at 3 EL
 (10 under JIT-stress; typical: a few to ~100 µs, the debug interpreter's shape up to ~1.7 ms; a TLBI setter planted out
 for a third of the shapes cost them 3.8-162 ms with long chunks, which the old bounds, a 50 ms worst over the median of
 the shapes, let through on a fast host), the timer's under the JIT with the default chunk, the pauses' median under 5 ms
-(typical ~0.1 ms). Under a JIT, CPU 1 must have run most of its steps compiled (its counters at the stop phase: at
-least 80%, JIT-check with long chunks 10%; the bounds alone pass interpreted, as the block interpreter's run does), so a
-JIT turned off or modules that never install fail it; JIT-stress runs its shapes ~99% interpreted (#334) and is asked
-only for some (FIX loop 16, `review/jit-check` findings 5-7). **It runs
+(typical ~0.1 ms). Under the JIT and JIT-check, each shape but the debug
+interpreter's must have run compiled before its pings (the bounds alone pass interpreted, as the block interpreter's run
+does, and so does `inside`): spin.c asks the host to measure it (host words 4 and 5), and the host pauses the machine at
+the ends of a 3 ms window (a pause publishes CPU 1's counters whole) and reads the share of the window's steps CPU 1 ran
+compiled, in that shape alone; at least 80%, a window more while it's under that (the shape's modules on their way:
+in 1 of 60 JIT-check runs the first four shapes were still interpreted a few ms in), for 1 s at most. One share over the
+whole run, which the test asked for before (FIX loop 16), couldn't tell: the stop phase and the timer's pass spin
+compiled code and an interpreted shape runs fewer steps, so with the alias, calls and xpage shapes kept from compiling
+(a planted change) CPU 1 still ran 90% of its steps compiled and the test passed; per shape those ran 0-0.9%, the others
+95.5-100% (FIX loop 49, `review/crash-videodelay-spin` finding 6). JIT-stress runs its shapes ~99% interpreted (#334)
+and is asked only for some compiled steps over the run. A window's share says the shape's blocks ran compiled, not how
+they were formed (whether `xpage`'s region formed in a run, for one). **It runs
 alone** (`WAARM64_SPIN_TESTS=1`; it skips without it): scripts/ci.sh and the fast lane run it in a step of its own after
 their concurrent files, scripts/ci-jit.sh in its spin step. Its bounds hold only while both vCPU threads have a core:
 an IPI's two legs are busy-waits (CPU 0 in its wait loop, CPU 1 in its shape), and on a host with more runnable threads
