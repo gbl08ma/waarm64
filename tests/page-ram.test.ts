@@ -67,12 +67,13 @@ const now = (page: Page) => page.evaluate(() => {
     cores: r?.look ? r.look.core.filter((c) => c > 0).length : 0, answers: r?.answers() ?? 0,
   };
 });
-async function until(page: Page, what: string, f: (v: Awaited<ReturnType<typeof now>>) => boolean, ms = 60_000) {
+async function until(page: Page, what: string | (() => string), f: (v: Awaited<ReturnType<typeof now>>) => boolean, ms = 60_000, also?: () => Promise<void>) {
   const t0 = Date.now();
   for (;;) {
+    await also?.();
     const v = await now(page);
     if (f(v)) return v;
-    if (Date.now() - t0 > ms) throw new Error(`${what}: ${JSON.stringify(v)}`);
+    if (Date.now() - t0 > ms) throw new Error(`${typeof what === 'string' ? what : what()}: ${JSON.stringify(v)}`);
     await page.waitForTimeout(100);
   }
 }
@@ -118,10 +119,12 @@ test("the RAM map, live on Debian: data and changes counted, a guest's 64 MiB wr
   await until(page, 'looked again', (v) => v.answers >= second.answers + 1, 30_000);
 
   // 64 MiB of random bytes in a tmpfs: its pages hold data, and changed since the look before.
-  // Every look's changed pages, summed as they come (the write may span two looks).
+  // Every look's changed pages, and the cleared ones among them (data then, zeros now), summed as they come (the write
+  // may span two looks).
   await page.evaluate(() => {
-    const w = window as unknown as { __changed: number };
+    const w = window as unknown as { __changed: number; __cleared: number };
     w.__changed = 0;
+    w.__cleared = 0;
     let last: unknown;
     setInterval(() => {
       const r = window.__ram;
@@ -129,37 +132,45 @@ test("the RAM map, live on Debian: data and changes counted, a guest's 64 MiB wr
       if (!c || r?.surface === last) return;
       last = r?.surface;
       w.__changed += c.held.reduce((n, k) => n + k, 0);
+      w.__cleared += c.zero.reduce((n, k) => n + k, 0);
     }, 50);
   });
-  const changedSum = () => page.evaluate(() => (window as unknown as { __changed: number }).__changed);
-  // Free memory the guest hasn't given back keeps its old data: free page reporting hands over free blocks of its order
-  // and up only (2 MiB), so the smaller free pieces (buddyinfo's lower orders) and the per-CPU lists (zoneinfo's
-  // `count:`) aren't zeroed, and the kernel hands those out first. The write's pages that land there change but add no
-  // pages with data: 2,816 of its 16,384 once, while the wait asked for 14,000 more (#339). The guest's own churn over
-  // the write's looks clears a few hundred more.
-  const kept = Number(await ok(page, `r=$(cat /sys/module/page_reporting/parameters/page_reporting_order); awk -v r=$r '/^Node/ { for (i = 5; i < 5 + r; i++) n += $i * 2 ^ (i - 5) } /^ +count:/ { n += $2 } END { print n }' /proc/buddyinfo /proc/zoneinfo`));
-  assert.ok(kept >= 0 && kept < 16_384, `free pages not given back: ${String(kept)}`);
-  const counted = await now(page);
-  await until(page, 'a look after the count', (v) => v.answers >= counted.answers + 2, 30_000);
+  const sums = () => page.evaluate(() => {
+    const w = window as unknown as { __changed: number; __cleared: number };
+    return { changed: w.__changed, cleared: w.__cleared };
+  });
+  // The file is first filled with zeros, then overwritten in place: written straight away, its pages would land on free
+  // memory, and free memory the guest hasn't given back keeps its old data (free page reporting hands over free blocks
+  // of 2 MiB and up, ~2 s after the free; the per-CPU lists, the smaller pieces and what was just freed aren't zeroed,
+  // and the kernel hands those out first), so a write there changes pages but adds none with data (2,816 of the
+  // 16,384 once, #339; up to ~950 even after zeroing what the kernel hands out first, under ci-debian.sh's load). Held
+  // by the file, all zeros, its pages each add one with data when overwritten. The guest's own churn meanwhile
+  // (memory it gives back) clears others: the map's looks count those, and they're added back. 64 pages to spare: the
+  // sum came to 32-383 pages over 16,384 in 44 runs, alone and three at once.
+  await ok(page, 'head -c 64M /dev/zero > /dev/shm/x');
+  const zeroed = await now(page);
+  await until(page, 'a look after the zeros', (v) => v.answers >= zeroed.answers + 2, 30_000);
   const before = await now(page);
-  const ahead = await changedSum();
-  await ok(page, 'head -c 64M /dev/urandom > /dev/shm/x');
+  const ahead = await sums();
+  await ok(page, 'dd if=/dev/urandom of=/dev/shm/x bs=1M count=64 conv=notrunc iflag=fullblock status=none');
   // Counted at a look that started after the write ended (a look in flight may have seen part of it).
   const done = await now(page);
-  const written = await until(page, `64 MiB written counted (${String(kept)} free pages not given back, ${String(before.data)} with data before)`, (v) => v.answers >= done.answers + 2 && v.data >= before.data + 16_384 - kept - 1_024);
+  let churn = 0;
+  const written = await until(page, () => `64 MiB written counted (${String(before.data)} pages with data before, ${String(churn)} cleared since)`,
+    (v) => v.answers >= done.answers + 2 && v.data + churn >= before.data + 16_384 - 64, 60_000, async () => { churn = (await sums()).cleared - ahead.cleared; });
   // The looks after the write's last pages: waited for, not a fixed 3 s (the same wait as the one above).
   const t0 = Date.now();
-  let moved = (await changedSum()) - ahead;
+  let moved = (await sums()).changed - ahead.changed;
   while (moved < 16_384 && Date.now() - t0 < 30_000) {
     await page.waitForTimeout(100);
-    moved = (await changedSum()) - ahead;
+    moved = (await sums()).changed - ahead.changed;
   }
   assert.ok(moved >= 16_384, `64 MiB of pages seen changed over the looks: ${String(moved)}`);
   if (process.env.RAM_SHOTS) await page.screenshot({ path: `${process.env.RAM_SHOTS}/ram-live.png` });
   // Gone: the guest gives the memory back (free page reporting zeroes it, ~2 s after the free), and it's cleared.
   await ok(page, 'rm /dev/shm/x');
   const cleared = await until(page, 'the freed memory cleared', (v) => v.data <= written.data - 8_000, 90_000);
-  console.log(`# RAM pages with data ${before.data} -> ${written.data} (${String(moved)} changed over the looks; ${String(kept)} free pages not given back) -> ${cleared.data}; squares of ${first.cellBytes / MiB} MiB`);
+  console.log(`# RAM pages with data ${before.data} -> ${written.data} (${String(moved)} changed over the looks, ${String(churn)} cleared) -> ${cleared.data}; squares of ${first.cellBytes / MiB} MiB`);
 
   // The line under the map: the whole, then a square pointed at; a click pins it, with its pages and addresses.
   assert.match((await page.locator('#ram-window [data-field=ram-line]').textContent())!, words('machine:ram-look.hint'));

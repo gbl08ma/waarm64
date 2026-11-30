@@ -838,10 +838,12 @@ over the machine and the Home page.
   before (other data, or written from zeros), hollow where pages were only cleared (data then, zeros now). The
   balloon's free page reporting zeroes the memory the guest gives back (devices.md "balloon"), so a page with data is
   roughly memory in use, plus freed memory not given back yet. Linux gives back only free blocks of 2 MiB and up, and
-  hands out its smaller free pieces and per-CPU lists first, so memory the guest writes can land on old data: it
-  changes but adds fewer pages with data than it wrote (Debian's 64 MiB into a tmpfs added 13,568 to 16,149 of its
-  16,384 pages; the shortfall stayed under the free pages not given back that buddyinfo's lower orders and zoneinfo's
-  per-CPU counts held, which `tests/page-ram.test.ts` subtracts). The line under the map says how much holds data and
+  hands out its per-CPU lists, its smaller free pieces and what it just freed first, so memory the guest writes can
+  land on old data: it changes but adds fewer pages with data than it wrote (Debian's 64 MiB into a tmpfs added 13,568
+  to 16,149 of its 16,384 pages, and still fell up to ~950 short after zeroing what the kernel hands out first, under
+  `scripts/ci-debian.sh`'s load). `tests/page-ram.test.ts` therefore fills the file with zeros first and overwrites
+  it in place, pages the guest holds, and adds back the pages the map saw cleared meanwhile (the guest's own churn):
+  every one of the 16,384 then counts. The line under the map says how much holds data and
   changed as a whole, or the pointed square's guest physical addresses (`0x4000_0000`) and counts
   (`ram-look.ts`); a click pins a square in a window of its own (`RamDetails.svelte`): one 4 MiB range page by page
   (32 × 32), asked again after each look. Words in the `machine` catalog (`RamWindow`, `RamDetails`, `ram-look`,
