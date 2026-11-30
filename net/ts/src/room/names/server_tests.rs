@@ -4970,3 +4970,30 @@ fn a_first_round_ended_by_a_partners_breach_isnt_synced() {
         "not asked again soon, unsynced: {wrong:?}"
     );
 }
+
+/// review/template-gate-tidy-names finding 5: a first round's only run whose `sync` is answered with a message of
+/// another kind (a broken or other-version partner) fails, as a breach does: the new server isn't synced with nothing
+/// fetched, and asks again soon.
+#[test]
+fn a_sync_answered_with_the_wrong_kind_of_message_fails_its_run() {
+    let mut p = Scripted::new(72);
+    let mut runs = 0;
+    p.run(Duration::from_secs(6), &mut |p, s| {
+        match s {
+            Seen::Publish(0) => p.serve(),
+            Seen::Msg(Msg::Sync { range, .. }, xid) => {
+                runs += (range.depth == 0) as u32;
+                p.answer(Duration::ZERO, xid, Msg::Have(vec![]));
+            }
+            _ => {}
+        }
+        false
+    });
+    assert!(runs >= 1, "no run");
+    assert!(
+        !p.v.synced && p.v.stats.rounds >= 2,
+        "synced {} after {} rounds",
+        p.v.synced,
+        p.v.stats.rounds
+    );
+}

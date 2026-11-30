@@ -1994,7 +1994,11 @@ impl Server {
                 }
             }
             (Req::Put, m @ (Msg::Taken | Msg::Better(_))) => self.put_answers.push((from, m)),
-            (Req::Sync(_) | Req::Get(true, _), _) => self.run_done(from, now),
+            // Another kind of answer (a broken or other-version partner) fails its run, as a breach does
+            // (review/template-gate-tidy-names finding 5: it ended the run as done, a new server synced with nothing).
+            (Req::Sync(_) | Req::Get(true, _), _) => {
+                self.end_run(from, "an answer of the wrong kind", true)
+            }
             (_, _) => {}
         }
     }

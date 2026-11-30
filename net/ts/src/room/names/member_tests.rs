@@ -2376,3 +2376,152 @@ fn names_asked_at_once_decide_only_after_their_dissent_left() {
         "decided before the dissent's wait: {early:?}"
     );
 }
+
+/// Names asked at once: `x` first, then `others` nobody holds, in a room with no server (the asks only queue behind
+/// [`super::member::ASKS_PER_SECOND`]). The bus, `x`'s title and its share ask's nonce.
+fn x_behind_many(seed: u64, others: usize, ready: bool) -> (Bus, Bitcoin, Item, Item, [u8; 16]) {
+    let mut b = Bitcoin::new(ROOM, seed);
+    let x = title(&mut b, 1, "xname", 20, &[4], [0xa1; 32], [0xa2; 32]);
+    let impostor = title(&mut b, 2, "xname", 10, &[3], [0x66; 32], [0x66; 32]);
+    let mut bus = Bus::new(vec![], member());
+    if !ready {
+        // Bus::new made it ready: a member whose home region isn't up yet.
+        bus.m.stop();
+        let (mk, now) = (bus.mkey, bus.now);
+        bus.m.start(mk, now);
+    }
+    let (now, unix) = (bus.now, bus.unix());
+    assert_eq!(bus.m.query("xname", now, unix, true), Answer::Wait);
+    for i in 0..others {
+        let (now, unix) = (bus.now, bus.unix());
+        assert_eq!(
+            bus.m.query(&format!("other{i}"), now, unix, true),
+            Answer::Wait
+        );
+    }
+    bus.run();
+    let nonce = (bus.asks.iter().zip(&bus.asked_at))
+        .find(|(a, (_, id))| a.0 == AskMode::Share && *id == x.id)
+        .map(|(a, _)| a.3)
+        .expect("x's first round left");
+    (bus, b, x, impostor, nonce)
+}
+
+fn reply_to(nonce: [u8; 16], server: u8, it: &Item) -> Reply {
+    Reply {
+        nonce,
+        server: [server; 32],
+        region: 0,
+        since: t(20),
+        // A reply carries the last entry alone.
+        item: super::wire::ReplyItem::Item(Box::new(Item {
+            id: it.id,
+            entries: vec![it.entries.last().unwrap().clone()],
+            zone: it.zone.clone(),
+        })),
+    }
+}
+
+/// review/template-gate-tidy-names finding 1: a first lookup's first reply takes the spread of the last round that
+/// left, not of the last queued. Behind names asked at once, its "everyone" round (spread 0) waits for the rate while a
+/// late reply to a narrower round comes: it asks for dissent, and doesn't decide on that reply alone 300 ms later.
+#[test]
+fn a_first_reply_while_the_everyone_round_waits_still_asks_for_dissent() {
+    use super::member::{DISSENT_WAIT, EVERYONE_WAIT};
+    let (mut bus, _b, x, _, nonce) = x_behind_many(87, 24, true);
+    let start = bus.now;
+    // Until x's third round (spread 0) is queued and its second has left.
+    while bus.m.first_rounds(&x.id) != Some((3, 2)) {
+        assert!(
+            bus.now - start < Duration::from_secs(20),
+            "x's rounds: {:?}",
+            bus.m.first_rounds(&x.id)
+        );
+        bus.advance(Duration::from_millis(10));
+    }
+    let (now, unix) = (bus.now, bus.unix());
+    bus.m
+        .input(Input::Reply(reply_to(nonce, 0x51, &x)), now, unix);
+    let at = bus.now;
+    let mut decided = None;
+    while bus.now - at < Duration::from_secs(10) && decided.is_none() {
+        bus.advance(Duration::from_millis(10));
+        let (now, unix) = (bus.now, bus.unix());
+        if bus.m.query("xname", now, unix, false) != Answer::Wait {
+            decided = Some(bus.now);
+        }
+    }
+    let dissent = (bus.asks.iter().zip(&bus.asked_at))
+        .find(|(a, (_, id))| a.0 == AskMode::Dissent && *id == x.id)
+        .map(|(_, (t, _))| *t);
+    let decided = decided.expect("x decided");
+    eprintln!(
+        "decided {:?} after the reply, the dissent left {:?} after it",
+        decided - at,
+        dissent.map(|d| d - at)
+    );
+    let dissent = dissent.expect("no dissent asked: decided on the reply alone");
+    assert!(
+        decided >= dissent + DISSENT_WAIT,
+        "decided {:?} after its dissent left",
+        decided.saturating_duration_since(dissent)
+    );
+    assert!(decided - at > EVERYONE_WAIT);
+}
+
+/// Moves the bus on `d` in 10 ms turns, ticking the member at most once a turn (as the room worker does: a deadline
+/// left in the past would make [`Bus::advance`] spin). The turns that ended with its deadline still past.
+fn turns(bus: &mut Bus, d: Duration) -> usize {
+    let mut past = 0;
+    for _ in 0..d.as_millis() / 10 {
+        bus.now += Duration::from_millis(10);
+        bus.run();
+        let (now, unix) = (bus.now, bus.unix());
+        if bus.m.deadline().is_some_and(|t| t <= now) {
+            bus.m.tick(now, unix);
+            bus.run();
+            past += bus.m.deadline().is_some_and(|t| t <= now) as usize;
+        }
+    }
+    past
+}
+
+/// review/template-gate-tidy-names finding 2: a contest's `fetch` waits for the home region, and the asks queued
+/// behind it don't: another name's first round leaves, and the member's deadline isn't left in the past (a room worker
+/// ticking it every turn until the region comes up).
+#[test]
+fn a_fetch_waiting_for_the_home_region_holds_back_no_other_ask() {
+    let (mut bus, _b, x, impostor, nonce) = x_behind_many(88, 0, false);
+    assert!(!bus.m.is_ready());
+    // Two owner keys shown: a contest, whose fetches wait for the region.
+    let (now, unix) = (bus.now, bus.unix());
+    bus.m
+        .input(Input::Reply(reply_to(nonce, 0x51, &x)), now, unix);
+    bus.m
+        .input(Input::Reply(reply_to(nonce, 0x52, &impostor)), now, unix);
+    turns(&mut bus, Duration::from_secs(2));
+    assert_eq!(
+        bus.asked(AskMode::Fetch),
+        0,
+        "a fetch left before the region"
+    );
+    assert!(bus.m.stats.contests >= 1, "no contest");
+    let (now, unix) = (bus.now, bus.unix());
+    assert_eq!(bus.m.query("yname", now, unix, true), Answer::Wait);
+    let past = turns(&mut bus, Duration::from_secs(2));
+    let y = super::id::RoomNames::derive(ROOM).name_id("yname");
+    let y_left =
+        (bus.asks.iter().zip(&bus.asked_at)).any(|(a, (_, id))| a.0 == AskMode::Share && *id == y);
+    assert!(
+        y_left && past == 0,
+        "another name's first round left: {y_left}; turns with the deadline past: {past} of 200"
+    );
+    // The region up: the fetches leave.
+    let now = bus.now;
+    bus.m.ready(now);
+    bus.run();
+    assert!(
+        bus.asked(AskMode::Fetch) >= 1,
+        "no fetch once the region was up"
+    );
+}

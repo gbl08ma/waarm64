@@ -1,0 +1,2050 @@
+{
+ "test": "room::names::member_tests::a_guest_asking_many_names_at_once (--ignored, --release)",
+ "seeds": "WAARM64_TS_SEED 1..12",
+ "arms": {
+  "before": "origin/main 71e4bb05",
+  "after": "spread at the first reply from the rounds sent; asks pass a fetch waiting for the region (committed)"
+ },
+ "rows": [
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 32,
+   "seed": 1
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 34,
+   "seed": 1
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 20,
+    "60": 20
+   },
+   "nx": 0,
+   "servfails": 393,
+   "replies": 32,
+   "asks": 244,
+   "seed": 1
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 6,
+    "30": 35,
+    "60": 35
+   },
+   "nx": 0,
+   "servfails": 228,
+   "replies": 80,
+   "asks": 199,
+   "seed": 1
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 10,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 142,
+   "replies": 82,
+   "asks": 107,
+   "seed": 1
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 2
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 34,
+   "seed": 2
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 3,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 377,
+   "replies": 32,
+   "asks": 244,
+   "seed": 2
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 30,
+    "60": 32
+   },
+   "nx": 0,
+   "servfails": 280,
+   "replies": 80,
+   "asks": 220,
+   "seed": 2
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 4,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 167,
+   "replies": 135,
+   "asks": 114,
+   "seed": 2
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 32,
+   "seed": 3
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 17,
+   "asks": 32,
+   "seed": 3
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 388,
+   "replies": 32,
+   "asks": 244,
+   "seed": 3
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 27,
+    "60": 29
+   },
+   "nx": 0,
+   "servfails": 314,
+   "replies": 80,
+   "asks": 243,
+   "seed": 3
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 9,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 155,
+   "replies": 152,
+   "asks": 110,
+   "seed": 3
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 10,
+   "asks": 32,
+   "seed": 4
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 14,
+   "replies": 20,
+   "asks": 36,
+   "seed": 4
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 2,
+    "30": 24,
+    "60": 24
+   },
+   "nx": 0,
+   "servfails": 342,
+   "replies": 32,
+   "asks": 244,
+   "seed": 4
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 4,
+    "30": 35,
+    "60": 36
+   },
+   "nx": 0,
+   "servfails": 222,
+   "replies": 80,
+   "asks": 206,
+   "seed": 4
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 7,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 155,
+   "replies": 146,
+   "asks": 112,
+   "seed": 4
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 35,
+   "seed": 5
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 16,
+   "asks": 31,
+   "seed": 5
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 22,
+    "60": 22
+   },
+   "nx": 0,
+   "servfails": 370,
+   "replies": 33,
+   "asks": 244,
+   "seed": 5
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 29,
+    "60": 29
+   },
+   "nx": 0,
+   "servfails": 302,
+   "replies": 80,
+   "asks": 244,
+   "seed": 5
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 10,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 139,
+   "replies": 134,
+   "asks": 106,
+   "seed": 5
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 6
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 32,
+   "seed": 6
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 385,
+   "replies": 33,
+   "asks": 244,
+   "seed": 6
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 5,
+    "30": 35,
+    "60": 38
+   },
+   "nx": 0,
+   "servfails": 203,
+   "replies": 80,
+   "asks": 166,
+   "seed": 6
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 3,
+    "10": 8,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 144,
+   "replies": 99,
+   "asks": 106,
+   "seed": 6
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 7
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 14,
+   "replies": 20,
+   "asks": 36,
+   "seed": 7
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 382,
+   "replies": 32,
+   "asks": 244,
+   "seed": 7
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 32,
+    "60": 34
+   },
+   "nx": 0,
+   "servfails": 254,
+   "replies": 80,
+   "asks": 192,
+   "seed": 7
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 8,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 149,
+   "replies": 149,
+   "asks": 109,
+   "seed": 7
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 8
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 17,
+   "asks": 32,
+   "seed": 8
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 381,
+   "replies": 32,
+   "asks": 244,
+   "seed": 8
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 2,
+    "30": 33,
+    "60": 34
+   },
+   "nx": 0,
+   "servfails": 254,
+   "replies": 80,
+   "asks": 191,
+   "seed": 8
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 6,
+    "30": 38,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 176,
+   "replies": 179,
+   "asks": 118,
+   "seed": 8
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 35,
+   "seed": 9
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 16,
+   "asks": 30,
+   "seed": 9
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 387,
+   "replies": 32,
+   "asks": 244,
+   "seed": 9
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 30,
+    "60": 31
+   },
+   "nx": 0,
+   "servfails": 286,
+   "replies": 80,
+   "asks": 233,
+   "seed": 9
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 3,
+    "10": 8,
+    "30": 39,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 159,
+   "replies": 161,
+   "asks": 113,
+   "seed": 9
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 10
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 19,
+   "asks": 35,
+   "seed": 10
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 20,
+    "60": 20
+   },
+   "nx": 0,
+   "servfails": 399,
+   "replies": 32,
+   "asks": 244,
+   "seed": 10
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 30,
+    "60": 31
+   },
+   "nx": 0,
+   "servfails": 289,
+   "replies": 80,
+   "asks": 233,
+   "seed": 10
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 3,
+    "10": 10,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 140,
+   "replies": 110,
+   "asks": 106,
+   "seed": 10
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 32,
+   "seed": 11
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 15,
+   "asks": 30,
+   "seed": 11
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 23,
+    "60": 23
+   },
+   "nx": 0,
+   "servfails": 364,
+   "replies": 32,
+   "asks": 244,
+   "seed": 11
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 3,
+    "30": 33,
+    "60": 35
+   },
+   "nx": 0,
+   "servfails": 237,
+   "replies": 80,
+   "asks": 199,
+   "seed": 11
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 5,
+    "10": 13,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 135,
+   "replies": 107,
+   "asks": 105,
+   "seed": 11
+  },
+  {
+   "arm": "before",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 12
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 32,
+   "seed": 12
+  },
+  {
+   "arm": "before",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 22,
+    "60": 22
+   },
+   "nx": 0,
+   "servfails": 371,
+   "replies": 33,
+   "asks": 244,
+   "seed": 12
+  },
+  {
+   "arm": "before",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 2,
+    "30": 35,
+    "60": 37
+   },
+   "nx": 0,
+   "servfails": 223,
+   "replies": 80,
+   "asks": 185,
+   "seed": 12
+  },
+  {
+   "arm": "before",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 7,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 154,
+   "replies": 104,
+   "asks": 112,
+   "seed": 12
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 32,
+   "seed": 1
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 34,
+   "seed": 1
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 20,
+    "60": 20
+   },
+   "nx": 0,
+   "servfails": 393,
+   "replies": 32,
+   "asks": 244,
+   "seed": 1
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 6,
+    "30": 35,
+    "60": 35
+   },
+   "nx": 0,
+   "servfails": 228,
+   "replies": 80,
+   "asks": 199,
+   "seed": 1
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 10,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 142,
+   "replies": 82,
+   "asks": 107,
+   "seed": 1
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 2
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 34,
+   "seed": 2
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 3,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 377,
+   "replies": 32,
+   "asks": 244,
+   "seed": 2
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 30,
+    "60": 32
+   },
+   "nx": 0,
+   "servfails": 280,
+   "replies": 80,
+   "asks": 220,
+   "seed": 2
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 4,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 167,
+   "replies": 135,
+   "asks": 114,
+   "seed": 2
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 32,
+   "seed": 3
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 17,
+   "asks": 32,
+   "seed": 3
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 388,
+   "replies": 32,
+   "asks": 244,
+   "seed": 3
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 27,
+    "60": 29
+   },
+   "nx": 0,
+   "servfails": 314,
+   "replies": 80,
+   "asks": 243,
+   "seed": 3
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 9,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 155,
+   "replies": 152,
+   "asks": 110,
+   "seed": 3
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 10,
+   "asks": 32,
+   "seed": 4
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 14,
+   "replies": 20,
+   "asks": 36,
+   "seed": 4
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 2,
+    "30": 24,
+    "60": 24
+   },
+   "nx": 0,
+   "servfails": 342,
+   "replies": 32,
+   "asks": 244,
+   "seed": 4
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 4,
+    "30": 35,
+    "60": 36
+   },
+   "nx": 0,
+   "servfails": 222,
+   "replies": 80,
+   "asks": 206,
+   "seed": 4
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 7,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 155,
+   "replies": 146,
+   "asks": 112,
+   "seed": 4
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 35,
+   "seed": 5
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 16,
+   "asks": 31,
+   "seed": 5
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 22,
+    "60": 22
+   },
+   "nx": 0,
+   "servfails": 370,
+   "replies": 33,
+   "asks": 244,
+   "seed": 5
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 29,
+    "60": 29
+   },
+   "nx": 0,
+   "servfails": 302,
+   "replies": 80,
+   "asks": 244,
+   "seed": 5
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 10,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 139,
+   "replies": 134,
+   "asks": 106,
+   "seed": 5
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 6
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 32,
+   "seed": 6
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 385,
+   "replies": 33,
+   "asks": 244,
+   "seed": 6
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 5,
+    "30": 35,
+    "60": 38
+   },
+   "nx": 0,
+   "servfails": 203,
+   "replies": 80,
+   "asks": 166,
+   "seed": 6
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 3,
+    "10": 8,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 144,
+   "replies": 99,
+   "asks": 106,
+   "seed": 6
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 7
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 14,
+   "replies": 20,
+   "asks": 36,
+   "seed": 7
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 382,
+   "replies": 32,
+   "asks": 244,
+   "seed": 7
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 32,
+    "60": 34
+   },
+   "nx": 0,
+   "servfails": 254,
+   "replies": 80,
+   "asks": 192,
+   "seed": 7
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 4,
+    "10": 8,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 149,
+   "replies": 149,
+   "asks": 109,
+   "seed": 7
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 8
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 17,
+   "asks": 32,
+   "seed": 8
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 381,
+   "replies": 32,
+   "asks": 244,
+   "seed": 8
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 2,
+    "30": 33,
+    "60": 34
+   },
+   "nx": 0,
+   "servfails": 254,
+   "replies": 80,
+   "asks": 191,
+   "seed": 8
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 6,
+    "30": 38,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 176,
+   "replies": 179,
+   "asks": 118,
+   "seed": 8
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 35,
+   "seed": 9
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 16,
+   "asks": 30,
+   "seed": 9
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 21,
+    "60": 21
+   },
+   "nx": 0,
+   "servfails": 387,
+   "replies": 32,
+   "asks": 244,
+   "seed": 9
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 30,
+    "60": 31
+   },
+   "nx": 0,
+   "servfails": 286,
+   "replies": 80,
+   "asks": 233,
+   "seed": 9
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 3,
+    "10": 8,
+    "30": 39,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 159,
+   "replies": 161,
+   "asks": 113,
+   "seed": 9
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 10
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 19,
+   "asks": 35,
+   "seed": 10
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 0,
+    "30": 20,
+    "60": 20
+   },
+   "nx": 0,
+   "servfails": 399,
+   "replies": 32,
+   "asks": 244,
+   "seed": 10
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 30,
+    "60": 31
+   },
+   "nx": 0,
+   "servfails": 289,
+   "replies": 80,
+   "asks": 233,
+   "seed": 10
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 3,
+    "10": 10,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 140,
+   "replies": 110,
+   "asks": 106,
+   "seed": 10
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 10,
+   "asks": 32,
+   "seed": 11
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 10,
+   "replies": 15,
+   "asks": 30,
+   "seed": 11
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 1,
+    "30": 23,
+    "60": 23
+   },
+   "nx": 0,
+   "servfails": 364,
+   "replies": 32,
+   "asks": 244,
+   "seed": 11
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 2,
+    "10": 3,
+    "30": 33,
+    "60": 35
+   },
+   "nx": 0,
+   "servfails": 237,
+   "replies": 80,
+   "asks": 199,
+   "seed": 11
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 5,
+    "10": 13,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 135,
+   "replies": 107,
+   "asks": 105,
+   "seed": 11
+  },
+  {
+   "arm": "after",
+   "servers": 1,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 13,
+   "replies": 10,
+   "asks": 35,
+   "seed": 12
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 10,
+   "within": {
+    "1": 0,
+    "4": 0,
+    "10": 10,
+    "30": 10,
+    "60": 10
+   },
+   "nx": 0,
+   "servfails": 12,
+   "replies": 18,
+   "asks": 32,
+   "seed": 12
+  },
+  {
+   "arm": "after",
+   "servers": 2,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 1,
+    "30": 22,
+    "60": 22
+   },
+   "nx": 0,
+   "servfails": 371,
+   "replies": 33,
+   "asks": 244,
+   "seed": 12
+  },
+  {
+   "arm": "after",
+   "servers": 5,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 2,
+    "30": 35,
+    "60": 37
+   },
+   "nx": 0,
+   "servfails": 223,
+   "replies": 80,
+   "asks": 185,
+   "seed": 12
+  },
+  {
+   "arm": "after",
+   "servers": 20,
+   "names": 40,
+   "within": {
+    "1": 0,
+    "4": 1,
+    "10": 7,
+    "30": 40,
+    "60": 40
+   },
+   "nx": 0,
+   "servfails": 154,
+   "replies": 104,
+   "asks": 112,
+   "seed": 12
+  }
+ ]
+}

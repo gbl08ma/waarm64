@@ -306,7 +306,8 @@ fails; a stopped server has no deadline meanwhile, so the worker doesn't tick it
 connects, and the next session starts its first rounds afresh, without the old one's puts; what sync brought is
 kept); a member's (`member.rs`, room.rs `MemberHost`) starts at the guest's first query for a name that isn't a key
 and closes after 10 minutes without one. A first lookup asks through the relays at once; "who serves?" and a contest's
-`fetch` wait until its home region is up, so the servers' call backs reach it.
+`fetch` wait until its home region is up, so the servers' call backs reach it (the asks queued behind a waiting
+`fetch` pass it, and the member has no deadline for it: `ready` sends it).
 
 **Messages** are UDP between two names clients' room addresses, port 2 both ends (`NAMES_PORT`), binary, 1,200 bytes a
 datagram (`wire.rs`): a message in numbered parts (a 9-byte head, then up to 1,191 bytes), each acknowledged, resent
@@ -382,7 +383,8 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   2. **Each reply is checked for what it holds**, never for who sent it: the entry whole once a lookup, its anchor with
      each copy, the zone (the owner's, this name's, signed). A reply that fails counts for nothing. Checks have the
      server's budget (24 units a turn) and the relays theirs.
-  3. **At the first reply**, unless its round asked everyone: one **`dissent`** (ahead of the rounds waiting for the
+  3. **At the first reply**, unless the last round that **left** asked everyone (not the last queued: an "everyone"
+     round still waiting for the rate has asked nobody): one **`dissent`** (ahead of the rounds waiting for the
      rate), `shown` 8 bytes of a tagged SHA-256
      (`waarm64/names/shown`) over the best item's owner key, that key's latest last entry's id and its best zone's hash
      (`wire::shown`; zeros when all said none). Every server whose own (owner key, last entry, zone) hashes otherwise
@@ -455,7 +457,8 @@ relay's budget, an hour off, their own key, a region outside the link), copies b
   that proved a live name** is answered `sync`, `have` and `get all` (by its `serve`, or a run's first `sync` carrying
   a live name's entry and its owner key's signature over both names keys, `waarm64/names/peer`). A run is bounded: past
   depth 63 or a listing past 64 names it ends; 8,192 `sync`s (these three are breaches: the run counts as failed); as
-  many `get`s as the bound holds names; **4 minutes**
+  many `get`s as the bound holds names; an answer of the wrong kind to a run's `sync` or `get` (a broken or
+  other-version partner: a breach too); **4 minutes**
   (`RUN_MAX`), after which the next round starts at once (a breach waits for the round's 5 minutes). A run's requests
   still in flight when it ends go with it (their answers or timeouts never reach the next run with that partner). A
   request that times out ends its run, failed: nothing more is sent, and the run is over once the requests still in

@@ -842,7 +842,8 @@ impl Member {
         let checking = (self.lookups.values())
             .any(|l| l.checking.is_some())
             .then_some(self.now);
-        let asks = (!self.asks_out.is_empty())
+        // An ask that may leave waits for the rate (not a fetch waiting for the home region: `ready` calls again).
+        let asks = (self.next_ask().is_some())
             .then(|| self.asks_sent.front().map(|t| *t + Duration::from_secs(1)))
             .flatten();
         let redraw = self.servers_since.map(|t| t + SERVERS_REDRAW);
@@ -1503,6 +1504,12 @@ impl Member {
         self.firsts.len()
     }
 
+    /// Tests' view: a first lookup's rounds queued and sent.
+    #[cfg(test)]
+    pub fn first_rounds(&self, id: &[u8; 32]) -> Option<(usize, usize)> {
+        self.firsts.get(id).map(|f| (f.round, f.sent))
+    }
+
     /// The spread the next first lookup starts at.
     pub fn spread(&self) -> u8 {
         self.spread
@@ -1588,19 +1595,27 @@ impl Member {
         self.flush_asks(now);
     }
 
-    /// Sends the asks waiting, [`ASKS_PER_SECOND`] at most; a `fetch` waits for the home region (its call back).
+    /// Sends the asks waiting, [`ASKS_PER_SECOND`] at most; a `fetch` waits for the home region (its call back), and
+    /// the asks behind it pass it (review/template-gate-tidy-names finding 2: they waited too, without timing out).
     fn flush_asks(&mut self, now: Instant) {
         if self.key.is_none() {
             return;
         }
-        while let Some(a) = self.asks_out.front() {
-            if a.mode == AskMode::Fetch && !self.ready {
-                break;
+        while let Some(at) = self.next_ask() {
+            let a = &self.asks_out[at];
+            if a.mode == AskMode::Fetch
+                && !(self.firsts.get(&a.id).and_then(|f| f.contest.as_ref())).is_some_and(|c| {
+                    (c.flying.iter()).any(|(k, t)| t.is_none() && k[..8] == a.shown)
+                })
+            {
+                // The contest ended meanwhile: it goes, without taking a slot of the rate.
+                self.asks_out.remove(at);
+                continue;
             }
             if !room_in(&mut self.asks_sent, ASKS_PER_SECOND, now) {
                 break;
             }
-            let a = self.asks_out.pop_front().unwrap();
+            let a = self.asks_out.remove(at).unwrap();
             self.asks_sent.push_back(now);
             self.sent_nonces.push_back((a.nonce, now));
             if a.mode == AskMode::Share
@@ -1617,17 +1632,12 @@ impl Member {
             self.stats.asks += 1;
             if a.mode == AskMode::Fetch {
                 self.stats.fetches += 1;
-                let mut server = None;
                 if let Some(c) = self.firsts.get_mut(&a.id).and_then(|f| f.contest.as_mut()) {
                     for (k, t) in c.flying.iter_mut() {
                         if t.is_none() && k[..8] == a.shown {
                             *t = Some(now + FETCH_WAIT);
-                            server = Some(*k);
                         }
                     }
-                }
-                if server.is_none() {
-                    continue; // the contest ended meanwhile
                 }
                 self.accept_fetched(now);
             }
@@ -1639,6 +1649,11 @@ impl Member {
                 shown: a.shown,
             });
         }
+    }
+
+    /// The first ask waiting that may leave: a `fetch` only once the home region is up.
+    fn next_ask(&self) -> Option<usize> {
+        (self.asks_out.iter()).position(|a| self.ready || a.mode != AskMode::Fetch)
     }
 
     /// The window for handshakes: only from the servers a `fetch` went to.
@@ -2013,7 +2028,9 @@ impl Member {
         }
         if f.first.is_none() {
             f.first = Some(now);
-            f.spread_at_first = f.spreads[f.round.max(1) - 1];
+            // The last round that left, not the last queued (review/template-gate-tidy-names finding 1: an
+            // "everyone" round waiting for the rate, taken as asked, left nobody to ask for dissent).
+            f.spread_at_first = f.spreads[f.sent.max(1) - 1];
             if f.spread_at_first == 0 {
                 // Everyone was asked: nobody is left to dissent.
                 f.decide_at = Some(now + EVERYONE_WAIT);

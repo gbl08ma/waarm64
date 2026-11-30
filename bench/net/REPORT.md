@@ -1389,3 +1389,25 @@ Finding N2: a sync run ended by its partner's breach (a listing past `LIST_MAX`,
 fetched. A breach now counts as a failed run (a first round asks again in 1.5 to 3 s, `FAILED_ROUNDS` times). Failing
 first: `a_first_round_ended_by_a_partners_breach_isnt_synced` (all three breaches synced after one round). Honest
 rooms' convergence is unchanged (no breach in them).
+
+## FIX loop 30 (dev VM), 2026-11-30
+
+review/template-gate-tidy-names findings 1, 2 and 5, each confirmed by its test first:
+- **1**: a first lookup took the spread of its first reply from the last round **queued**, not the last that left; an
+  "everyone" round (spread 0) waiting for the rate made a late reply to a narrower round look like everyone's, so it
+  decided 0.3 s later with no `dissent` asked. Now the rounds sent. Failing first:
+  `a_first_reply_while_the_everyone_round_waits_still_asks_for_dissent` (decided 300 ms after the reply, no dissent).
+- **2**: a contest's `fetch` queued before the home region was up held every ask behind it (other names' first rounds,
+  which don't time out while queued) and left the member's deadline in the past, so the room worker ticked it every
+  turn. Now the asks pass a waiting fetch, the deadline counts only asks that may leave, and a fetch whose contest ended
+  goes without a rate slot. Failing first: `a_fetch_waiting_for_the_home_region_holds_back_no_other_ask` (the other
+  name never asked; the deadline past in 200 of 200 turns: the bus's `advance` spun on it).
+- **5**: a run's `sync` or `get` answered with another kind of message counted as answered; a first round's only run
+  so made a new server synced with nothing fetched. Now a breach (the run fails, the first round asks again). Failing
+  first: `a_sync_answered_with_the_wrong_kind_of_message_fails_its_run` (synced after 1 round).
+
+Loop 26's bench `a_guest_asking_many_names_at_once` (`--ignored --release`), 12 seeds an arm
+(`results/fix30/many-names.json`): every seed's output is the same in both arms (the mean within 4 / 10 / 30 s: 1
+server 10 names 0.4 / 10 / 10; 2, 10: 0.6 / 10 / 10; 2, 40: 0.2 / 1.1 / 21.4; 5, 40: 0.8 / 2.2 / 32.0; 20, 40: 2.7 /
+8.3 / 39.8; no NXDOMAIN), the same as loop 26's committed arm. The bench's replies come at once and its member is up
+from the start, so neither path is met there: the fixes change no honest, prompt room's answers.
