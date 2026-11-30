@@ -74,7 +74,7 @@ Loops 1-42 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #
 loops 8, 11, 14, 16-23, 25, 26, 28-33, 36, 37, 39 and 41 fixed review findings): each loop's commit and its issue's comment hold the detail. Review
 branches with rows left below (deleted when their rows are done): `review/resume-snapcopy-x11`,
 `review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
-ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 42. #340 (what #164's audit left) is untriaged. Next: loop 43, row 1.
+ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 45. Next: loop 43, row 1.
 
 ## The queue (the first is next)
 
@@ -123,8 +123,9 @@ area so that rows of one area share a CI topic script and can share a push tier.
 26. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
 
 **Bugs, Low: the page and graphics**
-27. #200 Back from a connection's page.
-28. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
+27. #340 errors still shown with a cause as their headline after #164's audit (untriaged; its list of places).
+28. #200 Back from a connection's page.
+29. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
 
 **Not queued** (the kickoff's scope): the `vulkan` issues (VK4), `needs-human` and `upstream` ones (#35, #40, #42,
 #45, #47, #50, #172, #234, #303–#313, #321, #322), the cloud-only #36 and #280, Firefox's #168, and #320 (test-only machines: its follow-up is on the issue, for triage).
