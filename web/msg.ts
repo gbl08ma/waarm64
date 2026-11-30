@@ -60,6 +60,20 @@ export function causes(list: readonly Msg[]): MsgError | undefined {
   return out;
 }
 
+/**
+ * `f`'s result; what it throws becomes the cause of headline `m`, so it reaches the user under what failed (a refusal's
+ * words are a sentence: a cause, never a headline of its own). A picker's Cancel (an `AbortError`) passes as it is: it
+ * isn't an error to show (web/app/actions.svelte.ts).
+ */
+export async function failsAs<T>(m: Msg, f: () => T | Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') throw e;
+    throw new MsgError(m.key, m.params, { cause: e });
+  }
+}
+
 /** The message an error carries, if it carries one. */
 export const msgOf = (e: unknown): Msg | undefined =>
   e instanceof MsgError ? e.msg : isMsg((e as { msg?: unknown } | null)?.msg) ? (e as { msg: Msg }).msg : undefined;

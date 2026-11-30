@@ -12,7 +12,7 @@ import { Store } from '../web/app/store.ts';
 import { memoryFiles, memoryRecords } from '../web/app/store-backends.ts';
 import type { UsbEntry } from '../web/app/shape.ts';
 import { errorText, t } from '../web/i18n.ts';
-import { msg, msgOf } from '../web/msg.ts';
+import { msg, msgOf, MsgError, toWire } from '../web/msg.ts';
 import { deviceName, freeConnector, hasTwins, identityAt, identityKey, matchDevices, newEntry, usbLock, validDefinitionUsb } from '../web/app/usb-ports.ts';
 import { errorLines, errorView, problemText, wordsText, type HostOs } from '../web/app/usb-problems.ts';
 import { filterFor, UsbError, UsbLocks, UsbPorts } from '../web/app/usb-live.ts';
@@ -232,6 +232,30 @@ test("the ports: a detach while the attach is still opening settles it; the atta
     await ports.attach(0, dev, 'h1');
     await new Promise((r) => setTimeout(r, 300)); // past the first attach's 200 ms
     assert.equal(ports.connectors[0]?.state, 'attached');
+  } finally {
+    ports.close();
+    locks.close();
+    store.close();
+    mc.port2.close();
+  }
+});
+
+test("the ports: an attach the worker refused without the problems' words says so under the attach's headline (#164)", async () => {
+  const channel = `waarm64-usb-test-refused-${process.pid}`;
+  const store = new Store(memoryRecords(), memoryFiles(), { channel });
+  const locks = new UsbLocks(store, () => 'Machine A', () => {});
+  const mc = new MessageChannel();
+  mc.port2.onmessage = (e: MessageEvent<UsbToWorker>) => {
+    const m = e.data;
+    if (m.type === 'usb-attach')
+      mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state: 'error', message: 'open failed', error: toWire(new MsgError('usb:usb.openFailed')) } satisfies UsbFromWorker);
+  };
+  const ports = new UsbPorts(mc.port1, locks);
+  try {
+    const dev = { api: 'usb' as const, vendorId: 1, productId: 2, serialNumber: 'R1' };
+    const err = await ports.attach(0, dev, 'r1').catch((e: unknown) => e);
+    assert.deepEqual([msgOf(err)?.key, msgOf(err)?.params?.name, msgOf((err as Error).cause)?.key], ['usb:usb-live.notAttached', deviceName(dev), 'usb:usb.openFailed']);
+    assert.equal(ports.connectors[0], undefined, 'the connector is free');
   } finally {
     ports.close();
     locks.close();

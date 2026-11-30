@@ -22,6 +22,13 @@ class Stand extends EventTarget {
   }
 }
 
+/** An error's keys, its headline's first, its causes' after (`›` between). */
+const keysOf = (e: unknown) => {
+  const k: string[] = [];
+  for (let c = e; msgOf(c); c = (c as Error).cause) k.push(msgOf(c)!.key);
+  return k.join(' › ');
+};
+
 function runOf(worker: Stand) {
   const holder: RunHolder = { run: undefined };
   const ch = { serial: new MessageChannel(), display: new MessageChannel(), netLinks: [] };
@@ -45,7 +52,7 @@ test("a save still in progress when the run's workers end fails (the worker said
   ports();
   assert.ok(w.terminated);
   assert.equal(ended.length, 1, 'the job ended');
-  assert.equal(msgOf(ended[0])?.key, 'snapshots:run.stopped');
+  assert.equal(keysOf(ended[0]), 'snapshots:worker-snapshot.notSaved › snapshots:run.stopped', 'headed by the save');
   assert.equal(r.job(1), undefined, 'and is dropped');
 });
 
@@ -63,7 +70,7 @@ test('a save posted after the run closed fails at once (its worker is gone: noth
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(ended.length, 1, 'the job ended');
-  assert.equal(msgOf(ended[0])?.key, 'snapshots:run.stopped');
+  assert.equal(keysOf(ended[0]), 'snapshots:worker-snapshot.notSaved › snapshots:run.stopped', 'headed by the save');
   assert.ok(!w.posted.some((m) => m.type === 'snapshot'), 'nothing posted to the ended worker');
   assert.equal(r.job(1), undefined, 'and none is held');
 });
@@ -90,4 +97,19 @@ test("the machine worker's stop waits for a save in progress to end (web/app/wor
   const t0 = performance.now();
   await saveSettled(100);
   assert.ok(performance.now() - t0 < 2000);
+});
+
+test("a suspend cut off by the run's end fails headed as a suspend (#164: the stop alone is a cause)", async () => {
+  const w = new Stand();
+  const { r, ports } = runOf(w);
+  const ended: unknown[] = [];
+  r.save({ type: 'suspend' } as never, {
+    progress: () => {},
+    chunk: () => {},
+    done: () => ended.push('done'),
+    error: (e) => ended.push(e),
+  });
+  await r.close();
+  ports();
+  assert.equal(keysOf(ended[0]), 'machine:worker-snapshot.suspend.failed › snapshots:run.stopped');
 });

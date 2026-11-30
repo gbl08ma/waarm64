@@ -2,7 +2,7 @@
 // when it runs, by their identities (the device worker opens them: web/usb-device.ts). A device is one machine's at a
 // time (its Web Lock, web/app/usb-live.ts); Snapshot and Suspend empty the ports first. The built-in keyboard is
 // plugged in while the guest has no driver on its virtio keyboard; a device plugged in is attached or offered.
-import { msg, MsgError, t, text, type Said } from '../../i18n.ts';
+import { msg, MsgError, msgOf, t, text, type Said } from '../../i18n.ts';
 import type { UsbIdentity, UsbVirtual } from '../../usb-device.ts';
 import { ask } from '../ask.svelte.ts';
 import { listPads } from '../gamepads.ts';
@@ -22,13 +22,23 @@ import { usb } from './usb.svelte.ts';
 const KEYBOARD = { api: 'virtual', kind: 'keyboard' } as const;
 export type Unplugged = { connector: number; device: UsbIdentity | UsbVirtual; entry?: string }[];
 
+/**
+ * Why an attach failed, under a headline of the caller's: the ports' own (web/app/usb-live.ts `failed`) and `attach`'s
+ * say the same.
+ */
+const whyNotAttached = (err: unknown) =>
+  (msgOf(err)?.key === 'usb:usb-live.notAttached' || msgOf(err)?.key === 'usb:usb-attach.attachFailed') &&
+  !(err instanceof UsbError)
+    ? (err as Error).cause
+    : err;
+
 /** An attach's error for the message bar (`again`: an attach after a snapshot): a `UsbError` with problems names the device itself. */
 export const attachFailed = (name: string, err: unknown, again = false): Said =>
   err instanceof UsbError && err.words.length
     ? { headline: text(err.msg), details: err.words.map((w) => w.text), from: [err.msg] }
     : usbDetails(
         again ? msg('usb:usb-attach.attachFailed.again', { name }) : msg('usb:usb-attach.attachFailed', { name }),
-        err,
+        whyNotAttached(err),
       );
 
 export class UsbRun {
@@ -82,10 +92,11 @@ export class UsbRun {
   /** Attaches entry `e` on its connector; a device another machine holds is offered to be detached there first (`quiet`: skipped, with a note). */
   async attach(e: UsbEntry, o: { quiet?: boolean } = {}) {
     const p = this.#m.run?.usb;
-    if (!p || !this.running()) throw new MsgError('usb:usb-actions.stopped');
+    const name = deviceName(e);
+    if (!p || !this.running())
+      throw new MsgError('usb:usb-attach.attachFailed', { name }, { cause: new MsgError('usb:usb-actions.stopped') });
     if (p.connectorOf(e.id) >= 0) return;
     const attach = () => p.attach(e.connector, usbIdentity(e), e.id);
-    const name = deviceName(e);
     const locks = this.#entries.locks;
     let who: string | undefined;
     const confirm = async () => {
@@ -140,7 +151,7 @@ export class UsbRun {
         await p
           .attach(KEYBOARD_CONNECTOR, KEYBOARD)
           .catch((err: unknown) =>
-            this.#messages.notify(usbDetails(msg('usb:usb-attach.keyboardFailed'), err), 'error'),
+            this.#messages.notify(usbDetails(msg('usb:usb-attach.keyboardFailed'), whyNotAttached(err)), 'error'),
           );
     });
     return this.#keyboardSync;
@@ -165,7 +176,7 @@ export class UsbRun {
       }
       if (!e.atStart) continue;
       await this.attach(e, { quiet: true }).catch((err: unknown) =>
-        this.#messages.notify(usbDetails(msg('usb:usb-attach.attachFailed', { name: deviceName(e) }), err), 'error'),
+        this.#messages.notify(attachFailed(deviceName(e), err), 'error'),
       );
     }
     this.#view.refresh();

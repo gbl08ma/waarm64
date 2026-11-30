@@ -6,7 +6,7 @@
 // tests/folders.test.ts runs it over a memory store.
 import type { FolderSpec, FoldersFromDevice, FoldersToDevice } from '../9p-folders.ts';
 import { Changes } from './changes.ts';
-import { MsgError } from '../msg.ts';
+import { failsAs, msg, MsgError } from '../msg.ts';
 import {
   attachFolder,
   detachFolder,
@@ -237,13 +237,17 @@ export class PageFolders {
 
   /** Attaches folder `f` to machine `machine` (the page's: at once, while it runs). */
   async attach(machine: string, f: Folder, readOnly: boolean) {
-    await attachFolder(this.store, machine, f.id, readOnly);
-    await this.refresh();
+    await failsAs(msg('folders:folders-live.attachFailed', { folder: f.name }), async () => {
+      await attachFolder(this.store, machine, f.id, readOnly);
+      await this.refresh();
+    });
   }
 
   async detach(machine: string, id: string) {
-    await detachFolder(this.store, machine, id);
-    await this.refresh();
+    await failsAs(msg('folders:folders-live.detachFailed'), async () => {
+      await detachFolder(this.store, machine, id);
+      await this.refresh();
+    });
   }
 
   /** The device gives folder `id` up: its lock goes once what it wrote landed, and no writer can come between. */
@@ -264,15 +268,19 @@ export class PageFolders {
   }
 
   async move(machine: string, id: string, by: number) {
-    await moveFolder(this.store, machine, id, by);
-    await this.refresh();
+    await failsAs(msg('folders:folders-live.moveFailed'), async () => {
+      await moveFolder(this.store, machine, id, by);
+      await this.refresh();
+    });
   }
 
   async setReadOnly(machine: string, id: string, readOnly: boolean) {
-    if (machine === this.machine && this.served.has(id)) throw new MsgError('folders:folders-live.detachFirst');
-    await setAttachmentReadOnly(this.store, machine, id, readOnly);
-    await this.refresh();
-    if (machine === this.machine) this.attached = this.attached.map((a) => (a.id === id ? { ...a, readOnly } : a));
+    await failsAs(msg('folders:folders-live.readOnlyFailed'), async () => {
+      if (machine === this.machine && this.served.has(id)) throw new MsgError('folders:folders-live.detachFirst');
+      await setAttachmentReadOnly(this.store, machine, id, readOnly);
+      await this.refresh();
+      if (machine === this.machine) this.attached = this.attached.map((a) => (a.id === id ? { ...a, readOnly } : a));
+    });
   }
 
   /** The user's click on Allow access: the grant, then the folder is served (or it was only lost: the device goes on). */

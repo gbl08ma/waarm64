@@ -14,7 +14,7 @@
   import Note from './ui/Note.svelte';
   import T from './T.svelte';
   import { ask } from './ask.svelte.ts';
-  import { msg, t } from '../i18n.ts';
+  import { msg, t, type Msg } from '../i18n.ts';
   import { bytesText } from './bytes.ts';
   import type { PageFolders } from './folders-live.ts';
   import { addFiles, copyTree, emptyFolder, folderSize, topLevel, type Copying, type Entry } from './folder-files.ts';
@@ -63,13 +63,14 @@
         if (cancelled(e)) return [];
         throw e;
       });
-      await withFolder(f.id, true, async () =>
+      await withFolder(f.id, true, msg('folders:FoldersPane.failed.add', { name: f.name }), async () =>
         addFiles(await dirOf(f), await Promise.all(picked.map((h) => h.getFile()))),
       );
       await refreshOf(f);
     });
   async function copy(
     what: string,
+    failed: Msg,
     id: string,
     write: boolean,
     f: () => Promise<[FileSystemDirectoryHandle, FileSystemDirectoryHandle] | undefined>,
@@ -83,22 +84,28 @@
       const c = $state({ what, done: 0, total: 0, bytes: 0 } as Copying & { what: string });
       copying = c;
       try {
-        await withFolder(id, write, () => copyTree(pair[0], pair[1], c));
+        await withFolder(id, write, failed, () => copyTree(pair[0], pair[1], c));
       } finally {
         copying = undefined;
       }
     });
   }
   const copyOut = (f: Folder) =>
-    copy(t('folders:FoldersPane.busy.copyingOut'), f.id, false, async () => [
-      await dirOf(f),
-      await pickers.showDirectoryPicker({ mode: 'readwrite' }),
-    ]);
+    copy(
+      t('folders:FoldersPane.busy.copyingOut'),
+      msg('folders:FoldersPane.failed.copyOut', { name: f.name }),
+      f.id,
+      false,
+      async () => [await dirOf(f), await pickers.showDirectoryPicker({ mode: 'readwrite' })],
+    );
   const copyIn = async (f: Folder) => {
-    await copy(t('folders:FoldersPane.busy.copyingIn'), f.id, true, async () => [
-      await pickers.showDirectoryPicker({ mode: 'read' }),
-      await dirOf(f),
-    ]);
+    await copy(
+      t('folders:FoldersPane.busy.copyingIn'),
+      msg('folders:FoldersPane.failed.copyIn', { name: f.name }),
+      f.id,
+      true,
+      async () => [await pickers.showDirectoryPicker({ mode: 'read' }), await dirOf(f)],
+    );
     await refreshOf(f);
   };
   async function empty(f: Folder) {
@@ -111,7 +118,9 @@
     )
       return;
     await act(t('folders:FoldersPane.busy.emptying'), async () => {
-      await withFolder(f.id, true, async () => emptyFolder(await dirOf(f)));
+      await withFolder(f.id, true, msg('folders:FoldersPane.failed.empty', { name: f.name }), async () =>
+        emptyFolder(await dirOf(f)),
+      );
       await refreshOf(f);
     });
   }
@@ -146,7 +155,9 @@
       .filter((i) => i.webkitGetAsEntry()?.isFile)
       .flatMap((i) => i.getAsFile() ?? []); // a directory is a file here too
     await act(t('folders:FoldersPane.busy.adding'), async () => {
-      await withFolder(f.id, true, async () => addFiles(await dirOf(f), files));
+      await withFolder(f.id, true, msg('folders:FoldersPane.failed.add', { name: f.name }), async () =>
+        addFiles(await dirOf(f), files),
+      );
       await refreshOf(f);
     });
   }

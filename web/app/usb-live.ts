@@ -222,7 +222,14 @@ export class UsbPorts {
     const d = c && 'vendorId' in c.device ? c.device : undefined;
     const words = d ? (m.detail ?? []).map((x) => problemText(x, d)) : [];
     const err = m.error ? fromWire(m.error) : new Error(m.message);
-    p?.reject(c && words.length ? new UsbError('usb:usb-live.notAttached', { name: c.name }, m.detail, words) : err);
+    // The attach's headline names the device; why is its problems' words, or the worker's error (a cause: #164).
+    p?.reject(
+      c && words.length
+        ? new UsbError('usb:usb-live.notAttached', { name: c.name }, m.detail, words)
+        : c
+          ? new MsgError('usb:usb-live.notAttached', { name: c.name }, { cause: err })
+          : err,
+    );
     if (!p && c) this.onGone(m.connector, c, undefined, err);
   }
 

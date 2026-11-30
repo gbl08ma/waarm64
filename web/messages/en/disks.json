@@ -341,7 +341,7 @@
   },
   "add-disk.attachedAlready": {
     "message": "<name>{{name}}</name> is already attached to this machine.",
-    "note": "Add a disk wizard: the error under the fields when the file or URL chosen is a disk the browser knows that the machine has already. {{name}} is that disk's name."
+    "note": "Add a disk wizard: why the disk couldn't be added (the line under disks:add-disk.failed, under the fields): the file or URL chosen is a disk the browser knows that the machine has already. {{name}} is that disk's name."
   },
   "add-disk.urlProblems": {
     "message": "Couldn't add the disk from this URL",
@@ -349,7 +349,11 @@
   },
   "add-disk.pickFirst": {
     "message": "Select a file first.",
-    "note": "Add a disk wizard › A file on your computer or A file, copied into this browser: the error under the fields when Add is pressed before a file is picked."
+    "note": "Add a disk wizard › A file on your computer or A file, copied into this browser: why the disk couldn't be added (the line under disks:add-disk.failed, under the fields): Add was pressed before a file was picked."
+  },
+  "add-disk.failed": {
+    "message": "Couldn't add the disk",
+    "note": "Error headline under the fields of the Add a disk dialog (Home page, a machine's Disks tab: Add a disk…) when the disk couldn't be made or found; why is the line under it (disks:add-disk.attachedAlready, disks:add-disk.pickFirst, a copy's refusal such as disks:stored.writeFailed or a disks:qcow2.* line, or the browser's error). A URL's problems have their own headline (disks:add-disk.urlProblems)."
   },
   "add-disk.store.confirm": {
     "message": "Copy <name>{{name}}</name> into this browser? The copy will take about {{size}} of this browser's storage ({{free}} free), and you can't easily manage it except from this web app.",

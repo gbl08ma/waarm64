@@ -3,6 +3,7 @@
 // registry's line, and where a name points in words (a member's name in the room) and back. Pure: the area
 // (web/app/areas/names.svelte.ts) and the components call these.
 import { msg, MsgError, type Msg } from '../i18n.ts';
+import { failsAs } from '../msg.ts';
 import type { NameCheck, TitleView } from '../names.ts';
 import type { ZonePoint } from '../names-store.ts';
 import { base32, roomOf } from '../room.ts';
@@ -297,6 +298,16 @@ export function zonePoints(rows: { label: string | null; target: string }[]): Zo
   }
   return out;
 }
+
+/**
+ * Domain `name`'s Save (a domain card's): its rows as the zone's points (`zonePoints`), handed to `set`. What fails, the
+ * rows' check or the zone's write, is said under the save's headline.
+ */
+export const saveZone = (
+  name: string,
+  rows: { label: string | null; target: string }[],
+  set: (points: ZonePoint[]) => Promise<unknown>,
+) => failsAs(msg('network:names-view.saveFailed', { name }), async () => set(zonePoints(rows)));
 
 export { repointed } from '../names-store.ts';
 

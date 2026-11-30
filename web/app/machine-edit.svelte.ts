@@ -139,7 +139,10 @@ export class MachineEdit {
         return;
       // The machine on this page, running: it restarts with them (the page asks).
       if (restartChanged(was, m) && m.id === current.id && this.running) return page.saveSettings(m);
-      if (restartChanged(was, m) && this.running) throw new MsgError('machines:MachinesPage.otherTab');
+      if (restartChanged(was, m) && this.running)
+        throw new MsgError('machines:machines.needsOff.shape', undefined, {
+          cause: new MsgError('machines:MachinesPage.otherTab'),
+        });
       await updateMachine(this.#store, m);
       if (m.id === current.id) await page.netFollow();
       if (m.id === current.id && m.keyboard !== was.keyboard) await page.keyboardFollow();

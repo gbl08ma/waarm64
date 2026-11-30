@@ -1,7 +1,7 @@
 // What the USB menu and the Home page's USB tab ask (docs/usb.md "The page"; web/app/page.ts's `usb*`): devices
 // added from the browser's chooser, attached, detached, edited and forgotten, grants given, the menu's offers taken,
 // the game pads and Gadget Zero; and the host's devices and pads as they come and go.
-import { describe, msg, MsgError, t } from '../../i18n.ts';
+import { describe, failsAs, msg, MsgError, msgOf, t, type Msg } from '../../i18n.ts';
 import { listPads } from '../gamepads.ts';
 import { KEYBOARD_CONNECTOR, type MachineRecord, type UsbEntry } from '../shape.ts';
 import {
@@ -16,6 +16,7 @@ import {
   type Api,
   type HostDevice,
   type UsbPorts,
+  UsbError,
 } from '../usb-live.ts';
 import { deviceName, entryOf, identityKey, newEntry } from '../usb-ports.ts';
 import type { UsbVirtual } from '../../usb-device.ts';
@@ -96,7 +97,9 @@ export class UsbActions {
   async allow(machine: string | undefined, id: string) {
     const e = (await this.#entries.of(machine)).find((x) => x.id === id);
     if (!e) return;
-    const devices = await requestDevices(e.api, [filterFor(e)]);
+    const devices = await failsAs(msg('usb:usb-actions.allow.failed', { name: deviceName(e) }), () =>
+      requestDevices(e.api, [filterFor(e)]),
+    );
     if (!devices.length) return;
     granted(identityKey(e));
     usb.takeOffer(`allow-${e.id}`);
@@ -170,12 +173,19 @@ export class UsbActions {
       throw new MsgError(zero ? 'usb:usb-actions.zero.stopped' : 'usb:usb-actions.stopped');
     return p;
   }
-  /** A virtual device of ours on a free connector (not the built-in keyboard's), or off where `on` finds it. */
-  async #toggle(p: UsbPorts, on: number, device: UsbVirtual | (() => UsbVirtual), full: string) {
+  /**
+   * A virtual device of ours on a free connector (not the built-in keyboard's), or off where `on` finds it. Its attach's
+   * failure is said under `failed` (the ports' own headline left out: it says the same).
+   */
+  async #toggle(p: UsbPorts, on: number, device: UsbVirtual | (() => UsbVirtual), full: string, failed: Msg) {
     if (on >= 0) return p.detach(on);
-    const free = p.connectors.findIndex((c, i) => !c && i !== KEYBOARD_CONNECTOR);
-    if (free < 0) throw new MsgError(full);
-    await p.attach(free, typeof device === 'function' ? device() : device);
+    await failsAs(failed, async () => {
+      const free = p.connectors.findIndex((c, i) => !c && i !== KEYBOARD_CONNECTOR);
+      if (free < 0) throw new MsgError(full);
+      await p.attach(free, typeof device === 'function' ? device() : device).catch((err: unknown) => {
+        throw msgOf(err)?.key === 'usb:usb-live.notAttached' && !(err instanceof UsbError) ? (err as Error).cause : err;
+      });
+    });
   }
 
   async #forget(machine: string | undefined, id: string) {
@@ -218,18 +228,19 @@ export class UsbActions {
     const m = this.#m;
     const attached = () => m.run?.usb?.attachedEntries() ?? new Set<string>();
     return {
-      usbAdd: (machine, api) => this.#add(machine, api),
+      usbAdd: (machine, api) => failsAs(msg('usb:usb-actions.addFailed'), () => this.#add(machine, api)),
       usbAttach: async (id) => {
         const e = this.#entries.list().find((x) => x.id === id);
         if (e) await this.#run.attach(e);
       },
       usbDetach: (id) => this.#detach(id),
-      usbEdit: async (machine, id, change: Partial<Pick<UsbEntry, 'connector' | 'atStart'>>) => {
-        if (change.connector !== undefined && m.isCurrent(machine) && (m.run?.usb?.connectorOf(id) ?? -1) >= 0)
-          throw new MsgError('usb:usb-actions.edit.detachFirst');
-        await this.#entries.edit(machine, (list) => list.map((e) => (e.id === id ? { ...e, ...change } : e)));
-      },
-      usbForget: (machine, id) => this.#forget(machine, id),
+      usbEdit: (machine, id, change: Partial<Pick<UsbEntry, 'connector' | 'atStart'>>) =>
+        failsAs(msg('usb:usb-actions.edit.failed'), async () => {
+          if (change.connector !== undefined && m.isCurrent(machine) && (m.run?.usb?.connectorOf(id) ?? -1) >= 0)
+            throw new MsgError('usb:usb-actions.edit.detachFirst');
+          await this.#entries.edit(machine, (list) => list.map((e) => (e.id === id ? { ...e, ...change } : e)));
+        }),
+      usbForget: (machine, id) => failsAs(msg('usb:usb-actions.forget.failed'), () => this.#forget(machine, id)),
       usbAllow: (machine, id) => this.allow(machine, id),
       usbOffer: (id, take) => {
         const o = usb.takeOffer(id);
@@ -242,7 +253,8 @@ export class UsbActions {
       usbStates: (r: MachineRecord) =>
         entryStates(r.usbDevices ?? [], m.isCurrent(r.id) ? attached() : new Set<string>(), this.#entries.locks),
       usbPad: async (index) => {
-        const p = this.#ports();
+        const failed = msg('usb:usb-actions.pad.failed');
+        const p = await failsAs(failed, () => this.#ports());
         const pad = () => {
           const found = listPads().find((x) => x.index === index);
           if (!found) throw new MsgError('usb:usb-actions.pad.gone');
@@ -253,12 +265,14 @@ export class UsbActions {
           p.connectors.findIndex((c) => padOf(c) === index),
           pad,
           'usb:usb-actions.pad.full',
+          failed,
         );
       },
       usbZero: async () => {
-        const p = this.#ports(true);
+        const failed = msg('usb:usb-actions.zero.failed');
+        const p = await failsAs(failed, () => this.#ports(true));
         const at = p.connectors.findIndex((c) => c?.device.api === 'virtual' && c.device.kind === 'gadget-zero');
-        await this.#toggle(p, at, { api: 'virtual', kind: 'gadget-zero' }, 'usb:usb-actions.zero.full');
+        await this.#toggle(p, at, { api: 'virtual', kind: 'gadget-zero' }, 'usb:usb-actions.zero.full', failed);
       },
     };
   }

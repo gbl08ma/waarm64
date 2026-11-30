@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { t, text } from '../web/i18n.ts';
 import type { NameCheck, TitleView } from '../web/names.ts';
-import { canRegister, checkWords, domainsLink, hasDomainsLink, heldDomains, endedWords, isLive, NameForm, needsAttention, type CheckShown, namesLine, parseTarget, repointed, subdomainOk, targetName, titleDates, titleState, titleTone, titlesOf, upkeepLine, zonePoints } from '../web/app/names-view.ts';
-import { msg, MsgError } from '../web/i18n.ts';
+import { canRegister, checkWords, domainsLink, hasDomainsLink, heldDomains, endedWords, isLive, NameForm, needsAttention, type CheckShown, namesLine, parseTarget, saveZone, repointed, subdomainOk, targetName, titleDates, titleState, titleTone, titlesOf, upkeepLine, zonePoints } from '../web/app/names-view.ts';
+import { msg, msgOf, MsgError } from '../web/i18n.ts';
 
 const NOW = 1_800_000_000_000;
 const v = (o: Partial<TitleView>): TitleView => ({ identityKey: 'k', room: 'r', link: 'l', name: 'mybox', state: 'active', points: [], ...o });
@@ -297,4 +297,15 @@ test('New name pointing a domain at the new key: what was at the old key moves, 
   assert.deepEqual(repointed([{ label: null, key: old }, { label: 'git', key: other }, { label: 'www', key: old }], old, now),
     [{ label: null, key: now }, { label: 'git', key: other }, { label: 'www', key: now }]);
   assert.equal(repointed([{ label: null, key: other }], old, now), undefined, 'nothing at the old key: left as it is');
+});
+
+test("a domain's Save that fails says so under its headline, the rows' check or the write as the cause (#164)", async () => {
+  const here = targetName('ab'.repeat(32), 'abcdefgh.p2p.internal');
+  const keys = (e: unknown) => [msgOf(e)?.key, msgOf((e as Error).cause)?.key, msgOf(e)?.params?.name];
+  let set: unknown;
+  await assert.rejects(saveZone('box', [{ label: 'ab--c', target: here }], async (p) => (set = p)), (e) => assert.deepEqual(keys(e), ['network:names-view.saveFailed', 'network:names-view.badLabel', 'box']) ?? true);
+  assert.equal(set, undefined, 'nothing written');
+  await assert.rejects(saveZone('box', [{ label: null, target: here }], async () => { throw new MsgError('network:names-view.badTarget', { target: 'x' }); }), (e) => assert.deepEqual(keys(e), ['network:names-view.saveFailed', 'network:names-view.badTarget', 'box']) ?? true);
+  await saveZone('box', [{ label: null, target: here }], async (p) => (set = p));
+  assert.deepEqual(set, [{ label: null, key: 'ab'.repeat(32) }]);
 });

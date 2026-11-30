@@ -5,7 +5,7 @@ import { estimateStored, importStored } from './disks.ts';
 import { msg, MsgError, t, type Msg } from '../i18n.ts';
 import { bytesText, createDisk, knownDisk, type NewDisk } from './machines.ts';
 import { askPersist } from './storage-report.ts';
-import { causes } from '../msg.ts';
+import { causes, msgOf } from '../msg.ts';
 import type { DiskRecord, MachineRecord } from './shape.ts';
 import type { Store } from './store.ts';
 import { checkUrl, type UrlCheck } from './urlcheck.ts';
@@ -30,6 +30,22 @@ const virtualSize = (head: Uint8Array | undefined, bytes: number) =>
  * gets a URL's check (the step shows it); `onProgress` a copy's progress, in words (undefined once it's done).
  */
 export async function makeDisk(
+  store: Store,
+  machine: MachineRecord,
+  d: Details,
+  onCheck: (c: UrlCheck) => void,
+  onProgress: (words: Msg | undefined) => void,
+): Promise<DiskRecord | undefined> {
+  try {
+    return await diskOf(store, machine, d, onCheck, onProgress);
+  } catch (e) {
+    // A URL's problems have their headline; a picker's Cancel isn't an error to show.
+    if (msgOf(e)?.key === 'disks:add-disk.urlProblems' || (e instanceof Error && e.name === 'AbortError')) throw e;
+    throw new MsgError('disks:add-disk.failed', undefined, { cause: e });
+  }
+}
+
+async function diskOf(
   store: Store,
   machine: MachineRecord,
   d: Details,

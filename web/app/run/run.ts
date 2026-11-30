@@ -24,6 +24,19 @@ export type SnapshotJob = {
 type Save = { [K in 'snapshot' | 'suspend']: Omit<Extract<ToWorker, { type: K }>, 'id'> }['snapshot' | 'suspend'];
 
 /**
+ * Save `kind`'s error when the run's worker ended under it: the save's headline (the worker's own for a failed save),
+ * the stop as its cause.
+ */
+const stopped = (kind: Save['type']) =>
+  new MsgError(
+    kind === 'suspend' ? 'machine:worker-snapshot.suspend.failed' : 'snapshots:worker-snapshot.notSaved',
+    undefined,
+    {
+      cause: new MsgError('snapshots:run.stopped'),
+    },
+  );
+
+/**
  * How long the machine worker's `stop` waits for a save in progress (a staged file's copy goes on after the resume:
  * a guest that powers off meanwhile must not cut it off), ms; the run's close waits that much longer for it.
  */
@@ -58,7 +71,7 @@ export class Run {
   about?: Extract<ToWorker, { type: 'start' }>['about'];
   readonly #holder: RunHolder;
   /** The saves in progress, by id. */
-  readonly #jobs = new Map<number, SnapshotJob>();
+  readonly #jobs = new Map<number, { job: SnapshotJob; kind: Save['type'] }>();
   #lastJob = 0;
   #closed: Promise<void> | undefined;
 
@@ -93,7 +106,8 @@ export class Run {
         this.worker.removeEventListener('message', heard);
         this.worker.terminate();
         this.gpu?.terminate();
-        this.failJobs(new MsgError('snapshots:run.stopped'));
+        for (const { job, kind } of this.#jobs.values()) job.error(stopped(kind));
+        this.#jobs.clear();
         resolve();
       };
       const timer = setTimeout(done, CLOSE_MS + 1500 + (this.#jobs.size ? SAVE_STOP_MS : 0));
@@ -113,22 +127,22 @@ export class Run {
    */
   save(m: Save, job: SnapshotJob) {
     if (this.#closed) {
-      job.error(new MsgError('snapshots:run.stopped'));
+      job.error(stopped(m.type));
       return;
     }
     const id = ++this.#lastJob;
-    this.#jobs.set(id, job);
+    this.#jobs.set(id, { job, kind: m.type });
     this.worker.postMessage({ ...m, id });
   }
   /** Save `id`'s job; with `end`, its last message (it's dropped). */
   job(id: number, end = false) {
     const j = this.#jobs.get(id);
     if (end) this.#jobs.delete(id);
-    return j;
+    return j?.job;
   }
   /** Every save in progress fails with `e` (the worker failed, or ended). */
   failJobs(e: unknown) {
-    for (const j of this.#jobs.values()) j.error(e);
+    for (const { job } of this.#jobs.values()) job.error(e);
     this.#jobs.clear();
   }
 

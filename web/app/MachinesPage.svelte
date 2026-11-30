@@ -33,7 +33,7 @@
   import { Actions } from './actions.svelte.ts';
   import { records } from './areas/records.svelte.ts';
   import { ask } from './ask.svelte.ts';
-  import { msg, t } from '../i18n.ts';
+  import { msg, MsgError, t } from '../i18n.ts';
   import { MachineEdit } from './machine-edit.svelte.ts';
   import { isRunning } from './machines.ts';
   import { storageReport } from './storage-report.ts';
@@ -148,7 +148,12 @@
   async function offFirst(m: MachineRecord) {
     if (!running.has(m.id)) return true;
     if (m.id !== current.id) {
-      runner.fail(msg('machines:MachinesPage.otherTab'));
+      // Every edit that needs it off is one of its disks' (adding, attaching, the Disks tab's).
+      runner.fail(
+        new MsgError('machines:machines.needsOff.disks', undefined, {
+          cause: new MsgError('machines:MachinesPage.otherTab'),
+        }),
+      );
       return false;
     }
     // The guest asked to shut down first where its agent can (the page's powerOff: web/app/run/clean-stop.ts).

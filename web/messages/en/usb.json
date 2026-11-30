@@ -249,7 +249,7 @@
   },
   "usb-live.notAttached": {
     "message": "Couldn't attach <name>{{name}}</name>",
-    "note": "Headline of an attach's error when the device worker said why (USB menu, Add a USB device, Home page's USB tab, message bar): the problems and their remedies follow under it. {{name}} is the device's name."
+    "note": "Headline of an attach's error (USB menu, Add a USB device, Home page's USB tab, message bar): the problems the device worker named and their remedies follow under it, or its error. {{name}} is the device's name."
   },
   "usb-live.noAnswer": {
     "message": "The machine's USB controller didn't answer. Check that the machine is still running.",
@@ -637,7 +637,7 @@
   },
   "usb-actions.stopped": {
     "message": "The machine isn't running in this tab. Start it to attach devices.",
-    "note": "Error when a USB device is attached (the USB menu, the Home page's USB tab) while the machine isn't running in this tab."
+    "note": "Why a USB device couldn't be attached (the USB menu, the Home page's USB tab) while the machine isn't running in this tab: the line under usb:usb-attach.attachFailed or usb:usb-actions.pad.failed."
   },
   "usb-attach.offer.gone": {
     "message": "<name>{{name}}</name> was unplugged from connector {{connector}}. If it came back as another device, such as a bootloader after a firmware upload, pick that one to attach it on the same connector.",
@@ -761,7 +761,31 @@
   },
   "usb-actions.edit.detachFirst": {
     "message": "Detach the device before changing its connector.",
-    "note": "Error when an attached USB device's connector is changed (the Home page's USB tab)."
+    "note": "Why an attached USB device's connector couldn't be changed (the Home page's USB tab): the line under usb:usb-actions.edit.failed."
+  },
+  "usb-actions.addFailed": {
+    "message": "Couldn't add the device",
+    "note": "Error headline (Add a USB device, the Home page's USB tab) when adding a USB device to a machine failed; why is the line under it (usb:usb-entries.machineGone, an attach's error, or the browser's)."
+  },
+  "usb-actions.edit.failed": {
+    "message": "Couldn't change the device's settings",
+    "note": "Error headline (the Home page's USB tab) when a USB device's connector or Attach at start couldn't be changed; why is the line under it (usb:usb-actions.edit.detachFirst, usb:usb-entries.machineGone, or the browser's error)."
+  },
+  "usb-actions.forget.failed": {
+    "message": "Couldn't forget the device",
+    "note": "Error headline (the Home page's USB tab) when Forget failed; why is the line under it (usb:usb-entries.machineGone, or the browser's error)."
+  },
+  "usb-actions.allow.failed": {
+    "message": "Couldn't allow <name>{{name}}</name>",
+    "note": "Error headline (the Home page's USB tab's Allow…, or the offer in the USB menu at a start) when the browser's chooser for a remembered USB device couldn't be opened; why is the line under it (usb:usb-live.noWebUsb, usb:usb-live.noWebHid, or the browser's error). {{name}} is the device's name."
+  },
+  "usb-actions.pad.failed": {
+    "message": "Couldn't attach the game pad",
+    "note": "Error headline in the USB menu when a game pad's checkbox couldn't attach it; why is the line under it (usb:usb-actions.pad.full, usb:usb-actions.pad.gone, usb:usb-actions.stopped, or the device worker's error)."
+  },
+  "usb-actions.zero.failed": {
+    "message": "Couldn't attach Gadget Zero",
+    "note": "Error headline in the USB menu when the test device's switch (`?usbzero=1`) couldn't attach it; why is the line under it (usb:usb-actions.zero.full, usb:usb-actions.zero.stopped, or the device worker's error). Gadget Zero is the device's name (usb:UsbMenu.zero)."
   },
   "usb-actions.zero.stopped": {
     "message": "The machine isn't running with a USB controller.",
@@ -769,14 +793,14 @@
   },
   "usb-actions.zero.full": {
     "message": "Every connector is in use.",
-    "note": "Error of the test device's switch (`?usbzero=1`, the USB menu) when no connector is free."
+    "note": "Why the test device's switch (`?usbzero=1`, the USB menu) couldn't attach it: no connector is free. The line under usb:usb-actions.zero.failed."
   },
   "usb-actions.pad.full": {
-    "message": "The game pad wasn't attached, because every USB connector is in use.",
-    "note": "Error of a game pad's checkbox in the USB menu when no USB connector is free."
+    "message": "Every USB connector is in use.",
+    "note": "Why a game pad's checkbox in the USB menu couldn't attach it: no USB connector is free. The line under usb:usb-actions.pad.failed."
   },
   "usb-actions.pad.gone": {
-    "message": "The game pad wasn't attached, because it is no longer connected to your computer.",
-    "note": "Error of a game pad's checkbox in the USB menu when the browser no longer lists that game pad."
+    "message": "The game pad is no longer connected to your computer.",
+    "note": "Why a game pad's checkbox in the USB menu couldn't attach it: the browser no longer lists that game pad. The line under usb:usb-actions.pad.failed."
   }
 }

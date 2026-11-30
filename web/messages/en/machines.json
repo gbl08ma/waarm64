@@ -621,7 +621,7 @@
   },
   "MachinesPage.otherTab": {
     "message": "The machine is running in another tab. Power it off there first.",
-    "note": "Home page: message bar text (also an error headline) when an edit that needs a machine off finds it running in another tab."
+    "note": "Home page: why an edit that needs a machine off couldn't be made (the line under machines:machines.needsOff.disks or machines:machines.needsOff.shape): it runs in another tab."
   },
   "MachinesPage.powerOff.confirm": {
     "message": "Forcibly power off <name>{{name}}</name> to make this change? Unsaved work in the guest will be lost.",

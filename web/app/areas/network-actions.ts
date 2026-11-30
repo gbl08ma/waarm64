@@ -108,7 +108,13 @@ export class NetworkActions {
   async attach(machine: string | undefined, i: number, c: Connection, authKey?: string) {
     const net = this.#net;
     if (c.ephemeral && machine && machine !== this.#m.netKey() && (await isRunning(machine)))
-      throw new MsgError('network:network-actions.ephemeral', { name: c.name });
+      throw new MsgError(
+        'network:network-actions.attachFailed',
+        { name: c.name },
+        {
+          cause: new MsgError('network:network-actions.ephemeral', { name: c.name }),
+        },
+      );
     if (this.#live(machine, i)) {
       await takeHeld(
         () => net.attach(i, c, authKey),
@@ -165,7 +171,15 @@ export class NetworkActions {
     if (settings().transientNet === c.id) remember({ transientNet: undefined });
     await this.#m.rereadRecord();
     await this.#net.refresh();
-    if (stranded) throw new MsgError('network:network-actions.stranded', { name: c.name });
+    // Deleted, its node left on the tailnet: said as the logout that failed (net-nodes.ts's Log out says it so).
+    if (stranded)
+      throw new MsgError(
+        'network:net-nodes.notLoggedOut',
+        { name: c.name },
+        {
+          cause: new MsgError('network:network-actions.stranded', { name: c.name }),
+        },
+      );
   }
 
   /**

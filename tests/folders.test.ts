@@ -8,13 +8,21 @@ import { chromium, type Browser } from 'playwright-core';
 import { startServer } from '../tools/serve.ts';
 import { attachFolder, createFolder, deleteFolder, detachFolder, editFolder, folderLock, folderSpecs, machinesWith, MAX_FOLDERS, moveFolder, preselect, rootNames, type Folder } from '../web/app/folders.ts';
 import { PageFolders, type FolderAccess } from '../web/app/folders-live.ts';
+import { deleteFolderOf, editFolderOf, withFolder } from '../web/app/folders-page.ts';
 import { mountUnit, sharesCredentials, sharesPathError } from '../web/app/shares-mount.ts';
 import { folderDir, Store } from '../web/app/store.ts';
 import { memoryFiles, memoryRecords } from '../web/app/store-backends.ts';
 import { createMachine } from '../web/app/machines.ts';
 import { guestWords } from '../web/app/guest-words.ts';
-import { msgOf } from '../web/msg.ts';
+import { msg, msgOf } from '../web/msg.ts';
 import { words } from './words.ts';
+
+/** An error's keys, its headline's first, its causes' after (`›` between). */
+const keysOf = (e: unknown) => {
+  const k: string[] = [];
+  for (let c = e; msgOf(c); c = (c as Error).cause) k.push(msgOf(c)!.key);
+  return k.join(' › ');
+};
 
 let browser: Browser;
 let base: string;
@@ -196,7 +204,7 @@ test('the live side: what a start serves, what waits, and what brings it in', as
   assert.equal(live.views()[1].problem, 'permission');
   await live.allow(host.id);
   assert.deepEqual(device.told.at(-1), { type: 'granted', id: host.id });
-  await assert.rejects(live.setReadOnly(m.id, host.id, true), (e) => msgOf(e)?.key === 'folders:folders-live.detachFirst');
+  await assert.rejects(live.setReadOnly(m.id, host.id, true), (e) => keysOf(e) === 'folders:folders-live.readOnlyFailed › folders:folders-live.detachFirst');
   // Attached while it runs, then detached.
   const third = await createFolder(store, { kind: 'opfs', name: 'Third' });
   await live.attach(m.id, third, true);
@@ -236,4 +244,34 @@ test('the live side: what a start serves, what waits, and what brings it in', as
   assert.equal(folderLock('x'), 'waarm64-folder:x');
   live.close();
   store.close();
+});
+
+test('the live side and the pane: a refusal reaches the user under what failed (#164)', async () => {
+  const store = newStore();
+  const access: FolderAccess = { directory: async (f) => fakeDir(f.id), query: async () => true, request: async () => true, pick: async () => undefined };
+  const live = new PageFolders({ store, me: () => 'This one', onChange() {}, access });
+  try {
+    const f = await createFolder(store, { kind: 'opfs', name: 'Data' });
+    const gone = 'ffffffffffff';
+    await assert.rejects(live.attach(gone, f, false), (e) => keysOf(e) === 'folders:folders-live.attachFailed › folders:folders.machineGone' && msgOf(e)?.params?.folder === 'Data');
+    await assert.rejects(live.detach(gone, f.id), (e) => keysOf(e) === 'folders:folders-live.detachFailed › folders:folders.machineGone');
+    await assert.rejects(live.move(gone, f.id, 1), (e) => keysOf(e) === 'folders:folders-live.moveFailed › folders:folders.machineGone');
+    await assert.rejects(live.setReadOnly(gone, f.id, true), (e) => keysOf(e) === 'folders:folders-live.readOnlyFailed › folders:folders.machineGone');
+    const m = await createMachine(store, { name: 'M' });
+    for (let k = 0; k < MAX_FOLDERS; k++) await attachFolder(store, m.id, (await createFolder(store, { kind: 'opfs', name: `f${k}` })).id, false);
+    await assert.rejects(live.attach(m.id, f, false), (e) => keysOf(e) === 'folders:folders-live.attachFailed › folders:folders.tooMany');
+    // The Shared folders pane's (folders-page.ts): its rename, Read-only, delete and file work.
+    const ghost = { ...f, id: gone, name: 'Ghost' };
+    await assert.rejects(editFolderOf(live, store, ghost, { name: 'New' }), (e) => keysOf(e) === 'folders:folders-page.renameFailed › folders:folders.folderGone' && msgOf(e)?.params?.name === 'Ghost');
+    await assert.rejects(editFolderOf(live, store, ghost, { readOnly: true }), (e) => keysOf(e) === 'folders:folders-page.readOnlyFailed › folders:folders.folderGone');
+    // Held by a machine (another tab's, as the page sees a lock it didn't take).
+    await navigator.locks.request(folderLock(f.id), async () => {
+      await assert.rejects(deleteFolderOf(live, store, f), (e) => keysOf(e) === 'folders:folders-page.deleteFailed › folders:folders-page.inUseElsewhere');
+      await assert.rejects(withFolder(f.id, true, msg('folders:FoldersPane.failed.empty', { name: 'Data' }), async () => {}), (e) => keysOf(e) === 'folders:FoldersPane.failed.empty › folders:folders-page.inUse');
+    });
+    assert.equal(await withFolder(f.id, true, msg('folders:FoldersPane.failed.empty', { name: 'Data' }), async () => 7), 7, 'free: it runs');
+  } finally {
+    live.close();
+    store.close();
+  }
 });

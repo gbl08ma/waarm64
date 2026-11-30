@@ -377,6 +377,12 @@ for (const [viewport, suffix] of [[WIDE, ''], [NARROW, '-narrow']] as const) {
           await page.locator('#add-disk .error').waitFor({ timeout: 10_000 });
           await shot(page, 'dialog-add-disk-url-refused');
         }
+        if (s === 'file') {
+          // Add before a file is picked: refused, under the add's headline.
+          await page.locator('#add-disk [data-action=add-disk]').click();
+          await page.locator('#add-disk .error').waitFor({ timeout: 10_000 });
+          await shot(page, 'dialog-add-disk-file-refused');
+        }
         await page.locator('#add-disk .buttons button', { hasText: /./ }).first().click(); // Back
       });
     }

@@ -6,7 +6,7 @@ import { bytesText } from './app/bytes.ts';
 import { CATALOGS } from './messages/en/index.ts';
 import { isMsg, isWire, fromWire, msg, msgOf, type Msg, type Param, type Params, type WireError } from './msg.ts';
 
-export { msg, MsgError, type Msg, type Params } from './msg.ts';
+export { failsAs, msg, MsgError, msgOf, type Msg, type Params } from './msg.ts';
 
 /** The page's language. One per load: a change takes a reload (nothing on the page renders its words again). */
 export const LANGUAGE = 'en';

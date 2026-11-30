@@ -6,7 +6,7 @@
 // reads it there). Nothing here asks the user: the Home page confirms first. DOM-free but for Web Locks (Node's
 // tests have them).
 import { t } from '../i18n.ts';
-import { MsgError } from '../msg.ts';
+import { msgOf, MsgError } from '../msg.ts';
 import { lockOverlay, locksInUse, overlayLock, writeOwnSize } from '../overlay.ts';
 import { createOverlay, switchOverlay } from './disks.ts';
 import { holdMachines } from './machine-hold.ts';
@@ -53,7 +53,7 @@ const overlayName = () => t('disks:page-disks.overlayName');
 const RESIZE_WAIT_MS = 2_000;
 
 /** A resize refused: the headline, and why (`cause`). */
-const refused = (cause: MsgError) => new MsgError('machines:resize.failed', undefined, { cause });
+const refused = (cause: unknown) => new MsgError('machines:resize.failed', undefined, { cause });
 
 /** The Web Locks held or asked for now, by name, in every tab, but a disk surface job's (web/overlay.ts `locksInUse`). */
 const locksHeld = locksInUse;
@@ -208,7 +208,16 @@ export async function resize(
     const now = await target(store, t);
     // Its overlay made meanwhile (a start): resized as itself, under that overlay's lock.
     if (first.fresh && !now.fresh) redo = true;
-    else await grown(store, now, size, opts.grow ? (had) => ({ from: had?.from ?? costs.size, to: size }) : undefined);
+    else
+      await grown(
+        store,
+        now,
+        size,
+        opts.grow ? (had) => ({ from: had?.from ?? costs.size, to: size }) : undefined,
+      ).catch((e: unknown) => {
+        // What the write met (the browser's storage full, the attachment gone meanwhile) under the resize's headline.
+        throw msgOf(e)?.key === 'machines:resize.failed' ? e : refused(e);
+      });
   } finally {
     release();
   }

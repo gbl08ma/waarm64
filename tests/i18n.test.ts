@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describe, errorText, marked, parts, plain, said, t, text, withNote } from '../web/i18n.ts';
-import { devText, fromWire, msg, msgOf, MsgError, toWire } from '../web/msg.ts';
+import { devText, failsAs, fromWire, msg, msgOf, MsgError, toWire } from '../web/msg.ts';
 import { checkDoc, checkSources, checkTests, loneLine, referenceProblems, stemOf, varsOf, type Catalogs } from '../tools/i18n-check.ts';
 import { words } from './words.ts';
 import { CATALOGS } from '../web/messages/en/index.ts';
@@ -78,6 +78,19 @@ test('errors: a headline and its causes as details, across postMessage', () => {
   assert.deepEqual(said('words'), { headline: 'words', details: [] });
   assert.deepEqual(said(msg('common:ask.ok')), { headline: 'OK', details: [], from: [msg('common:ask.ok')] });
   assert.equal(devText(msg('a:b.c', { n: 2, m: msg('a:b.d') })), 'a:b.c {n=2, m=(a:b.d)}');
+});
+
+test('errors: an action that fails says what failed, its refusal the cause; a picker\'s Cancel passes as it is (#164)', async () => {
+  const refusal = new MsgError('common:ask.ok');
+  const e = await failsAs(msg('common:ask.cancel'), async () => {
+    throw refusal;
+  }).catch((x: unknown) => x);
+  assert.equal(msgOf(e)?.key, 'common:ask.cancel');
+  assert.equal((e as Error).cause, refusal);
+  assert.deepEqual(describe(e), { headline: 'Cancel', details: ['OK'], from: [msg('common:ask.cancel'), msg('common:ask.ok')] });
+  const abort = new DOMException('The user aborted a request.', 'AbortError');
+  assert.equal(await failsAs(msg('common:ask.cancel'), () => Promise.reject(abort)).catch((x: unknown) => x), abort);
+  assert.equal(await failsAs(msg('common:ask.cancel'), async () => 3), 3);
 });
 
 test("errors: rendered words are the page's, an exception's own words a developer's (drawn as code)", () => {

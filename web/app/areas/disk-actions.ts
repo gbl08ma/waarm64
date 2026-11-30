@@ -2,7 +2,7 @@
 // its own, kept in this browser), a stored machine opened on the page, a transient machine's disk chosen or reset.
 // File disks allowed or chosen again are web/app/areas/file-actions.ts; changes in and the disk out are
 // web/app/areas/disk-changes.ts and disk-export.ts.
-import { msg, MsgError, t } from '../../i18n.ts';
+import { failsAs, msg, MsgError, t } from '../../i18n.ts';
 import { removeOverlay, overlayBytes } from '../../overlay.ts';
 import { ask } from '../ask.svelte.ts';
 import { current } from './current.svelte.ts';
@@ -145,7 +145,8 @@ export class DiskActions {
     await pw.exclusively(async () => {
       if (!(await pw.stopCleanly())) return; // kept running: this machine stays
       runner.d.net.machineOff();
-      const next = await loadStored(m.store, id);
+      // Gone meanwhile (another tab deleted it, or a disk of it): said under what failed.
+      const next = await failsAs(msg('machine:power-actions.cantOpen'), () => loadStored(m.store, id));
       [m.stored, m.storedError, m.chosen] = [next, undefined, undefined];
       history.replaceState(null, '', this.#addressOf(id));
       m.takeSize();

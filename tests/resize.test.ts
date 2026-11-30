@@ -430,7 +430,8 @@ test("finding 5: a resize whose record write is refused leaves the overlay's met
     }
     return update(kind, id, f);
   }) as Store['update'];
-  await assert.rejects(resize(store, { overlay: w.oa.id }, 16 * MiB, { grow: true }), /refused/);
+  // Under the resize's headline, the write's error its cause (#164).
+  await assert.rejects(resize(store, { overlay: w.oa.id }, 16 * MiB, { grow: true }), (e: unknown) => msgOf(e)?.key === 'machines:resize.failed' && (e as Error).cause instanceof Error && ((e as Error).cause as Error).message === 'refused');
   assert.equal((await store.get('overlays', w.oa.id))!.size, undefined);
   assert.equal((await overlayMeta(overlayDir(w.oa.id))).size, 0, 'the meta as the record says');
   // Cut off between the two (a tab closed): the meta has it, the record not; the next refresh takes it.

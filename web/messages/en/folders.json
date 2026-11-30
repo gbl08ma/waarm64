@@ -33,27 +33,55 @@
   },
   "folders.folderGone": {
     "message": "The folder was deleted.",
-    "note": "Error (Home page, Shared folders) when a folder is renamed or changed after another tab deleted it."
+    "note": "Why a folder couldn't be renamed or changed (Home page, Shared folders: the line under folders:folders-page.renameFailed or folders:folders-page.readOnlyFailed): another tab deleted it."
   },
   "folders.machineGone": {
     "message": "The machine was deleted.",
-    "note": "Error (Home page, Folders tab, the toolbar's Folders menu) when a folder is attached to, detached from or moved in a machine another tab deleted."
+    "note": "Why a folder couldn't be attached to, detached from or moved in a machine (Home page, Folders tab, the toolbar's Folders menu: the line under folders:folders-live.attachFailed, detachFailed, moveFailed or readOnlyFailed): another tab deleted the machine."
   },
   "folders.tooMany": {
     "message": "<name>{{name}}</name> already has {{max}} folders, the most a machine can have.",
-    "note": "Error (Folder wizard, Folders tab) when a folder is attached to a machine that has the most it may. {{name}} is the machine's name; {{max}} that most (16)."
+    "note": "Why a folder couldn't be attached (Folder wizard, Folders tab: the line under folders:folders-live.attachFailed): the machine has the most it may. {{name}} is the machine's name; {{max}} that most (16)."
   },
   "folders-page.inUse": {
     "message": "A machine is using this folder. Power it off or detach the folder first.",
-    "note": "Error on the Home page (Shared folders) when files are added, copied in or out, or the folder emptied while a machine has the folder."
+    "note": "Why files couldn't be added, copied in or out, or the folder emptied (Home page, Shared folders: the line under a folders:FoldersPane.failed.* headline): a machine has the folder."
   },
   "folders-page.inUseElsewhere": {
     "message": "A machine in another tab is using <name>{{name}}</name>. Power that machine off first.",
-    "note": "Error on the Home page (Shared folders) when a folder a machine in another tab has is deleted. {{name}} is the folder's name."
+    "note": "Why a folder couldn't be deleted (Home page, Shared folders: the line under folders:folders-page.deleteFailed): a machine in another tab has it. {{name}} is the folder's name."
+  },
+  "folders-page.renameFailed": {
+    "message": "Couldn't rename <name>{{name}}</name>",
+    "note": "Error headline (Home page, Shared folders) when renaming a folder failed; why is the line under it (folders:folders.folderGone, or the browser's error). {{name}} is the folder's name before the rename."
+  },
+  "folders-page.readOnlyFailed": {
+    "message": "Couldn't change <ui>Read-only</ui>",
+    "note": "Error headline (Home page, Shared folders) when a folder's Read-only check box couldn't be changed; why is the line under it (folders:folders.folderGone, or the browser's error)."
+  },
+  "folders-page.deleteFailed": {
+    "message": "Couldn't delete <name>{{name}}</name>",
+    "note": "Error headline (Home page, Shared folders) when deleting a folder failed; why is the line under it (folders:folders-page.inUseElsewhere, or the browser's error). {{name}} is the folder's name."
   },
   "folders-live.detachFirst": {
     "message": "The machine is using the folder. Detach it before changing <ui>Read-only</ui>.",
-    "note": "Error on the Home page's Folders tab when Read-only is changed on a folder the machine running in this tab has."
+    "note": "Why Read-only couldn't be changed on a folder the machine running in this tab has (the Home page's Folders tab: the line under folders:folders-live.readOnlyFailed)."
+  },
+  "folders-live.attachFailed": {
+    "message": "Couldn't attach <name>{{folder}}</name>",
+    "note": "Error headline (Folder wizard, a directory dropped on the page, the Home page's Folders tab) when a folder couldn't be attached to a machine; why is the line under it (folders:folders.machineGone, folders:folders.tooMany, or the browser's error). {{folder}} is the folder's name."
+  },
+  "folders-live.detachFailed": {
+    "message": "Couldn't detach the folder",
+    "note": "Error headline (the Home page's Folders tab, the toolbar's Folders menu) when Detach failed; why is the line under it (folders:folders.machineGone, or the browser's error)."
+  },
+  "folders-live.moveFailed": {
+    "message": "Couldn't move the folder",
+    "note": "Error headline (the Home page's Folders tab) when moving a folder up or down the machine's list failed; why is the line under it (folders:folders.machineGone, or the browser's error)."
+  },
+  "folders-live.readOnlyFailed": {
+    "message": "Couldn't change <ui>Read-only</ui>",
+    "note": "Error headline (the Home page's Folders tab) when a machine's folder's Read-only check box couldn't be changed; why is the line under it (folders:folders-live.detachFirst, folders:folders.machineGone, or the browser's error)."
   },
   "Folders.kind.host": {
     "message": "on your computer",
@@ -490,6 +518,22 @@
   "FoldersPane.busyNote": {
     "message": "A machine is using this folder. Its files can be changed here once the machine releases it.",
     "note": "Note under a folder in the browser's files (Home page, Shared folders) while a machine has it (the buttons are off)."
+  },
+  "FoldersPane.failed.add": {
+    "message": "Couldn't add the files to <name>{{name}}</name>",
+    "note": "Error headline (Home page, Shared folders) when Add files…, or files dropped on a folder, failed; why is the line under it (folders:folders-page.inUse, or the browser's error). {{name}} is the folder's name."
+  },
+  "FoldersPane.failed.copyOut": {
+    "message": "Couldn't copy <name>{{name}}</name> out",
+    "note": "Error headline (Home page, Shared folders) when copying a folder's files out to a directory of the computer failed; why is the line under it (folders:folders-page.inUse, or the browser's error). {{name}} is the folder's name."
+  },
+  "FoldersPane.failed.copyIn": {
+    "message": "Couldn't copy into <name>{{name}}</name>",
+    "note": "Error headline (Home page, Shared folders) when copying a directory of the computer into a folder failed; why is the line under it (folders:folders-page.inUse, or the browser's error). {{name}} is the folder's name."
+  },
+  "FoldersPane.failed.empty": {
+    "message": "Couldn't empty <name>{{name}}</name>",
+    "note": "Error headline (Home page, Shared folders) when emptying a folder failed; why is the line under it (folders:folders-page.inUse, or the browser's error). {{name}} is the folder's name."
   },
   "FoldersPane.add": {
     "message": "Add files…",

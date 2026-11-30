@@ -17,7 +17,7 @@
   import T from './T.svelte';
   import { Actions } from './actions.svelte.ts';
   import { ask } from './ask.svelte.ts';
-  import { msg, t, text } from '../i18n.ts';
+  import { failsAs, msg, t, text } from '../i18n.ts';
   import type { NamesConn, TitleView } from '../names.ts';
   import type { ZonePoint } from '../names-store.ts';
   import { pageNames } from './areas/names.svelte.ts';
@@ -29,7 +29,7 @@
     titleDates,
     titleState,
     titleTone,
-    zonePoints,
+    saveZone,
   } from './names-view.ts';
 
   type Props = { v: TitleView; conn: NamesConn; domain: string; here: string };
@@ -59,7 +59,8 @@
   async function save() {
     const saved = $state.snapshot(rows);
     // Saved: the rows are the base until the zone is read back (which then replaces them, in its own words).
-    if (await runner.run('', () => pageNames.setZone(conn, v.name, zonePoints(saved)))) base = saved;
+    if (await runner.run('', () => saveZone(v.name, saved, (points) => pageNames.setZone(conn, v.name, points))))
+      base = saved;
   }
   const revert = () => (rows = base.map((r) => ({ ...r })));
   async function letGo() {
@@ -67,7 +68,10 @@
       ok: t('network:DomainCard.release'),
       danger: true,
     });
-    if (sure) await runner.run('', () => pageNames.release(conn, v.name));
+    if (sure)
+      await runner.run('', () =>
+        failsAs(msg('network:DomainCard.release.failed', { name: v.name }), () => pageNames.release(conn, v.name)),
+      );
   }
 </script>
 
