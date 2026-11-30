@@ -49,7 +49,7 @@ import { providePage, type Page } from './page.ts';
 import { installBenchHooks } from './run/bench-hooks.ts';
 import { MemorySignal } from './run/memory-signal.ts';
 import { Messages, standingNote } from './run/messages.ts';
-import { diskFacts, machineTitle } from './run/page-disks.ts';
+import { diskFacts, machineTitle, overlayName } from './run/page-disks.ts';
 import { openChosen, PageMachine } from './run/page-machine.svelte.ts';
 import { PowerActions } from './run/power-actions.ts';
 import { Problems } from './run/problems.ts';
@@ -141,7 +141,7 @@ const agentActions = new AgentActions(
   growActions,
   netSettled,
   terminal,
-  new RenewOwed(recordMark(machine, store)),
+  new RenewOwed(recordMark(machine, store, () => overlayName(machine))),
 );
 const leaseActions = new LeaseActions({
   whenConnected: (grace, cancelled) => netSettled.when(grace, cancelled),

@@ -1796,7 +1796,7 @@ test("a template's renewal is the machine's (web/app/renew-owed.ts): owed by eac
     return next;
   } };
   const writes: boolean[] = [];
-  const mark = recordMark(machine as unknown as Parameters<typeof recordMark>[0], store as unknown as Parameters<typeof recordMark>[1]);
+  const mark = recordMark(machine as unknown as Parameters<typeof recordMark>[0], store as unknown as Parameters<typeof recordMark>[1], () => undefined);
   const link = () => new AgentLink(channel().port1, pageCaps(false));
   const owed = new RenewOwed(mark);
   // A run that restores a template: owed from `restored`, the machine's once it loaded.
@@ -1837,6 +1837,31 @@ test("a template's renewal is the machine's (web/app/renew-owed.ts): owed by eac
   assert.equal(f.owesRenew, false);
   assert.deepEqual(writes, [true, false, true, false]);
   for (const l of [a, b, c, d, e, f]) l.close();
+});
+
+// Review sound-renew-overlay-asks 2: every machine not stored shared one key, so a template stopped before RENEWED made
+// the next, unrelated disk opened on the page owe RENEW (its identity regenerated, its saves flagged as templates).
+test("a transient machine's renewal is its disk's (web/app/renew-owed.ts): another disk chosen on the page owes nothing, the same one chosen again still does", async () => {
+  let disk: string | undefined = 'waarm64-disk-a';
+  const store = { update: async () => assert.fail('a transient machine has no record') };
+  const mark = recordMark({}, store as unknown as Parameters<typeof recordMark>[1], () => disk);
+  const link = () => new AgentLink(channel().port1, pageCaps(false));
+  const owed = new RenewOwed(mark);
+  const a = link();
+  owed.begin(a);
+  owed.restored(true, a); // a template's snapshot file loaded, stopped before RENEWED
+  await owed.loaded();
+  disk = 'waarm64-disk-b'; // another disk opened as the root disk
+  const b = link();
+  owed.begin(b);
+  assert.equal(b.owesRenew, false, 'an unrelated disk owes nothing');
+  b.renewal.onRenewed?.(); // its RENEWED is its own
+  await new Promise((r) => setTimeout(r, 0));
+  disk = 'waarm64-disk-a'; // the template's disk chosen again: its overlay holds the template's identity still
+  const c = link();
+  owed.begin(c);
+  assert.equal(c.owesRenew, true, "the template's disk owes it still");
+  for (const l of [a, b, c]) l.close();
 });
 
 test("a template (tools/snapshot-template.ts, web/snapshot-file.ts `asTemplate`): the header's flag set and dropped, the frames untouched", async () => {

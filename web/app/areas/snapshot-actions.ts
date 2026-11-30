@@ -6,7 +6,7 @@ import type { SnapshotDisk } from '../../snapshot.ts';
 import { SNAPSHOT_VERSION } from '../../snapshot-file.ts';
 import { ask } from '../ask.svelte.ts';
 import { askPersist } from '../storage-report.ts';
-import type { FromWorker, ToWorker } from '../protocol.ts';
+import type { ToWorker } from '../protocol.ts';
 import { newId } from '../shape.ts';
 import { snapshotPath } from '../store.ts';
 import type { Core } from '../run/core.ts';
@@ -14,11 +14,8 @@ import { progressText, withNote } from '../run/messages.ts';
 import type { Run } from '../run/run.ts';
 import { download, savePicker } from './disk-export.ts';
 import { dropDownload, holdStaging, keepForDownload, removeStale } from '../../snapshot-stage.ts';
-import { messageBar } from './message-bar.svelte.ts';
+import { snapshotNumbers, suspendNumbers, type Done } from './snapshot-numbers.ts';
 import { isLive, power } from './power.svelte.ts';
-
-/** A snapshot's end, as the worker says it. */
-type Done = Extract<FromWorker, { type: 'snapshot-done' }>;
 
 /** What `emptyPorts` detached, to attach again after. */
 export type Unplugged = Awaited<ReturnType<NonNullable<Run['usb']>['detachAll']>>;
@@ -53,12 +50,27 @@ function fileName(machine: string, d: Date) {
 
 export class SnapshotActions {
   readonly #d: SnapshotDeps;
+  /** A save prepares (a device's refusal, the questions, the ports emptied) before it sets `power.saving`. */
+  #preparing = false;
   /** Made once, at the page's start: a crashed save's staging files (no page holds them) are removed then. */
   constructor(d: SnapshotDeps) {
     this.#d = d;
     void removeStale().catch((e: unknown) => console.warn('waarm64: stale snapshot staging files:', e));
   }
 
+  /**
+   * A save (`f`), unless another prepares: a second asked meanwhile (a double press, a shortcut) is none, or both would
+   * empty the ports and the one that gives up would attach back the devices during the other's save.
+   */
+  async #alone(f: () => Promise<void>) {
+    if (this.#preparing) return;
+    this.#preparing = true;
+    try {
+      await f();
+    } finally {
+      this.#preparing = false;
+    }
+  }
   /** The run `r`, still the page's, running and not busy: a snapshot can be taken of it. */
   #ready(r: Run) {
     return r.live() && !power.busy && isLive(power.state);
@@ -190,9 +202,11 @@ export class SnapshotActions {
     // A stored machine's is kept at once, named by the time (Snapshot is the toolbar's panic button: renamed later, on the Home page).
     if (s && !o.toFile) return this.keep(d.toLocaleString());
     const suggestedName = fileName(s ? s.record.name.replace(/[^\w.-]+/g, '-') : m.name, d);
-    if (await this.#refused(r, 'snapshot', t('snapshots:snapshot-actions.runsOn.noFile'))) return;
-    const ready = await this.#toFile(r, suggestedName);
-    if (ready) await this.#saveFile(r, o.whole, suggestedName, ready);
+    return this.#alone(async () => {
+      if (await this.#refused(r, 'snapshot', t('snapshots:snapshot-actions.runsOn.noFile'))) return;
+      const ready = await this.#toFile(r, suggestedName);
+      if (ready) await this.#saveFile(r, o.whole, suggestedName, ready);
+    });
   }
 
   /** Asked first, a large 3D state; then the picker (a cancel: none); then the USB ports emptied. */
@@ -243,20 +257,7 @@ export class SnapshotActions {
         downloaded = !!done.file;
       }
       parts.length = 0;
-      const { bytes, pausedMs, stateMs, blobBytes, hintMs, hinted, phases, staging } = done;
-      // For tools: the file's bytes, the pause's ms (and the devices' state's), the 3D contents' bytes, the balloon's
-      // hint, where the time went (protocol.ts `SaveTimes`), and whether it went through a staging file.
-      messageBar.snapshot = JSON.stringify({
-        kind: 'file',
-        bytes,
-        pausedMs,
-        stateMs,
-        blobBytes,
-        hintMs,
-        hinted,
-        phases,
-        staging,
-      });
+      snapshotNumbers('file', done, { staging: done.staging });
       this.#saved(r, 'file', handle?.name ?? suggestedName, done);
     } catch (e) {
       this.#failed(r, e, t('snapshots:snapshot-actions.runsOn.noFile'));
@@ -269,7 +270,10 @@ export class SnapshotActions {
   }
 
   /** Keeps a snapshot of the running stored machine in the browser (its file in OPFS first, then its record). */
-  async keep(name: string) {
+  keep(name: string) {
+    return this.#alone(() => this.#keep(name));
+  }
+  async #keep(name: string) {
     const m = this.#d.machine;
     const r = m.run;
     const s = m.stored;
@@ -311,18 +315,7 @@ export class SnapshotActions {
         });
         return done;
       });
-      const { bytes, pausedMs, stateMs, blobBytes, hintMs, hinted, phases } = done;
-      messageBar.snapshot = JSON.stringify({
-        kind: 'kept',
-        bytes,
-        pausedMs,
-        stateMs,
-        blobBytes,
-        hintMs,
-        hinted,
-        id,
-        phases,
-      });
+      snapshotNumbers('kept', done, { id });
       this.#saved(r, 'kept', name, done);
     } catch (e) {
       this.#failed(r, e, t('snapshots:snapshot-actions.runsOn.nothingKept'));
@@ -333,7 +326,10 @@ export class SnapshotActions {
 
   // Suspend: the machine stops with its memory kept beside its disk in this browser; the next start (this page opened
   // again, Start) resumes it. Nothing is asked: nothing is lost.
-  async suspend() {
+  suspend() {
+    return this.#alone(() => this.#suspend());
+  }
+  async #suspend() {
     const { machine: m, messages } = this.#d;
     const r = m.run;
     if (!r || power.busy || !isLive(power.state)) return;
@@ -355,16 +351,14 @@ export class SnapshotActions {
         chunk: () => undefined,
         // The `suspended` state that follows ends it (web/app/run/worker-messages.ts); for tools, its numbers.
         done: (m) => {
-          if (m.type === 'suspend-done') {
-            const { bytes, pausedMs, phases } = m;
-            messageBar.snapshot = JSON.stringify({ kind: 'suspend', bytes, pausedMs, phases });
-          }
+          if (m.type === 'suspend-done') suspendNumbers(m);
         },
-        // It runs on.
+        // It runs on, its clock held during the pause (if it came to one) set as a snapshot's resume does.
         error: (e) => {
           power.saving = power.paused = false;
           r.input.hold(false);
           if (r.live()) {
+            this.#d.agent.syncClock();
             messages.setState(power.state);
             messages.notify(withNote(e, t('machine:snapshot-actions.runsOn')), 'error');
           }

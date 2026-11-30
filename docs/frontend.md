@@ -1452,7 +1452,9 @@ long the machine was paused (the numbers are also in `#message`'s `data-snapshot
 tools: below), and the machine runs as before. Only the writing is between pause and resume: the picked
 file's stream is opened before and closed (flushed) after (a staged file's copy into it, below, comes after the
 resume too), and nothing is hashed. One save at a
-time: while it runs Restart, Power off, Suspend, Snapshot and Load snapshot are disabled, and a disk's Export, Open
+time: while one prepares (a device's refusal, the questions, the picker, the USB ports emptied) another asked by a
+shortcut or a double press is none (`SnapshotActions` `#alone`: both would empty the ports, and the one that gave up
+would attach the devices back during the other's save); while it runs Restart, Power off, Suspend, Snapshot and Load snapshot are disabled, and a disk's Export, Open
 disk and Import changes say to wait; one asked meanwhile anyway (the agent link, a race) is refused with words for the
 save in progress ([Another snapshot is already being saved.](ui:snapshots:worker-snapshot.saving.cause), [The machine is being suspended.](ui:snapshots:worker-snapshot.suspending.cause);
 a Suspend's: [A snapshot is being saved. Suspend the machine once it's done.](ui:machine:worker-snapshot.suspend.busy.cause), [The machine is already being suspended.](ui:machine:worker-snapshot.suspend.suspending.cause)). The run loop is not disturbed by the pause
@@ -1638,7 +1640,8 @@ default**; `?clocksync=1` or `0` decides for the page, the last one if there are
 `CAP.TIME`, and the agent sets CLOCK_REALTIME to it unless it is within 50 ms already:
 - **at each agent's HELLO**: a boot, the agent started again, and **a restore** (a snapshot loaded, a suspended machine
   resumed): the restore resets the guest's vsock transport, so the restored agent connects again at once;
-- **after a save's pause** (Snapshot, a kept snapshot: `SnapshotActions`' end), which the guest's clock didn't see;
+- **after a save's pause** (Snapshot, a kept snapshot: `SnapshotActions`' end; a Suspend that failed, after which the
+  machine runs on), which the guest's clock didn't see;
 - **when the host's own sleep shows**: every 10 s (`SLEEP_CHECK_MS`) the page compares `Date.now()` with
   `performance.now()`, which the guest's counter follows and which may not count a laptop's sleep; past 2 s apart
   (`SLEEP_GAP_MS`) since the last check, it sends the time.

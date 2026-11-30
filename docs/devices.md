@@ -371,8 +371,9 @@ worker's `restored` says `template`, and the run's link owes RENEW (64 random by
 the HELLO of an agent with `CAP.RENEW`, once a connection (a connection that ends before RENEWED sends it again at the
 next; the agent renews once at a time, so a RENEW during the keys' helper is the same renewal's). **The debt is the
 machine's, not the run's** (web/app/renew-owed.ts): from the restore's `loaded` (before its vCPUs run) to RENEWED, the
-page knows it, and a stored machine's record keeps it (`renewOwed`) for its next load; each run's link owes RENEW from
-its start while the machine does, so a boot before RENEWED (Restart, the guest's own reboot, Off then Start, a resume
+page knows it, and a stored machine's record keeps it (`renewOwed`) for its next load (a machine not stored is known by
+its own disk's overlay, `recordMark`: another disk opened on the page owes nothing, the same one opened again owes it
+still); each run's link owes RENEW from its start while the machine does, so a boot before RENEWED (Restart, the guest's own reboot, Off then Start, a resume
 that boots instead, the tab closed and the machine started again) renews the template's identity still on its disk.
 A restore of a snapshot that is no template ends the debt (its identity is its own); a disk reset or replaced
 meanwhile renews once more, which is harmless. **A save while RENEW
