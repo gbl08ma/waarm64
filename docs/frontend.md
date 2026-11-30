@@ -1453,7 +1453,9 @@ tools: below), and the machine runs as before. Only the writing is between pause
 file's stream is opened before and closed (flushed) after (a staged file's copy into it, below, comes after the
 resume too), and nothing is hashed. One save at a
 time: while it runs Restart, Power off, Suspend, Snapshot and Load snapshot are disabled, and a disk's Export, Open
-disk and Import changes say to wait. The run loop is not disturbed by the pause
+disk and Import changes say to wait; one asked meanwhile anyway (the agent link, a race) is refused with words for the
+save in progress ([Another snapshot is already being saved.](ui:snapshots:worker-snapshot.saving.cause), [The machine is being suspended.](ui:snapshots:worker-snapshot.suspending.cause);
+a Suspend's: [A snapshot is being saved. Suspend the machine once it's done.](ui:machine:worker-snapshot.suspend.busy.cause), [The machine is already being suspended.](ui:machine:worker-snapshot.suspend.suspending.cause)). The run loop is not disturbed by the pause
 (`runAsync` keeps returning `BUDGET`), the status timer and the flash keeper only read.
 
 **Where a save's and a load's time went, for tools** (always on: a few `performance.now()` calls a frame; read by
@@ -1470,7 +1472,8 @@ for it after the hint, before the pause); and `close` (the output closed: a file
 after the resume, a suspended copy's before the stop), `copy` (a staged file's copy into the picked file, after the
 resume; 0 for none). A start from a snapshot or a suspended copy posts `loaded` once
 it is `running`, its vCPUs waiting for the page's answer (`recorded`: a stored machine's restore recorded as loaded,
-machines.md §5.2 "A restore's records"), and `#message`'s `data-load` has its phases (ms; protocol.ts `LoadPhases`, web/snapshot.ts `RestorePhases`):
+machines.md §5.2 "A restore's records"; a Snapshot or Suspend asked meanwhile, enabled since `running`, waits for the
+run too, as do their checks: their pause would start the vCPUs, web/app/worker-saving.ts `runGate`), and `#message`'s `data-load` has its phases (ms; protocol.ts `LoadPhases`, web/snapshot.ts `RestorePhases`):
 `prepare` (the core fetched and compiled, the firmware's files), `check` (the whole file's checksums before anything is
 touched: `checkRead`, `checkCrc`; 0 in the page's one pass, platform.md "One pass", whose `state` is from its start to
 its first RAM frame and `ram` the rest of it, the DISK frames checked), `state` (the CORE, DEVS and BLOB frames), `ram` (RAM's frames read and placed),

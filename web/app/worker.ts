@@ -29,8 +29,8 @@ import { stopRam } from './worker-ram.ts';
 import { answerLoaded, post, postLoaded, state } from './worker-post.ts';
 import { flashLoaded, keepFlash } from './worker-flash.ts';
 import { limitJit, status, watchKeyboard } from './worker-status.ts';
-import { checkSnapshot, saveSnapshot, spareBuffer, suspend, TAIL, type Running } from './worker-snapshot.ts';
-import { dropping, saveSettled } from './worker-saving.ts';
+import { TAIL, type Running } from './worker-snapshot.ts';
+import { dropping, runGate, saveSettled } from './worker-saving.ts';
 import {
   loadPhases,
   bootOptions,
@@ -74,24 +74,14 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       start(m).catch((err: unknown) => {
         // A failed start is this worker's end: the page terminates it next (web/app/run/run.ts `close`), and the
         // warm workers end with it, with those the start ended (a terminate here, just before, stranded both threads
-        // in Chromium: #286, https://github.com/gbl08ma/waarm64/issues/330).
+        // in Chromium: #286, https://github.com/gbl08ma/waarm64/issues/330). A save waiting for its run is refused.
+        runGate.open();
         starting.settle(true);
         warming.end({ ending: true });
         if (stopping) return;
         const [problem, error] = explain(err, MACHINES[m.config.machine], { restoring, ramMiB });
         state(vm ? 'crashed' : 'failed', { error, problem });
       });
-      break;
-    case 'snapshot':
-      void saveSnapshot(running(), m.id, m.handle, m.keep, m.whole, m.stage, m.template);
-      break;
-    case 'suspend':
-      void suspend(running(), m.id, m.template);
-      break;
-    case 'snapshot-spare':
-      return spareBuffer(m.id, m.buffer);
-    case 'snapshot-check':
-      void checkSnapshot(running(), m.id, m.what);
       break;
     case 'caps':
       return lateCaps.got(m.caps);
@@ -103,6 +93,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       return answerLoaded();
     case 'stop':
       stopping = true;
+      runGate.open(); // a save waiting for the run is refused (`running`)
       answerLoaded(); // a start waiting for the page's answer to `loaded` ends (`stopped`)
       starting.settle(true); // what the start ended goes with this worker
       stopRam(); // at once: its idle end, due meanwhile, would terminate it just before this worker's end
@@ -117,7 +108,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       })();
       break;
     default:
-      asked(vm, m); // the profilers, the heap, the disks' compaction
+      asked(vm, m, running); // the saves, the profilers, the heap, the disks' compaction
   }
 };
 
@@ -157,10 +148,10 @@ const inPlace = (slot: number) => {
   return d?.type === 'blk' && !!d.overlay?.startsWith('disks/');
 };
 
-/** The running machine for a snapshot or a suspension; none while it boots, stops or has stopped. */
+/** The running machine for a snapshot or a suspension; none before its run, while it stops or once it has stopped. */
 function running(): Running | undefined {
   const [v, machine] = [vm, current];
-  if (!v || !session || !machine || stopping || closed) return undefined;
+  if (!runGate.runs || !v || !session || !machine || stopping || closed) return undefined;
   return {
     vm: v,
     session,
@@ -275,6 +266,7 @@ async function start(m: StartMessage, note?: unknown): Promise<void> {
   if (restored && !stopped()) await postLoaded(loadPhases(t0, prepared, restored));
   if (!replaced(discards ? home : undefined, stopped)) return; // stopped meanwhile: `stop` closes it
   starting.settle(false); // the machine runs: what the start ended goes now
+  runGate.open(true); // a save may pause it from here
   const marker = m.config.dev.guestReadyOnly ? undefined : machine.ready; // `?ready=guest`: only the guest's signs
   return run({ ...machine, ready: marker }, plan, ioOf(plan, m, machine, devices), !!snapshot);
 }

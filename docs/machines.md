@@ -680,7 +680,8 @@ The file's format, what the core saves and the page's toolbar and header fields:
   - **`loaded`** (the worker's, before the vCPUs run: web/app/run/restore-loaded.ts) clears `restoring` and
     `restoreFirst` in one write: from then on everything the restore attached is the machine's. The vCPUs wait for
     the page's answer (`recorded`, sent once that write settled; web/app/worker-post.ts `postLoaded`), so the guest
-    writes nothing before it: a guest resuming the disk requests in flight at the snapshot wrote within microseconds,
+    writes nothing before it (a save asked meanwhile waits for the run: its pause would start them; web/app/worker-saving.ts
+    `runGate`): a guest resuming the disk requests in flight at the snapshot wrote within microseconds,
     which cleared the fill's token before a refused record could be undone (PERF loop 86). Refused (the storage
     full), the run is stopped and the page says so ([The snapshot loaded, but the browser's storage refused to record that the machine's disks are now the snapshot's. The machine was stopped, and its restore is undone as one that didn't finish. Retry restores the snapshot again.](ui:snapshots:restore-loaded.notRecorded.cause)): the restore is
     still one that never loaded, as a whole (the guest never ran), and its Retry restores it again. After the write, a

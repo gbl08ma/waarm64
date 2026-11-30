@@ -793,11 +793,15 @@
   },
   "worker-snapshot.saving": {
     "message": "Couldn't save the snapshot",
-    "note": "Error in the message bar (under the toolbar) when a snapshot is asked while another is written: the headline; why is the cause under it (snapshots:worker-snapshot.saving.cause)."
+    "note": "Error in the message bar (under the toolbar) when a snapshot is asked while another is written or the machine is being suspended: the headline; why is the cause under it (snapshots:worker-snapshot.saving.cause, snapshots:worker-snapshot.suspending.cause)."
   },
   "worker-snapshot.saving.cause": {
     "message": "Another snapshot is already being saved.",
     "note": "Error details: the cause under the headline snapshots:worker-snapshot.saving, on the line under it in the same place; what happened, and what the user can do if anything."
+  },
+  "worker-snapshot.suspending.cause": {
+    "message": "The machine is being suspended.",
+    "note": "Error details: the cause under the headline snapshots:worker-snapshot.saving when a snapshot is asked while the machine is being suspended, on the line under it in the same place; what happened."
   },
   "worker-snapshot.ended": {
     "message": "The machine stopped before it could be paused.",

@@ -129,3 +129,44 @@ test("review/device-errors-suspend-start finding 6: a suspend waits for the last
     g.self = had;
   }
 });
+
+test("review/names-pause-suspend finding P2: the suspended note names only the buttons the message bar offers then", () => {
+  // web/app/run/problems.ts `suspended`: Resume and Boot instead.
+  const offered = [t('machine:problems.resume'), t('machine:problems.bootInstead')];
+  const labels = named(new MsgError('machine:worker-snapshot.suspended', { size: 1 }));
+  assert.ok(labels.length, 'the check reads the buttons the words name');
+  for (const label of labels) assert.ok(offered.includes(label), `names ${label}, not one of its buttons`);
+});
+
+test('review/names-pause-suspend finding P5: a save or a suspend asked during a suspend says a suspend is under way', async () => {
+  const { dropping } = await import('../web/app/worker-saving.ts');
+  const { saveSnapshot, suspend } = await import('../web/app/worker-snapshot.ts');
+  const g = globalThis as Record<string, unknown>;
+  const had = g.self;
+  const posted: { type: string; id: number; error?: { msg?: { key: string }; cause?: { msg?: { key: string } } } }[] = [];
+  g.self = { postMessage: (m: (typeof posted)[number]) => posted.push(m) };
+  let land!: () => void;
+  const was = dropping.settled;
+  dropping.settled = new Promise<void>((r) => (land = r)); // the first suspend waits here, in progress
+  const r = {
+    home: 'machines/1',
+    codec: () => Promise.reject(new Error('the test ends the suspend here')),
+    vm: { resume() {}, release() {} },
+  } as unknown as Running;
+  const refusal = (id: number) => {
+    const e = posted.find((m) => m.id === id && m.type === 'snapshot-error')?.error;
+    return [e?.msg?.key, e?.cause?.msg?.key];
+  };
+  try {
+    const first = suspend(r, 1);
+    await suspend(r, 2);
+    await saveSnapshot(r, 3);
+    assert.deepEqual(refusal(2), ['machine:worker-snapshot.suspend.busy', 'machine:worker-snapshot.suspend.suspending.cause'], 'a second suspend');
+    assert.deepEqual(refusal(3), ['snapshots:worker-snapshot.saving', 'snapshots:worker-snapshot.suspending.cause'], 'a snapshot');
+    land();
+    await first;
+  } finally {
+    dropping.settled = was;
+    g.self = had;
+  }
+});

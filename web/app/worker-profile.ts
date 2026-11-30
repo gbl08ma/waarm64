@@ -1,17 +1,29 @@
-// The machine worker's answers to the page's asks about the running machine `vm` (web/app/worker.ts `asked`): the
-// profilers, for benchmarks (docs/benchmarking.md: the guest PC sampler and the vCPU timeline), its heap's use, the
-// disks' overlays compacted (after the guest's trim: web/app/areas/trim-actions.ts), and the questions about its
-// surfaces (web/surface.ts: `inspect`).
+// The machine worker's answers to the page's asks about the running machine `vm` (web/app/worker.ts `asked`): its
+// saves (web/app/worker-snapshot.ts), the profilers, for benchmarks (docs/benchmarking.md: the guest PC sampler and the
+// vCPU timeline), its heap's use, the disks' overlays compacted (after the guest's trim: web/app/areas/trim-actions.ts),
+// and the questions about its surfaces (web/surface.ts: `inspect`).
 import type { Vm } from '../vm.ts';
 import { startSampler, startTimeline, type Timeline } from '../profiler.ts';
 import type { ToWorker } from './protocol.ts';
 import { answerBuffers, type InspectAnswer, type InspectQuery } from '../surface.ts';
 import { post } from './worker-post.ts';
 import { inspectRam } from './worker-ram.ts';
+import { saveSnapshot, spareBuffer, suspend, type Running } from './worker-snapshot.ts';
+import { MsgError, toWire } from '../msg.ts';
+import { runGate } from './worker-saving.ts';
 
-/** Answers `m` if it is one of these asks (a profiler on or off, the heap, the compaction, a surface). */
-export function asked(vm: Vm | undefined, m: ToWorker) {
-  if (m.type === 'profile') void profile(vm, m.on, m.id);
+/**
+ * Answers `m` if it is one of these asks: a save's (a snapshot, a suspend, their check, of the machine `running` says
+ * once its run has begun: they wait for it, `runGate`; a chunk's buffer back), a profiler on or off, the heap, the
+ * compaction, a surface.
+ */
+export function asked(vm: Vm | undefined, m: ToWorker, running: () => Running | undefined) {
+  const later = (f: () => Promise<void>) => void runGate.begun.then(f);
+  if (m.type === 'snapshot') later(() => saveSnapshot(running(), m.id, m.handle, m.keep, m.whole, m.stage, m.template));
+  else if (m.type === 'suspend') later(() => suspend(running(), m.id, m.template));
+  else if (m.type === 'snapshot-check') later(() => checkSnapshot(running(), m.id, m.what));
+  else if (m.type === 'snapshot-spare') spareBuffer(m.id, m.buffer);
+  else if (m.type === 'profile') void profile(vm, m.on, m.id);
   else if (m.type === 'timeline') void timeline(vm, m.on, m.id);
   else if (m.type === 'heap') {
     if (vm) post({ type: 'heap', id: m.id, heap: vm.heapUse() });
@@ -27,6 +39,27 @@ export function asked(vm: Vm | undefined, m: ToWorker) {
       .catch((): InspectAnswer => ({ kind: 'none' }))
       .then((answer) => post({ type: 'inspected', id, answer }, answerBuffers(answer)));
   }
+}
+
+/**
+ * Answers `snapshot-check`: what a device would refuse a snapshot or a suspend (`what`) for now (Vulkan in use, a
+ * video decoding: `Vm.refusal`), as the save would say it, or nothing. The page asks before it touches the machine
+ * (the USB ports emptied, the pause); the save asks the devices again, paused.
+ */
+export async function checkSnapshot(r: Running | undefined, id: number, what: 'snapshot' | 'suspend') {
+  let refused;
+  try {
+    const why = r && (await r.vm.refusal());
+    if (why)
+      refused = toWire(
+        what === 'snapshot'
+          ? new MsgError('snapshots:worker-snapshot.notSaved', {}, { cause: why })
+          : new MsgError('machine:worker-snapshot.suspend.failed', {}, { cause: why }),
+      );
+  } catch {
+    // Not answered: the save decides.
+  }
+  post({ type: 'snapshot-check', id, ...(refused ? { refused } : {}) });
 }
 
 /**

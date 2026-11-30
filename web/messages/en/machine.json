@@ -613,19 +613,23 @@
   },
   "worker-snapshot.suspend.busy": {
     "message": "Couldn't suspend the machine",
-    "note": "Error in the message bar (under the toolbar) when Suspend is asked while a snapshot is being written: the headline; what to do is the cause under it (machine:worker-snapshot.suspend.busy.cause)."
+    "note": "Error in the message bar (under the toolbar) when Suspend is asked while a snapshot is being written or the machine is being suspended: the headline; what to do or what happened is the cause under it (machine:worker-snapshot.suspend.busy.cause, machine:worker-snapshot.suspend.suspending.cause)."
   },
   "worker-snapshot.suspend.busy.cause": {
     "message": "A snapshot is being saved. Suspend the machine once it's done.",
     "note": "Error details: the cause under the headline machine:worker-snapshot.suspend.busy, on the line under it in the same place; what to do."
+  },
+  "worker-snapshot.suspend.suspending.cause": {
+    "message": "The machine is already being suspended.",
+    "note": "Error details: the cause under the headline machine:worker-snapshot.suspend.busy when Suspend is asked while the machine is being suspended, on the line under it in the same place; what happened."
   },
   "worker-snapshot.phase.suspending": {
     "message": "Suspending the machine",
     "note": "The machine's state in the status bar while Suspend writes its memory (a percentage may follow)."
   },
   "worker-snapshot.suspended": {
-    "message": "The machine is suspended, and its memory ({{size, bytes}}) is kept in this browser. <ui>Start</ui> resumes it where it was. <ui>Boot instead</ui> starts it from its disk, as after a power cut.",
-    "note": "Note in the message bar (under the toolbar) once the machine was suspended (Start and Boot instead follow); {{size}} is what its memory takes in this browser. The markers frame the message bar's buttons' words (machine:problems.resume, machine:problems.bootInstead)."
+    "message": "The machine is suspended, and its memory ({{size, bytes}}) is kept in this browser. <ui>Resume</ui> starts it again where it was left. <ui>Boot instead</ui> starts it from its disk, as after a power cut.",
+    "note": "Note in the message bar (under the toolbar) once the machine was suspended (Resume and Boot instead follow); {{size}} is what its memory takes in this browser. The markers frame the message bar's buttons' words (machine:problems.resume, machine:problems.bootInstead)."
   },
   "worker-snapshot.suspend.failed": {
     "message": "Couldn't suspend the machine",

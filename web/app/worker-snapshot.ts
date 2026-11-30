@@ -47,27 +47,6 @@ export type Running = {
 };
 
 /**
- * Answers `snapshot-check`: what a device would refuse a snapshot or a suspend (`what`) for now (Vulkan in use, a
- * video decoding: `Vm.refusal`), as the save would say it, or nothing. The page asks before it touches the machine
- * (the USB ports emptied, the pause); the save asks the devices again, paused.
- */
-export async function checkSnapshot(r: Running | undefined, id: number, what: 'snapshot' | 'suspend') {
-  let refused;
-  try {
-    const why = r && (await r.vm.refusal());
-    if (why)
-      refused = toWire(
-        what === 'snapshot'
-          ? new MsgError('snapshots:worker-snapshot.notSaved', {}, { cause: why })
-          : new MsgError('machine:worker-snapshot.suspend.failed', {}, { cause: why }),
-      );
-  } catch {
-    // Not answered: the save decides.
-  }
-  post({ type: 'snapshot-check', id, ...(refused ? { refused } : {}) });
-}
-
-/**
  * The header's fields for the machine as it is now; `template`: the run's agent still owes the renewal of a template's
  * restore (docs/devices.md "A template's identity"), so this snapshot or suspended copy is flagged as one, and its
  * restore or resume renews.
@@ -230,7 +209,7 @@ export async function saveSnapshot(
   const fail = (error: unknown) => post({ type: 'snapshot-error', id, error: toWire(error) });
   const refused = cantSave(r);
   if (refused || !r) return fail(refused);
-  const end = begin();
+  const end = begin('snapshot');
   let out: Out | undefined;
   let pool: ReturnType<typeof poolFor> | undefined;
   let staged: Staging | undefined;
@@ -300,9 +279,12 @@ function cantSave(r: Running | undefined) {
     return new MsgError('snapshots:worker-snapshot.notRunning', undefined, {
       cause: new MsgError('snapshots:worker-snapshot.notRunning.cause'),
     });
-  if (snapshotting())
+  const busy = snapshotting();
+  if (busy)
     return new MsgError('snapshots:worker-snapshot.saving', undefined, {
-      cause: new MsgError('snapshots:worker-snapshot.saving.cause'),
+      cause: new MsgError(
+        busy === 'suspend' ? 'snapshots:worker-snapshot.suspending.cause' : 'snapshots:worker-snapshot.saving.cause',
+      ),
     });
   return undefined;
 }
@@ -335,9 +317,14 @@ function cantSuspend(r: Running | undefined) {
     return new MsgError('machine:worker-snapshot.suspend.noHome', undefined, {
       cause: new MsgError('machine:worker-snapshot.suspend.noHome.cause'),
     });
-  if (snapshotting())
+  const busy = snapshotting();
+  if (busy)
     return new MsgError('machine:worker-snapshot.suspend.busy', undefined, {
-      cause: new MsgError('machine:worker-snapshot.suspend.busy.cause'),
+      cause: new MsgError(
+        busy === 'suspend'
+          ? 'machine:worker-snapshot.suspend.suspending.cause'
+          : 'machine:worker-snapshot.suspend.busy.cause',
+      ),
     });
   return undefined;
 }
@@ -353,7 +340,7 @@ export async function suspend(r: Running | undefined, id: number, template = fal
   const refused = cantSuspend(r);
   if (refused || !r?.home) return fail(refused);
   const home = r.home;
-  const end = begin();
+  const end = begin('suspend');
   let paused = false;
   let closing = false;
   let pool: ReturnType<typeof poolFor> | undefined;
