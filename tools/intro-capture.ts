@@ -42,6 +42,11 @@ const { values: args } = parseArgs({
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = join(root, 'tools/intro-capture');
 const tmp = mkdtempSync(join(tmpdir(), 'intro-capture-'));
+// Gone at the end, a throw's too (--keep: kept, and said).
+process.on('exit', () => {
+  if (args.keep) console.error(`kept ${tmp}: ${readdirSync(tmp).join(' ')}`);
+  else rmSync(tmp, { recursive: true, force: true });
+});
 const sh = (cmd: string, argv: string[], env: Record<string, string> = {}) =>
   execFileSync(cmd, argv, {
     cwd: root,
@@ -477,5 +482,3 @@ const captures: Captures = {
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(captures) + '\n');
 console.error(`${args.out}: ${readFileSync(out).length} bytes`);
-if (args.keep) console.error(`kept ${tmp}: ${readdirSync(tmp).join(' ')}`);
-else rmSync(tmp, { recursive: true });

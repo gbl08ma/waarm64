@@ -191,6 +191,9 @@ export function coordinator(c: {
      * stopped.
      */
     async wait(ms: number, also?: { at: number; value: number }) {
+      // A VM closed before its first run (the introduction stopped while paused) starts none: `close` already ended
+      // what there was, and nothing would end workers spawned after it.
+      if (!workers && closed) throw new Error('the machine is closed'); // i18n-ignore: a developer's words
       workers ??= start();
       await Promise.all(workers);
       if (!error && !(end && stopped === c.ncpus)) {

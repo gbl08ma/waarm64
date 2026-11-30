@@ -43,7 +43,8 @@ test("the introduction's guest: a picture first, a key for the shell, one toy at
     assert.ok(lit(), 'nothing was drawn');
     // Nothing that looks like Linux yet: the tour's first mark at most.
     assert.equal(text.replace(markText('scope'), ''), '', 'the console said something before the first picture');
-    vm.send(' ');
+    // A key of several bytes (an arrow: ESC [ A) ends it whole: none of it is left for the shell's line (#150).
+    vm.send('\x1b[A');
     await until("the shell's prompt", () => /waarm64;shell\x07[^]*~ # /.test(text));
     vm.send('echo ok-$((6*7)); uname -m; stty size\n');
     await until("the command's answer", () => /ok-42\r\naarch64\r\n12 64\r\n/.test(text));

@@ -8,6 +8,9 @@ import { flushSync } from 'svelte';
 /** What moves: the introduction giving way to the page (`intro`), a demo's pane becoming its machine (`launch`). */
 export type TransitionKind = 'intro' | 'launch';
 
+/** The transition running (the last started): only its end takes the names away. */
+let current: object | undefined;
+
 /** Whether the visitor asked for less motion. */
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -27,8 +30,13 @@ export function transition(kind: TransitionKind, change: () => void): Promise<vo
     change();
     flushSync();
   });
+  // A transition started before this one ended skips it, whose end then comes after the new one's start: a second of
+  // one kind would lose its names.
+  const mine = (current = {});
   const done = () => {
-    if (root.dataset.vt === kind) delete root.dataset.vt;
+    if (current !== mine) return;
+    current = undefined;
+    delete root.dataset.vt;
   };
   // Skipped (another transition started, the tab hidden): the change is made all the same.
   vt.finished.then(done, done);

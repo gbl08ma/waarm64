@@ -911,20 +911,29 @@ and the floating windows don't show, and the machine, Home or the store's page s
 - **The first screen** (`intro/IntroHero.svelte`): the headline, two paragraphs, the button to the demos, and beside
   them **a small machine running** (`intro/IntroGuest.svelte`, its state in `intro/guest-run.svelte.ts`): a frame, a
   module of the panel as the plate is, with the guest's screen (512×320, its pixels one to one where the window has
-  the room), a line of ours under it, its serial terminal (xterm.js, 64×8) and its counters (instructions run, blocks
-  compiled, each second; shown only from the tour's reveal on, or once a key ended it: before, they would say what
-  the picture is).
+  the room), a line of ours under it, its serial terminal (xterm.js, 64×8; in a window too narrow for 64 columns at
+  its 12 px, as many as fit, at least 20, told to the guest at its boot: `guest-run.svelte.ts` `columns`; a window
+  resized later keeps the run's), its counters (instructions run, blocks compiled, each second; shown only from the
+  tour's reveal on, or once a key ended it: before, they would say what the picture is), and under them two buttons,
+  [Pause](ui:intro:IntroGuest.pause) ([Continue](ui:intro:IntroGuest.continue) while paused) and
+  [Type in the terminal](ui:intro:IntroGuest.type).
   - **The guest** is images.md's `intro`: one file served with the page. It boots when the frame first comes on
     screen (~0.5 s), shows its first picture before its terminal says anything, then runs its **tour**: commands
     typed out on the terminal that say what drew the picture and start two more, and at ~59 s a shell that is the
-    visitor's. A key typed in the terminal ends the tour at once. The terminal takes keys only once clicked: it is out
-    of the Tab order (a terminal keeps every key it is given, Tab among them), so the keyboard's way down the page
-    passes it by ([#147](https://github.com/gbl08ma/waarm64/issues/147): a way in for a keyboard alone). The
+    visitor's. A key typed in the terminal ends the tour at once (a key of several bytes, an arrow's escape sequence,
+    whole: `images/intro/tour` reads the rest of an Esc's bytes that came with it). The terminal is out of the Tab
+    order (a terminal keeps every key it is given, Tab among them), so the keyboard's way down the page passes it by;
+    a click gives it the keyboard, and so does [Type in the terminal](ui:intro:IntroGuest.type), the way in for a
+    keyboard alone. **Esc leaves it**, for that button (xterm.js's custom key handler: the guest never sees a lone
+    Esc); while it has the keyboard, the shell's line says so: [The shell has your keyboard. Type top, scope, or cat /toys/life.c, and press Esc to leave it.](ui:intro:IntroGuest.caption.typing) The
     guest prints only commands and their output: **the words are the page's**, the line under the screen, chosen by
     the tour's marks (`guest-protocol.ts` `MARKS`; an OSC 777 `waarm64;<mark>`, which xterm.js hands to a handler in
     the order of the text around it): the first picture's, the reveal, the two other pictures', and the shell's.
   - **It runs only while it can be seen**: an IntersectionObserver on the frame and the tab's visibility pause it (no
-    guest code runs, nothing is drawn; its counters go on being read, and stand still) and let it go on. With `prefers-reduced-motion` it doesn't start by itself:
+    guest code runs, nothing is drawn; its counters go on being read, and stand still) and let it go on, as the
+    visitor's [Pause](ui:intro:IntroGuest.pause) does until [Continue](ui:intro:IntroGuest.continue) (a new run starts
+    unpaused). A pause the machine fails (`vm.pause` rejects: the guest runs on, or broke) ends the run as failed,
+    so the page never shows paused a guest that runs: the plate shows. With `prefers-reduced-motion` it doesn't start by itself:
     the empty screen has a button, [Start the machine](ui:intro:IntroGuest.start). `poweroff` in its shell leaves
     [Start it again](ui:intro:IntroGuest.again) (a new canvas: one is handed to a worker once). Leaving the
     introduction ends it (the component's teardown stops the worker first).
@@ -936,8 +945,11 @@ and the floating windows don't show, and the machine, Home or the store's page s
     the core and the guest's file (`target/images/intro/intro.img.gz`; gunzipped by `DecompressionStream`, unless a
     server already did: the gzip's magic bytes say), boots it with `bootVm` (the JIT, one vCPU on its own worker,
     64 MiB, realtime, no devices), draws the simple framebuffer on the canvas (`web/display.ts`), and posts the serial
-    port's output, the first frame with something on it, the counters and its end. `stop` closes the VM and ends the
-    worker (after 2 s whatever it answers). **It is not the page's machine**: nothing of `run/` or the Machines model
+    port's output, the first frame with something on it, the counters and its end. What it does with the page's pause,
+    resume and stop is `intro/guest-control.ts` (apart, so Node's tests drive it with a machine of their own): a stop
+    while it boots closes the machine the boot then makes, and a stop while paused ends the loop without another run
+    (a run after the close would start the vCPU and compile workers anew: `coordinator.ts` `wait` refuses a VM closed
+    before its first run). `stop` closes the VM and ends the worker (after 2 s whatever it answers). **It is not the page's machine**: nothing of `run/` or the Machines model
     knows of it, it keeps nothing in the browser, asks for no permission, and a stored machine running under the
     introduction (opened from About) runs on beside it. gzip and not brotli: Chromium 155 has no brotli
     `DecompressionStream` (bench/demo/REPORT.md "INTRO loop 1").
@@ -963,9 +975,11 @@ and the floating windows don't show, and the machine, Home or the store's page s
   - **[How it works](ui:intro:IntroHow.title)** (`intro/IntroHow.svelte`): five topics (`intro/IntroTopic.svelte`),
     the processor, memory, OpenGL, video and Vulkan, each a paragraph and a **path** (`intro/IntroPath.svelte`): five
     stages as modules of a panel joined by a rail, one active (its lamp lit, the rail lit up to it, its paragraph
-    under the path). The active stage moves on by itself every 3.2 s while the path is on screen
-    (`intro/autoplay.svelte.ts`: an IntersectionObserver; paused for good by a click on a stage, and never started
-    with `prefers-reduced-motion`). The facts are the docs' (cpu.md, jit.md, architecture.md, spill-memories.md,
+    under the path). The active stage moves on by itself every 3.2 s while the path is on screen in a tab that shows
+    (`intro/autoplay.svelte.ts`: an IntersectionObserver and the document's visibility), until the button at the start
+    of its paragraph, [Pause](ui:intro:IntroPath.pause), or a click on a stage stops it; the button, then
+    [Step through by itself](ui:intro:IntroPath.play), lets it move on again. With `prefers-reduced-motion` it starts
+    paused. The facts are the docs' (cpu.md, jit.md, architecture.md, spill-memories.md,
     graphics.md), and a figure names what it was measured on. Two topics have a **deep dive** under a button, mounted
     only once opened:
     - **The processor's** ([Look at real code](ui:intro:IntroHow.cpu.deeper); `intro/IntroCpuDive.svelte`,
@@ -1040,7 +1054,10 @@ and the floating windows don't show, and the machine, Home or the store's page s
   the rest crosses over. A demo's Start is another (`launch`, `openDemo`): the demo's picture in its pane grows into
   the machine's place, then the machine starts. The elements that move are named (`view-transition-name`) in their own
   components under `html[data-vt='<kind>']`, set only while a transition runs: a name makes its element a stacking
-  context, and a toolbar that is one all the time would keep its menus under the screen. The pseudo-elements' timing
+  context, and a toolbar that is one all the time would keep its menus under the screen. Only the last transition
+  started takes them away at its end: one started before another ended is skipped, and its end comes after the new
+  one's start. The introduction's frame isn't named: nothing on the store's page is its machine for its picture to
+  move into, so it crosses over with the rest. The pseudo-elements' timing
   is `theme/base.css`'s, from the motion tokens (`--motion`, `--motion-slow`, `--ease`). Without the API, or with
   `prefers-reduced-motion`, the change is immediate.
 - **Its words** are the catalog's `intro` area, in a voice of their own ([copy.md](copy.md) "The introduction").
@@ -1049,14 +1066,19 @@ and the floating windows don't show, and the machine, Home or the store's page s
   pane's lit lines (`--code-lit-bg`, `--code-lit-fg`, `--code-lit-rail`), and the primitives `ui/CodePane.svelte` and `ui/Stepper.svelte`
   ([frontend-code.md](frontend-code.md) §2).
 
-Tests: `tests/intro-guest.test.ts` (the guest in Node: a picture before any console text, a key for the shell, one toy
-at a time, power off), `tests/page-intro-guest.test.ts` (Chromium, the real guest in the first screen: it boots by
-itself, the caption follows the marks, a key gives the shell and a command runs, it rests out of view, powers off
-and starts again, its worker ends with the introduction; the button under reduced motion; the plate where it can't
-run), `tests/intro-route.test.ts` (the address, where leaving leads; Node), `tests/page-intro.test.ts` (Chromium: a
+Tests: `tests/intro-guest.test.ts` (the guest in Node: a picture before any console text, an arrow key for the shell
+with none of its bytes left on the shell's line, one toy at a time, power off), `tests/intro-guest-control.test.ts`
+(the worker's control in Node with a stand-in machine: a pause and its resume, a stop while paused before the first
+run or while booting runs nothing more, a failed pause ends the run), `tests/page-intro-guest.test.ts` (Chromium, the
+real guest in the first screen: it boots by itself, the caption follows the marks, a key gives the shell and a
+command runs, it rests out of view and under its Pause, powers off and starts again, its worker ends with the
+introduction; Tab passes the terminal by, its button gives it the keyboard and Esc takes it back; a narrow window's
+terminal fits; the button under reduced motion; the plate where it can't run), `tests/view-transition.test.ts` (a
+second transition of one kind keeps its names; Node), `tests/intro-route.test.ts` (the address, where leaving leads; Node), `tests/page-intro.test.ts` (Chromium: a
 first visit, no bars under it, a reload, Skip and both buttons to the store, Back; with a machine: not opened by a bare
 address, `#intro`, Skip to Home, About's button and Back to About; the bar's links, the readouts, the comparison's
-table and its sources' links, the speed figures as `speed.ts` has them; its wording).
+table and its sources' links, the speed figures as `speed.ts` has them; a path's Pause and Play, and a hidden tab's
+path standing still; its wording).
 
 ## The demo store
 

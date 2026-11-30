@@ -1,7 +1,8 @@
 // The small machine in the introduction's first screen (web/app/intro/IntroGuest.svelte; docs/frontend.md "The
 // introduction"), in Chromium with the real guest (images/build.sh intro; skips without it): it boots by itself and
 // its first picture comes before its terminal says anything; a key in the terminal ends the tour and the shell runs a
-// command; it stops running while scrolled out of view; `poweroff` leaves a button that boots it again; leaving the
+// command; it stops running while scrolled out of view and while its Pause holds it; a keyboard alone reaches its
+// terminal by a button and leaves by Esc; a narrow window's terminal fits; `poweroff` leaves a button that boots it again; leaving the
 // introduction ends its worker. With less motion asked for, it waits for its button. Where it can't run (no shared
 // memory, or its file missing), the machine's plate shows in its place.
 import assert from 'node:assert/strict';
@@ -74,7 +75,8 @@ test('the machine boots by itself, a key gives its shell, it rests out of view, 
   await frame(page).locator('.serial').click();
   await page.keyboard.press('Space');
   await mark(page, 'shell');
-  assert.equal((await frame(page).locator('.caption').innerText()).trim().replace(/\s+/g, ' '), plain('intro:IntroGuest.caption.shell'));
+  // The terminal has the keyboard: the shell's line says how to leave it.
+  assert.equal((await frame(page).locator('.caption').innerText()).trim().replace(/\s+/g, ' '), plain('intro:IntroGuest.caption.typing'));
   await page.waitForFunction(() => /\d/.test(document.querySelector('[data-intro] figure .counters')?.textContent ?? ''), null, { timeout: 10_000 }); // the counters, now
   await page.keyboard.type('echo ok-$((6*7))\n');
   await page.waitForFunction(() => /ok-42/.test(document.querySelector('[data-intro] figure .xterm-rows')?.textContent ?? ''), null, { timeout: 30_000 });
@@ -108,23 +110,84 @@ test('the machine boots by itself, a key gives its shell, it rests out of view, 
   await ctx.close();
 });
 
-test("the keyboard passes the machine by: Tab never lands in its terminal, and doesn't end the tour", { skip }, async () => {
+test("the keyboard reaches the terminal by its button alone: Tab never lands in the terminal, Esc leaves it (#147)", { skip }, async () => {
   const { ctx, page, errors } = await intro();
   await state(page, 'running');
   await mark(page, 'scope');
   await page.locator('[data-action="intro-demos"]').focus();
-  let inFrame = 0;
+  const focused = () => page.evaluate(() => {
+    const a = document.activeElement;
+    if (a?.closest('[data-intro] figure .serial')) return 'terminal';
+    return a?.getAttribute('data-action') ?? (a?.closest('[data-section]') ? 'section' : '');
+  });
+  const seen: string[] = [];
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('Tab');
-    if (await page.evaluate(() => !!document.activeElement?.closest('[data-intro] figure'))) inFrame++;
+    seen.push(await focused());
   }
-  assert.equal(inFrame, 0, 'Tab stopped in the frame: its terminal keeps the keys, and the first one ends the tour');
-  assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[data-section]')), true, 'Tab went on into the sections');
+  assert.ok(!seen.includes('terminal'), `Tab stopped in the terminal: it keeps the keys, and the first one ends the tour (${seen.join(', ')})`);
+  assert.ok(seen.includes('intro-guest-pause') && seen.includes('intro-guest-type'), `Tab passed the frame's buttons by: ${seen.join(', ')}`);
+  assert.ok(seen.includes('section'), 'Tab went on into the sections');
   assert.equal(await frame(page).getAttribute('data-mark'), 'scope', 'the tour goes on');
+  // Its button gives the terminal the keyboard; a key there ends the tour, and the shell's line says how to leave.
+  await page.locator('[data-action="intro-guest-type"]').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await focused(), 'terminal', "the button didn't give the terminal the keyboard");
+  await page.keyboard.press('ArrowUp');
+  await mark(page, 'shell');
+  const caption = () => frame(page).locator('.caption').innerText().then((s) => s.trim().replace(/\s+/g, ' '));
+  assert.equal(await caption(), plain('intro:IntroGuest.caption.typing'));
+  await page.keyboard.type('echo ok-$((6*7))\n');
+  // A key of several bytes ended the tour whole: none of it was left on the shell's line (#150).
+  await page.waitForFunction(() => /ok-42/.test(document.querySelector('[data-intro] figure .xterm-rows')?.textContent ?? ''), null, { timeout: 30_000 });
+  assert.doesNotMatch(await terminalText(page), /not found/);
+  // Esc gives the keyboard back, to the button; Tab goes on from there.
+  await page.keyboard.press('Escape');
+  assert.equal(await focused(), 'intro-guest-type', "Esc didn't leave the terminal for its button");
+  assert.equal(await caption(), plain('intro:IntroGuest.caption.shell'));
+  await page.keyboard.press('Tab');
+  assert.notEqual(await focused(), 'terminal');
   // A click still gives the terminal the keyboard.
+  await frame(page).locator('.serial').click();
+  assert.equal(await focused(), 'terminal');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('its Pause holds the machine until Continue (#146)', { skip }, async () => {
+  const { ctx, page, errors } = await intro();
+  await state(page, 'running');
+  await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) > 0, null, { timeout: 10_000 });
+  const button = page.locator('[data-action="intro-guest-pause"]');
+  assert.equal((await button.innerText()).trim(), t('intro:IntroGuest.pause'));
+  await button.click();
+  assert.equal((await button.innerText()).trim(), t('intro:IntroGuest.continue'));
+  await page.waitForTimeout(1500); // the last count before the pause has come
+  const held = await steps(page);
+  await page.waitForTimeout(2500);
+  assert.equal(await steps(page), held, 'the guest ran while paused');
+  await button.click();
+  await page.waitForFunction((n) => Number(document.querySelector<HTMLElement>('[data-intro] figure .counters')?.dataset.steps) > n, held, { timeout: 10_000 });
+  assert.equal((await button.innerText()).trim(), t('intro:IntroGuest.pause'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('in a narrow window the terminal fits: fewer columns, told to the guest (#145)', { skip }, async () => {
+  const { ctx, page, errors } = await intro({ viewport: { width: 400, height: 900 } });
+  await state(page, 'running');
+  const fit = await frame(page).locator('.serial').evaluate((box) => {
+    const inner = box.getBoundingClientRect().right - parseFloat(getComputedStyle(box).paddingRight);
+    return { inner, screen: box.querySelector('.xterm-screen')!.getBoundingClientRect().right };
+  });
+  assert.ok(fit.screen <= fit.inner + 0.5, `the terminal's right end is cut: it ends at ${fit.screen}, its room at ${fit.inner}`);
   await frame(page).locator('.serial').click();
   await page.keyboard.press('Space');
   await mark(page, 'shell');
+  await page.keyboard.type('stty size\n');
+  await page.waitForFunction(() => /\n8 \d+/.test(document.querySelector<HTMLElement>('[data-intro] figure .xterm-rows')?.innerText ?? ''), null, { timeout: 30_000 });
+  const cols = Number(/\n8 (\d+)/.exec(await terminalText(page))![1]);
+  assert.ok(cols >= 20 && cols < 64, `the guest was told ${cols} columns`);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

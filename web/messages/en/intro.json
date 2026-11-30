@@ -715,6 +715,14 @@
     "message": "Step through by itself",
     "note": "Tooltip and name of the stepper's play button in the introduction's code viewer (the CPU's deep dive)."
   },
+  "IntroPath.pause": {
+    "message": "Pause",
+    "note": "Tooltip and name of the button at the start of a path's paragraph in the introduction's How it works (the processor's, memory's, OpenGL's, video's, Vulkan's): stops the path's stages from moving on by themselves (every few seconds)."
+  },
+  "IntroPath.play": {
+    "message": "Step through by itself",
+    "note": "Tooltip and name of the same button once paused (or once a stage was clicked): the path's stages move on by themselves again."
+  },
   "IntroTranslate.pause": {
     "message": "Pause",
     "note": "Tooltip and name of the stepper's pause button in the introduction's code viewer (the CPU's deep dive)."
@@ -1383,9 +1391,29 @@
     "message": "The shell is yours. Click the terminal and type <code>top</code>, <code>scope</code>, or <code>cat /toys/life.c</code>.",
     "note": "Line under the small machine's screen on the introduction once its tour is over and its shell waits for the visitor. The three commands are real ones in the guest: don't translate them."
   },
+  "IntroGuest.caption.typing": {
+    "message": "The shell has your keyboard. Type <code>top</code>, <code>scope</code>, or <code>cat /toys/life.c</code>, and press Esc to leave it.",
+    "note": "Line under the small machine's screen on the introduction once its shell is the visitor's and the terminal has the keyboard (in place of the line that says to click it): says how to leave, since the terminal keeps every other key, Tab among them. The three commands are real ones in the guest: don't translate them; Esc is the key's name."
+  },
   "IntroGuest.caption.off": {
     "message": "The machine powered itself off.",
     "note": "Line under the small machine's screen on the introduction after the visitor typed poweroff in its shell."
+  },
+  "IntroGuest.pause": {
+    "message": "Pause",
+    "note": "Button under the small machine's terminal on the introduction: stops the machine (no code runs, nothing is drawn) until the visitor continues it."
+  },
+  "IntroGuest.continue": {
+    "message": "Continue",
+    "note": "The same button while the visitor has the small machine paused: lets it run on from where it was."
+  },
+  "IntroGuest.type": {
+    "message": "Type in the terminal",
+    "note": "Button under the small machine's terminal on the introduction: gives the keyboard to the terminal (the way in for a visitor without a mouse; a click on the terminal does the same)."
+  },
+  "IntroGuest.type.title": {
+    "message": "Gives the keyboard to the machine's terminal. Esc leaves it.",
+    "note": "Tooltip of the button Type in the terminal on the introduction. Esc is the key that leaves the terminal."
   },
   "IntroGuest.counters": {
     "message": "{{steps}} instructions run, in {{blocks}} blocks compiled to WebAssembly",

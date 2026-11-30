@@ -5,9 +5,13 @@
 # The page follows by the marks (an OSC 777 "waarm64;<what>"), and says its own words beside them:
 # nothing here is written for the visitor to read but commands and their output.
 mark() { printf '\033]777;waarm64;%s\007' "$1"; }
-# Waits $1 seconds; a key ends the tour.
+# Waits $1 seconds; a key ends the tour. A key of several bytes (an arrow, F1: an escape sequence) ends it whole:
+# the rest of its bytes, come together, aren't left for the shell's line.
 rest() {
-  if read -r -s -n 1 -t "$1" _; then
+  if read -r -s -n 1 -t "$1" key; then
+    if [ "$key" = "$(printf '\033')" ]; then
+      while read -r -s -n 1 -t 0.05 _; do :; done
+    fi
     echo
     mark shell
     exit 0

@@ -2,10 +2,13 @@
   A path on the introduction: the stages something passes through, left to right (top to bottom in a narrow window),
   as modules of a panel joined by a rail. One stage is active: its lamp is lit, the rail is lit up to it, and its
   paragraph shows under the path. The active stage moves along by itself while the path is on screen (autoplay.svelte.ts),
-  and a click on a stage picks it. Its owner gives the words (`stages`: a label, a line, the paragraph).
+  until its Pause or a click on a stage, which picks it; Play lets it move on again. Its owner gives the words
+  (`stages`: a label, a line, the paragraph).
 -->
 <script lang="ts">
   import T from '../T.svelte';
+  import Button from '../ui/Button.svelte';
+  import { t } from '../../i18n.ts';
   import type { Msg } from '../../msg.ts';
   import { Autoplay } from './autoplay.svelte.ts';
 
@@ -36,9 +39,19 @@
       </li>
     {/each}
   </ol>
-  <p data-field="stage-words">
-    {#if stage}<T m={stage.words} />{/if}
-  </p>
+  <div class="words">
+    <Button
+      icon={auto.playing ? 'player-pause' : 'player-play'}
+      title={auto.playing ? t('intro:IntroPath.pause') : t('intro:IntroPath.play')}
+      aria-label={auto.playing ? t('intro:IntroPath.pause') : t('intro:IntroPath.play')}
+      aria-pressed={auto.playing}
+      onclick={() => (auto.playing = !auto.playing)}
+      data-action="path-play"
+    />
+    <p data-field="stage-words">
+      {#if stage}<T m={stage.words} />{/if}
+    </p>
+  </div>
 </div>
 
 <style>
@@ -127,6 +140,12 @@
   }
   .line {
     font-size: var(--text-md);
+  }
+  /* The stage's paragraph, its Pause at its start. */
+  .words {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-4);
   }
   p {
     margin: 0;

@@ -3,7 +3,7 @@
 // store's page, where the toolbar and the status bar are, and the browser's Back returns to it; a reload keeps it. A
 // visitor with a machine isn't shown it by a bare address, reaches it at `#intro` and from About's button, and Skip
 // leads them Home. Its sections: the bar's links, the readouts, the comparison's table, the paths of how it
-// works and its two deep dives (the captured code's panes, the RAM split). Our store is answered empty by the test (no request leaves the machine).
+// works (a path's Pause, its stepping only in a tab that shows) and its two deep dives (the captured code's panes, the RAM split). Our store is answered empty by the test (no request leaves the machine).
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright-core';
@@ -232,6 +232,42 @@ test('how it works: five paths that step and stop on a click; the processor\'s c
   }, null, { timeout: 5000 });
   await memory.locator('[data-field="intro-ram"]').fill('16384');
   await page.waitForFunction(() => document.querySelectorAll('[data-field="ram-split"] [data-memory]').length === 5, null, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a path's Pause holds it, Play lets it step again; a hidden tab's path stands still (#146, #150)", async () => {
+  const { ctx, page, errors } = await visitor();
+  await page.goto(`${base}/web/app/?autostart=1#intro`);
+  await page.locator('[data-intro] h1').waitFor({ timeout: 30_000 });
+  await page.locator('[data-action="intro-how"]').click();
+  const path = page.locator('[data-topic="intro-how-cpu"] .path');
+  await path.scrollIntoViewIfNeeded();
+  const at = () => path.locator('[data-stage][aria-pressed="true"]').getAttribute('data-stage');
+  /** Whether the path moves on from where it is within 5 s (it steps every 3.2 s). */
+  const steps = async () => {
+    const from = await at();
+    for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(100)) if ((await at()) !== from) return true;
+    return false;
+  };
+  assert.ok(await steps(), "the path doesn't step by itself");
+  const play = path.locator('[data-action="path-play"]');
+  assert.equal(await play.getAttribute('aria-label'), t('intro:IntroPath.pause'));
+  await play.click();
+  assert.equal(await play.getAttribute('aria-label'), t('intro:IntroPath.play'));
+  assert.equal(await steps(), false, 'it stepped after its Pause');
+  await play.click();
+  assert.ok(await steps(), "Play didn't let it step again");
+  // The tab hidden: its interval doesn't run on unseen.
+  const hide = (hidden: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  assert.equal(await steps(), false, 'it stepped in a hidden tab');
+  await hide(false);
+  assert.ok(await steps(), "it didn't step again once the tab showed");
   assert.deepEqual(errors, []);
   await ctx.close();
 });

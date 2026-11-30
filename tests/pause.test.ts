@@ -425,6 +425,18 @@ test('parallel: a resume while the pause is on its way leaves the backends runni
   }
 });
 
+test('parallel: a run asked of a VM closed before its first run starts no vCPU worker (1 vCPU, no image)', { timeout: 30_000 }, async () => {
+  // review/names-pause-suspend P4: the introduction stopped while paused before its first run closed the VM, and its
+  // run loop's next `runAsync` then spawned the vCPU (and compile) workers on the closed VM, which nothing ended.
+  const vm = await spinner();
+  await vm.close();
+  const before = vm.stats().steps;
+  await assert.rejects(vm.runAsync(1_000_000), /closed/, 'a run of a closed VM');
+  assert.equal(vm.liveness().length, 1);
+  assert.equal(vm.liveness()[0].chunks, 0, 'a vCPU worker ran a chunk after the close');
+  assert.equal(vm.stats().steps, before);
+});
+
 for (const [name, n] of [['buildroot', 1], ['buildroot-4cpu', 4]] as const) {
   test(`round-robin: pausing between runs leaves ${name}'s step count exact (JIT, ${n} vCPU${n > 1 ? 's' : ''})`, { skip, timeout: TIMEOUT }, async () => {
     let pauses = 0;
