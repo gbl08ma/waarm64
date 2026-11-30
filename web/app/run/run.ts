@@ -106,8 +106,16 @@ export class Run {
     return this.#closed;
   }
 
-  /** Posts save `m` with an id of its own: the worker's messages for it go to `job` until its end (done, error). */
+  /**
+   * Posts save `m` with an id of its own: the worker's messages for it go to `job` until its end (done, error). Once the
+   * run is closing or closed (`close`: a stop, a crash's, the machine stopped by itself) it fails at once, as `close`
+   * fails those in progress: its worker is stopping or gone, and nothing would end the job.
+   */
   save(m: Save, job: SnapshotJob) {
+    if (this.#closed) {
+      job.error(new MsgError('snapshots:run.stopped'));
+      return;
+    }
     const id = ++this.#lastJob;
     this.#jobs.set(id, job);
     this.worker.postMessage({ ...m, id });

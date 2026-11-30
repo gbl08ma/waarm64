@@ -1330,7 +1330,10 @@ its line (`PANIC_TAIL_MS`, for the rest of its trace): a panicked guest can't co
 busy, or its RAM, for as long as the tab was open. A save in progress ends first: the worker's `stop` waits for it (a staged file's copy goes
 on after the resume, while the guest runs and may power off), up to `SAVE_STOP_MS` (60 s, which the page's close waits
 too), and a save still in progress when the workers end fails ([The machine stopped before the save was
-done.](ui:snapshots:run.stopped)), so the toolbar doesn't stay saving. Before, the worker lived on with the guest's RAM (1.3 GiB after Buildroot's power-off or
+done.](ui:snapshots:run.stopped)), so the toolbar doesn't stay saving. So does a save that reaches the worker only
+after the run began to close (`Run.save`: a crash during the save's cache drop, or the guest powering off while a kept
+snapshot waits for the store's lock): it fails at once, as nothing would end it, and a kept snapshot lets go of the
+store's write lock. Before, the worker lived on with the guest's RAM (1.3 GiB after Buildroot's power-off or
 Suspend, of 1.36 GiB that `measureUserAgentSpecificMemory` counted) and its framebuffer's animation frames and status
 timer (2–8% of a core in its threads, and the compositor's frames). The canvas keeps the last frame the worker drew. Its own
 workers (the vCPUs', the compile worker, the device worker and its inflate pool, the RAM scanner, a save's pool) end

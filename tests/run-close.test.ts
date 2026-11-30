@@ -49,6 +49,25 @@ test("a save still in progress when the run's workers end fails (the worker said
   assert.equal(r.job(1), undefined, 'and is dropped');
 });
 
+test('a save posted after the run closed fails at once (its worker is gone: nothing would end it)', async () => {
+  const w = new Stand();
+  const { r, ports } = runOf(w);
+  await r.close();
+  ports();
+  const ended: unknown[] = [];
+  r.save({ type: 'snapshot', keep: 'x' } as never, {
+    progress: () => {},
+    chunk: () => {},
+    done: () => ended.push('done'),
+    error: (e) => ended.push(e),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(ended.length, 1, 'the job ended');
+  assert.equal(msgOf(ended[0])?.key, 'snapshots:run.stopped');
+  assert.ok(!w.posted.some((m) => m.type === 'snapshot'), 'nothing posted to the ended worker');
+  assert.equal(r.job(1), undefined, 'and none is held');
+});
+
 test("the machine worker's stop waits for a save in progress to end (web/app/worker-saving.ts `saveSettled`), bounded", async () => {
   const posted: FromWorker[] = [];
   (globalThis as { self?: unknown }).self ??= { postMessage: (m: FromWorker) => posted.push(m) };
