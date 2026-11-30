@@ -1076,11 +1076,13 @@ real guest in the first screen: it boots by itself, the caption follows the mark
 command runs, it rests out of view and under its Pause, powers off and starts again, its worker ends with the
 introduction; Tab passes the terminal by, its button gives it the keyboard and Esc takes it back; a narrow window's
 terminal fits; the button under reduced motion; the plate where it can't run), `tests/view-transition.test.ts` (a
-second transition of one kind keeps its names; Node), `tests/intro-route.test.ts` (the address, where leaving leads; Node), `tests/page-intro.test.ts` (Chromium: a
-first visit, no bars under it, a reload, Skip and both buttons to the store, Back; with a machine: not opened by a bare
-address, `#intro`, Skip to Home, About's button and Back to About; the bar's links, the readouts, the comparison's
-table and its sources' links, the speed figures as `speed.ts` has them; a path's Pause and Play, and a hidden tab's
-path standing still; its wording).
+second transition of one kind keeps its names; Node), `tests/intro-route.test.ts` (the address, where leaving leads; Node), `tests/page-intro.test.ts` (Chromium, the
+smoke set's cheap cases, a page load each: `/intro`, a path's Pause and Play and a hidden tab's path standing still,
+its wording), `tests/page-intro-tour.test.ts` (Chromium, heavy in the page's and the machines' areas: a first visit, no bars under it, a reload, Skip and both buttons to the store, Back; with a machine: not opened
+by a bare address, `#intro`, Skip to Home, About's button and Back to About, and no start of the machine opened last;
+the bar's links, the readouts, the comparison's table and its sources' links, the speed figures as `speed.ts` has
+them, and its day in another time zone and language; the paths' stepping and the two deep dives; How it was made). Both drive a path's 3.2 s steps on Playwright's clock
+(`pathClock` in `tests/page-intro.ts`), never waiting them out.
 
 ## The demo store
 

@@ -75,13 +75,13 @@ and the scripts in the push column; at a track's end, the track-end column too (
 |---|---|---|---|
 | Docs only | nothing (`i18n-check` for a `(ui:` quote) | nothing | — |
 | Tests only | the changed files, and the importers of a changed helper | `ci.sh` | — |
-| Page UI (`page`: `web/app/`, the catalog, the theme) | `page-run`, `page-modal`, `page-statusbar` | — | `ci-debian.sh` |
+| Page UI (`page`: `web/app/`, the catalog, the theme) | `page-run`, `page-modal`, `page-statusbar`, `page-intro-tour` | — | `ci-debian.sh` |
 | The on-screen keyboard, keys (`osk`) | `page-osk` | — | — |
 | Page boot path, firmware, UEFI (`firmware`) | `uefi`, `page-run` | `ci-debian.sh` | `ci-debian.sh --platform` |
 | Devices (`devices`: virtio, the device worker) | — | `ci-debian.sh` | — |
 | Disks, overlays, qcow2, stored disks (`disks`) | `blockcache`, `qcow2-write`, `overlay`, `page-save` | `ci-machines.sh` | `ci-debian.sh` |
 | Snapshots (`snapshots`) | `snapshot`, `page-snapshot` | `ci-machines.sh`, `ci-debian.sh` | — |
-| Stored machines, the Machines and Home pages (`machines`) | `storage-full` | `ci-machines.sh` | — |
+| Stored machines, the Machines and Home pages (`machines`) | `storage-full`, `page-template-first`, `page-intro-tour` | `ci-machines.sh` | — |
 | Shared folders (`folders`) | — | `ci-machines.sh` | — |
 | Display: virtio-gpu 2D, presenter, screen, cursor, EDID (`display`) | `page-pointers`, `page-surface`, `page-layout` | `ci-debian.sh`, `ci-graphics.sh` | — |
 | 3D: virgl, TGSI, caps, GPU worker, video (`virgl`) | `virgl-browser` | `ci-graphics.sh`, `ci-deqp.sh` | `ci-deqp.sh --full` |
@@ -1084,7 +1084,10 @@ under test is measured so load can't break it or widened with the reason in the 
 takes a run again when the process stalled past a frame between its synchronous sends, and checks that replies went
 together by the task they came in, not by milliseconds apart; the clipboard's REQUEST_WAIT restart runs on a 1 s
 wait. An effect that goes through the thread pool (crypto's hashes: the clipboard's read-back of a written image) is
-waited on too, never given a fixed `quiet()`.
+waited on too, never given a fixed `quiet()`. A page's own timed behavior (the introduction's paths stepping every
+3.2 s) runs on Playwright's clock (`page.clock.install()` before the load, `pauseAt` once it's up, `runFor` to step
+it: `pathClock` in `tests/page-intro.ts`): a check that it stood still runs the clock on instead of waiting real
+seconds out (the introduction's file took 48 s alone with real waits, 23 s on the clock).
 
 On the page, `loading` isn't live: a test that goes on to check a machine runs (`document.body.dataset.state` read
 once as `booting` or `running`) waits for `booting` or `running` first, not for `loading` too. `tests/page-modal.test.ts`'s
