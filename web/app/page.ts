@@ -20,7 +20,8 @@ import type { DemosRoute } from './demos-route.ts';
 /** What the components ask of the page. */
 export type Page = {
   restart(): Promise<void>;
-  suspend(): Promise<void>;
+  /** False: its save didn't start (web/app/areas/snapshot-actions.ts `suspend`). */
+  suspend(): Promise<boolean>;
   /** Take snapshot: kept in the browser (a stored machine) or to a file. */
   takeSnapshot(): Promise<void>;
   /** Save a snapshot of the running machine to a file (`whole`: disks written in place go in whole). */

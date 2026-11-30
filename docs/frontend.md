@@ -523,7 +523,7 @@ machine made is chosen. The chosen one:
 **[Start](ui:machines:MachinePane.open)**, which opens it in this tab, where it starts (while another machine runs in this
 tab, a menu, **[Start](ui:machines:MachinePane.startMenu)**: **[In this tab](ui:machines:MachinePane.startMenu.here)**,
 in that one's place, asked first (where the running one can be suspended, the question has a third button,
-**[Suspend and open](ui:machine:disk-actions.switch.suspend)**: it is suspended rather than powered off, and the other opens once its `suspended` state came; a suspend refused or failed is said in the message bar and nothing opens: `disk-actions.ts` `askSwitch`; the other gone meanwhile (deleted in another tab, or a disk of it) is said under [Couldn't open the machine](ui:machine:power-actions.cantOpen) and the one stopped stays the page's, off), or **[In a new tab](ui:machines:MachinePane.startMenu.newTab)**, the address with
+**[Suspend and open](ui:machine:disk-actions.switch.suspend)**: it is suspended rather than powered off, and the other opens once its `suspended` state came; a suspend refused or failed is said in the message bar (one asked while a save prepares or runs too: [Couldn't suspend the machine](ui:machine:worker-snapshot.suspend.busy), `SnapshotActions` `suspend`) and nothing opens: `disk-actions.ts` `askSwitch`; the other gone meanwhile (deleted in another tab, or a disk of it) is said under [Couldn't open the machine](ui:machine:power-actions.cantOpen) and the one stopped stays the page's, off), or **[In a new tab](ui:machines:MachinePane.startMenu.newTab)**, the address with
 `?m=<id>` in place of `m`, `disk` and the size's and the switches' keys, `disk-actions.ts` `openInNewTab`; while it
 runs in another tab, a disabled "[Running in another tab](ui:machines:MachinePane.runningElsewhere)", the machines'
 locks being read again as the tab comes back into view or focus) (for the page's own machine, **[Start](ui:machines:MachinePane.start)** while it's off; a machine with a suspended copy says [Resume](ui:machines:MachinePane.resume) on its start button or menu; "[Running in this tab](ui:machines:MachinePane.runningHere)" while it runs),
@@ -1502,7 +1502,8 @@ file's stream is opened before and closed (flushed) after (a staged file's copy 
 resume too), and nothing is hashed. One save at a
 time: while one prepares (a device's refusal, the questions, the picker, the USB ports emptied) another asked by a
 shortcut or a double press is none (`SnapshotActions` `#alone`: both would empty the ports, and the one that gave up
-would attach the devices back during the other's save); while it runs Restart, Power off, Suspend, Snapshot and Load snapshot are disabled, and a disk's Export, Open
+would attach the devices back during the other's save; a Suspend's, Home's Suspend and open's too, is said as the
+worker's refusal below, and opens nothing); while it runs Restart, Power off, Suspend, Snapshot and Load snapshot are disabled, and a disk's Export, Open
 disk and Import changes say to wait; one asked meanwhile anyway (the agent link, a race) is refused with words for the
 save in progress ([Another snapshot is already being saved.](ui:snapshots:worker-snapshot.saving.cause), [The machine is being suspended.](ui:snapshots:worker-snapshot.suspending.cause);
 a Suspend's: [A snapshot is being saved. Suspend the machine once it's done.](ui:machine:worker-snapshot.suspend.busy.cause), [The machine is already being suspended.](ui:machine:worker-snapshot.suspend.suspending.cause)). The run loop is not disturbed by the pause

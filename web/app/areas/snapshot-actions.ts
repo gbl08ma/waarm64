@@ -1,7 +1,7 @@
 // Snapshots (docs/frontend.md "Snapshots", docs/machines.md §5.2): the running machine, RAM and disk changes and all,
 // saved to a file or kept in the browser, and Suspend (docs/frontend.md "Suspend"). Restoring and loading one is
 // web/app/areas/snapshot-restore.ts.
-import { describe, msg, t, type Msg } from '../../i18n.ts';
+import { describe, msg, MsgError, t, type Msg } from '../../i18n.ts';
 import type { SnapshotDisk } from '../../snapshot.ts';
 import { SNAPSHOT_VERSION } from '../../snapshot-file.ts';
 import { ask } from '../ask.svelte.ts';
@@ -52,6 +52,8 @@ export class SnapshotActions {
   readonly #d: SnapshotDeps;
   /** A save prepares (a device's refusal, the questions, the ports emptied) before it sets `power.saving`. */
   #preparing = false;
+  /** What the last save was (one at a time): while `power.saving`, the one in progress. */
+  #kind: 'snapshot' | 'suspend' | undefined;
   /** Made once, at the page's start: a crashed save's staging files (no page holds them) are removed then. */
   constructor(d: SnapshotDeps) {
     this.#d = d;
@@ -59,14 +61,16 @@ export class SnapshotActions {
   }
 
   /**
-   * A save (`f`), unless another prepares: a second asked meanwhile (a double press, a shortcut) is none, or both would
-   * empty the ports and the one that gives up would attach back the devices during the other's save.
+   * A save (`f`, a snapshot or a suspend: `kind`), unless another prepares: a second asked meanwhile (a double press, a
+   * shortcut) is none, or both would empty the ports and the one that gives up would attach back the devices during the
+   * other's save. A Suspend's is said (`suspend`): it may be Home's Suspend and open, which waits on it.
    */
-  async #alone(f: () => Promise<void>) {
-    if (this.#preparing) return;
+  async #alone<T>(kind: 'snapshot' | 'suspend', f: () => Promise<T>) {
+    if (this.#preparing) return undefined;
     this.#preparing = true;
+    this.#kind = kind;
     try {
-      await f();
+      return await f();
     } finally {
       this.#preparing = false;
     }
@@ -209,7 +213,7 @@ export class SnapshotActions {
     // A stored machine's is kept at once, named by the time (Snapshot is the toolbar's panic button: renamed later, on the Home page).
     if (s && !o.toFile) return this.keep(d.toLocaleString());
     const suggestedName = fileName(s ? s.record.name.replace(/[^\w.-]+/g, '-') : m.name, d);
-    return this.#alone(async () => {
+    return this.#alone('snapshot', async () => {
       if (await this.#refused(r, 'snapshot', t('snapshots:snapshot-actions.runsOn.noFile'))) return;
       const ready = await this.#toFile(r, suggestedName);
       if (ready) await this.#saveFile(r, o.whole, suggestedName, ready);
@@ -278,7 +282,7 @@ export class SnapshotActions {
 
   /** Keeps a snapshot of the running stored machine in the browser (its file in OPFS first, then its record). */
   keep(name: string) {
-    return this.#alone(() => this.#keep(name));
+    return this.#alone('snapshot', () => this.#keep(name));
   }
   async #keep(name: string) {
     const m = this.#d.machine;
@@ -333,23 +337,39 @@ export class SnapshotActions {
 
   // Suspend: the machine stops with its memory kept beside its disk in this browser; the next start (this page opened
   // again, Start) resumes it. Nothing is asked: nothing is lost.
-  suspend() {
-    return this.#alone(() => this.#suspend());
+  /**
+   * Suspends the running machine. True: its save started (the `suspended` state ends it, or its failure, said). False:
+   * none did: a save prepares or runs (said as the worker's refusal would: `cantSuspend` in web/app/worker-snapshot.ts),
+   * a device refused (said), the user said no to unplugging its USB devices, or the machine wasn't running or moved on.
+   */
+  async suspend() {
+    const r = this.#d.machine.run;
+    if (r && (this.#preparing || power.saving)) {
+      const cause = new MsgError(
+        this.#kind === 'suspend'
+          ? 'machine:worker-snapshot.suspend.suspending.cause'
+          : 'machine:worker-snapshot.suspend.busy.cause',
+      );
+      const e = new MsgError('machine:worker-snapshot.suspend.busy', undefined, { cause });
+      this.#say(r, e, t('machine:snapshot-actions.runsOn'));
+      return false;
+    }
+    return (await this.#alone('suspend', () => this.#suspend())) ?? false;
   }
   async #suspend() {
     const m = this.#d.machine;
     const r = m.run;
-    if (!r || power.busy || !isLive(power.state)) return;
-    if (await this.#refused(r, 'suspend', t('machine:snapshot-actions.runsOn'))) return;
+    if (!r || power.busy || !isLive(power.state)) return false;
+    if (await this.#refused(r, 'suspend', t('machine:snapshot-actions.runsOn'))) return false;
     // Its devices are unplugged first; the next start attaches the ones attached at start (docs/usb.md "The page").
     const unplugged = await this.#emptied(r, 'suspend');
-    if (!unplugged) return;
+    if (!unplugged) return false;
     power.saving = true;
     this.#holdInput(r);
     await this.#dropCaches();
     if (!r.live()) {
       power.saving = power.paused = false;
-      return;
+      return false;
     }
     r.save(
       { type: 'suspend', template: this.#d.agent.owesRenew() },
@@ -371,5 +391,6 @@ export class SnapshotActions {
         },
       },
     );
+    return true;
   }
 }

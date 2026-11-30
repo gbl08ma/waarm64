@@ -613,7 +613,7 @@
   },
   "worker-snapshot.suspend.busy": {
     "message": "Couldn't suspend the machine",
-    "note": "Error in the message bar (under the toolbar) when Suspend is asked while a snapshot is being written or the machine is being suspended: the headline; what to do or what happened is the cause under it (machine:worker-snapshot.suspend.busy.cause, machine:worker-snapshot.suspend.suspending.cause)."
+    "note": "Error in the message bar (under the toolbar, or the Home page's banner) when Suspend (the toolbar's, or Home's Suspend and open) is asked while a snapshot is being prepared or written, or the machine is being suspended; the machine runs on (machine:snapshot-actions.runsOn follows) and, for Suspend and open, the other machine doesn't open: the headline; what to do or what happened is the cause under it (machine:worker-snapshot.suspend.busy.cause, machine:worker-snapshot.suspend.suspending.cause)."
   },
   "worker-snapshot.suspend.busy.cause": {
     "message": "A snapshot is being saved. Suspend the machine once it's done.",

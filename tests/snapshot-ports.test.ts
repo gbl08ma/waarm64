@@ -10,7 +10,8 @@
 // findings 1 and 2); USB across saves: a second save during the first's re-attaches, a device attached during the question, one
 // another tab took during the save (review/usb-lock-flush-spin findings 1, 9 and 2); a device taken from another tab
 // while a save empties the ports lets its lock go, and the devices coming back keep their connectors
-// (review/usb-saves-spin-waits findings 1 and 2). In Chromium over a made-up run, no guest. ~13 s.
+// (review/usb-saves-spin-waits findings 1 and 2); a Suspend asked while a save prepares or runs (Home's Suspend and
+// open) says why it can't and reports it didn't start (finding 3). In Chromium over a made-up run, no guest. ~13 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -743,3 +744,86 @@ for (const what of ['zero', 'attach'] as const) {
     await page.close();
   });
 }
+
+test('a Suspend asked while a save prepares or runs says why it can\'t and reports it didn\'t start (review/usb-saves-spin-waits finding 3)', { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`);
+  const r = await page.evaluate(async () => {
+    const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
+    const { power } = await import('/web/app/areas/power.svelte.ts' as string);
+    const { said: words, t } = await import('/web/i18n.ts' as string);
+    const noop = () => undefined;
+    const notes: string[][] = [];
+    const saves: string[] = [];
+    const releases: ((v: string[]) => void)[] = []; // each save's ports, once emptied
+    let finish: (() => void) | undefined;
+    const run = {
+      live: () => true,
+      input: { hold: noop },
+      save: (m: { type: string }, o: { done: (d: unknown) => void }) => {
+        saves.push(m.type);
+        finish = () => o.done({ type: 'snapshot-done', pins: [], bytes: 1, pausedMs: 1 });
+      },
+    };
+    const actions = new SnapshotActions({
+      machine: {
+        run,
+        name: 'm',
+        stored: { record: { id: 'm1', name: 'm' }, disks: new Map() },
+        about: async () => ({ shape: {}, shapeHash: 'h', urls: [] }),
+        store: { writing: (f: () => Promise<unknown>) => f(), put: async () => undefined },
+      },
+      messages: {
+        stateText: noop,
+        notify: (m: unknown, kind: string) => notes.push([kind, words(m).headline, ...words(m).details]),
+        setState: noop,
+      },
+      agent: { syncClock: noop, dropCaches: async () => undefined, owesRenew: () => false },
+      refusal: async () => undefined,
+      askBytes: async () => 0,
+      // The ports held being emptied (a device slow to let go): the save prepares.
+      emptyPorts: () => new Promise<string[]>((r) => void releases.push(r)),
+      plugBack: async () => undefined,
+    });
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const ask = async () => {
+      notes.length = 0;
+      return { started: await actions.suspend(), notes: [...notes] };
+    };
+    power.state = 'running';
+    power.switching = power.saving = power.paused = false;
+    // A snapshot: while it prepares, and while it saves.
+    const kept = actions.keep('k');
+    for (let i = 0; i < 100 && !releases[0]; i++) await tick();
+    const preparing = await ask();
+    releases[0]?.([]);
+    for (let i = 0; i < 100 && !finish; i++) await tick();
+    const saving = { ...(await ask()), during: power.saving };
+    finish?.();
+    await kept;
+    // A Suspend asked twice (a double press) while the first prepares.
+    const first = actions.suspend();
+    for (let i = 0; i < 100 && !releases[1]; i++) await tick();
+    const twice = await ask();
+    releases[1]?.([]);
+    const firstStarted = await first;
+    const want = (cause: string) => [
+      ['error', t('machine:worker-snapshot.suspend.busy'), t('machine:snapshot-actions.runsOn'), t(cause)],
+    ];
+    return {
+      preparing,
+      saving,
+      twice,
+      firstStarted,
+      saves,
+      busy: want('machine:worker-snapshot.suspend.busy.cause'),
+      suspending: want('machine:worker-snapshot.suspend.suspending.cause'),
+    };
+  });
+  assert.deepEqual(r.preparing, { started: false, notes: r.busy }, 'while the snapshot prepares');
+  assert.deepEqual(r.saving, { started: false, notes: r.busy, during: true }, 'while the snapshot saves');
+  assert.deepEqual(r.twice, { started: false, notes: r.suspending }, 'while another Suspend prepares');
+  assert.equal(r.firstStarted, true, 'the first Suspend started its save');
+  assert.deepEqual(r.saves, ['snapshot', 'suspend'], 'one save each');
+  await page.close();
+});

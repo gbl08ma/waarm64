@@ -27,8 +27,8 @@ export type DiskDeps = Core & {
   changesHeader(file: File): Promise<unknown>;
   loadChanges(file: File): Promise<void>;
   openMachines(tab?: 'disks', id?: string): void;
-  /** The toolbar's Suspend (web/app/areas/snapshot-actions.ts). */
-  suspend(): Promise<void>;
+  /** The toolbar's Suspend (web/app/areas/snapshot-actions.ts): false when its save didn't start (said, or the user's no). */
+  suspend(): Promise<boolean>;
 };
 
 export class DiskActions {
@@ -125,7 +125,7 @@ export class DiskActions {
   }
   /** Suspends the machine running here, for another to open. False: it wasn't (said in the message bar), and it runs on. */
   async #suspended() {
-    await this.#d.suspend();
+    if (!(await this.#d.suspend())) return false;
     // A suspend that started is the save in progress until the machine's `suspended` state, or its failure.
     while (power.saving) await new Promise((r) => setTimeout(r, 50));
     return power.state === 'suspended';
