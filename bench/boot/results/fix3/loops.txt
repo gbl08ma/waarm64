@@ -1,4 +1,0 @@
-copy 0: 401 iterations, 0 stalls, close max 25 ms, newPage max 183 ms
-copy 1: 401 iterations, 0 stalls, close max 39 ms, newPage max 200 ms
-copy 2: 401 iterations, 0 stalls, close max 30 ms, newPage max 203 ms
-copy 3: 401 iterations, 0 stalls, close max 32 ms, newPage max 172 ms
