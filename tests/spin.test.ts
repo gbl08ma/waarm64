@@ -79,6 +79,9 @@ type Share = { steps: number; jit: number; windows: number };
 
 async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
   let host!: Promise<{ ms: number[]; cpu1: ReturnType<Vm["stats"]>; shapes: Map<number, Share> }>;
+  // The host's error, which the test reports before the guest's exit (`HOST` word 3 cleared: spin.c's code 80+form).
+  let failed: Error | undefined;
+  let ended = false;
   const r = await runToPowerOff(WASM, opts(jit), 1e12, (vm) => {
     if (long) vm.setChunk(2 ** 30);
     const words = () => new BigUint64Array(vm.memory.buffer, vm.ram + HOST, 6);
@@ -95,11 +98,13 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
       const t0 = performance.now();
       const shapes = new Map<number, Share>();
       while (Atomics.load(words(), 0) !== PHASE_STOP) {
+        if (ended) throw new Error('the guest powered off before its stop phase');
         if (performance.now() - t0 > MAX_MS) throw new Error('no stop phase');
         const cmd = Atomics.load(words(), 4);
         if (cmd !== 0n && !shapes.has(Number(cmd))) {
           // Windows until the shape ran compiled (its modules may still be on their way), for `WARM_MS` at most; one
-          // for the debug interpreter's shape, never compiled, and where no share is asked.
+          // for the debug interpreter's shape, never compiled, and where no share is asked. A window in which CPU 1
+          // ran no step (its thread off its core, say) says nothing: another one (`check` fails a shape left at 0).
           const least = jit === 1 || jit === 3 ? COMPILED : 0;
           const once = least === 0 || ((Number(cmd) - 1) & 0xff) === DEBUG;
           const t = performance.now();
@@ -109,7 +114,7 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
             await sleep(WINDOW_MS);
             b = await counts();
             share = { steps: b.steps - a.steps, jit: b.jit - a.jit, windows: ++n };
-          } while (!once && share.jit < least * share.steps && performance.now() - t < WARM_MS);
+          } while ((share.steps === 0 || (!once && share.jit < least * share.steps)) && performance.now() - t < WARM_MS);
           shapes.set(Number(cmd), share);
           Atomics.store(words(), 5, cmd);
           continue;
@@ -130,9 +135,16 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
       Atomics.store(words(), 2, 1n);
       return { ms, cpu1, shapes };
     })();
-    host.catch(() => {}); // a run that failed first reports that
-
-  }, undefined, MAX_MS);
+    // A host that failed says so to the guest, which powers off at once (or, in the stop phase, moves on) instead of
+    // waiting 30 s for an answer; one that fails once the run ended (the guest failed first) reports nothing.
+    host.catch((e: Error) => {
+      if (ended) return;
+      failed = e;
+      Atomics.store(words(), 3, 0n);
+      Atomics.store(words(), 2, 1n);
+    });
+  }, undefined, MAX_MS).finally(() => (ended = true));
+  if (failed) assert.fail(`the host's side failed (the guest then exited ${r.x[1]}): ${failed.stack}\n${r.console}`);
   assert.equal(r.x[1], 0n, r.console);
   // The pauses were timed while CPU 1 spun: the guest heard the hello before it moved on.
   assert.match(r.console, /^spin stop hello$/m, r.console);
@@ -159,6 +171,7 @@ function check({ lines, pauses, compiled }: { lines: Line[]; pauses: number[]; c
   if (process.env.WAARM64_SPIN_PRINT) console.log(all);
   // The JITs ran the shapes compiled (the bounds alone hold interpreted too: the block interpreter's run, below): a JIT
   // off, a shape's modules parked or its blocks never compiled would leave its polls untested.
+  for (const l of lines) assert.ok(l.share.steps > 0, `${l.env} ${l.form}: CPU 1 ran no step in its ${l.share.windows} windows\n${all}`);
   if (jit === 2) assert.ok(compiled > 0, `CPU 1 ran no step compiled\n${all}`);
   else if (jit !== 4) {
     for (const l of lines.filter((l) => l.form !== 'debug')) assert.ok(l.share.jit >= COMPILED * l.share.steps, `${l.env} ${l.form}: ${pct(l.share.jit / l.share.steps)}% of its ${l.share.steps} steps compiled in its window ${l.share.windows} (bound ${pct(COMPILED)}%)\n${all}`);

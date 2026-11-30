@@ -555,7 +555,10 @@ interpreter's must have run compiled before its pings (the bounds alone pass int
 does, and so does `inside`): spin.c asks the host to measure it (host words 4 and 5), and the host pauses the machine at
 the ends of a 3 ms window (a pause publishes CPU 1's counters whole) and reads the share of the window's steps CPU 1 ran
 compiled, in that shape alone; at least 80%, a window more while it's under that (the shape's modules on their way:
-in 1 of 60 JIT-check runs the first four shapes were still interpreted a few ms in), for 1 s at most. One share over the
+in 1 of 60 JIT-check runs the first four shapes were still interpreted a few ms in) or while CPU 1 ran no step in it
+(a window of 0 steps passed `0 ≥ 0.8 × 0` before FIX loop 52, and every shape must end with some), for 1 s at most. A
+failure on the host's side clears host word 3 (the host is gone): the guest powers off at once with 80+form (or, in the
+stop phase, is released) and the test reports the host's error, not the guest's 30 s wait for an answer (70+form). One share over the
 whole run, which the test asked for before (FIX loop 16), couldn't tell: the stop phase and the timer's pass spin
 compiled code and an interpreted shape runs fewer steps, so with the alias, calls and xpage shapes kept from compiling
 (a planted change) CPU 1 still ran 90% of its steps compiled and the test passed; per shape those ran 0-0.9%, the others

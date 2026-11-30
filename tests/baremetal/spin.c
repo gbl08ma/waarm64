@@ -507,12 +507,15 @@ static void run(u64 env, u64 form) {
   // A host (`host[3]`) measures the shape's own code now, CPU 1 in it with nothing else going on, before CPU 0 pings
   // it: it says so in host[4], and the host pauses the machine at a window's ends to read CPU 1's counters (a window
   // more while the shape is still interpreted, its modules on their way: tests/spin.test.ts), then answers in host[5].
+  // A host that failed clears host[3] (it's gone): the guest powers off at once, and the test reports the host's error.
   volatile u64 *host = (volatile u64 *)HOST;
   if (host[3]) {
     u64 t = now(), f = sysreg(CNTFRQ_EL0);
     __atomic_store_n(&host[4], cmd, __ATOMIC_SEQ_CST);
-    while (__atomic_load_n(&host[5], __ATOMIC_SEQ_CST) != cmd)
+    while (__atomic_load_n(&host[5], __ATOMIC_SEQ_CST) != cmd) {
+      if (!__atomic_load_n(&host[3], __ATOMIC_SEQ_CST)) power_off(80 + form);
       if (now() - t > 30 * f) power_off(70 + form);
+    }
   }
   u64 r[ROUNDS], p[ROUNDS], in = 0;
   for (int i = 0; i < ROUNDS; i++) {
