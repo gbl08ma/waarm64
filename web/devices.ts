@@ -24,6 +24,7 @@ import { ramDisk, swapHeader } from './ramdisk.ts';
 import { holdAgainstMerges, openStored, openStoredForWriting, resumeMerge } from './stored.ts';
 import { coreModule } from './deflate.ts';
 import { Usb, type UsbAttach } from './usb.ts';
+import { Counter } from './counters.ts';
 import { sndBackend } from './snd.ts';
 import type { SndMixer } from './snd-proto.ts';
 import { micSource, ringSink, type SndWake } from './snd-realtime.ts';
@@ -492,6 +493,8 @@ export type DevicesInit = {
   wakes?: number[];
   /** Parallel SMP: each vCPU's stop word (`vm_cpu_stop`, ABI 71), set to 0 after the signal word, before the wake words. */
   stops?: number[];
+  /** Each vCPU's counter block (`vm_counters`): their step counts tell the realtime sound the guest ran (`completionBound`). */
+  counters?: number[];
   /** A VM restored from a snapshot: each backend's saved state (`Devices.save`), null where it had none. */
   state?: unknown[];
   /** The xHCI (docs/usb.md): `vm_xhci`'s address, the page's port for the contract's messages, devices to plug in at start. */
@@ -523,6 +526,8 @@ export class Devices {
   private signal: number;
   private wakes: number[];
   private stops: number[];
+  /** Each vCPU's counter block (`DevicesInit.counters`). */
+  private counters: number[];
   private backends: Backend[];
   /** The balloon's backend, if the machine has one (`hint`). */
   private balloon?: Balloon;
@@ -564,6 +569,7 @@ export class Devices {
       deterministic,
       wakes,
       stops,
+      counters = [],
       xhci,
       io,
     }: DevicesInit,
@@ -590,6 +596,8 @@ export class Devices {
         ramSize,
         spill.map((m) => m.buffer.byteLength),
       );
+    this.counters = counters;
+    const ran = () => this.steps();
     this.backends = specs.map((d, i) => {
       const ctx: Ctx = {
         ram: () => this.views().ram, // read-only: the same array until the memory grows
@@ -694,8 +702,15 @@ export class Devices {
             ? sndBackend(ctx, checksumSink(), patternSource(), mixer)
             : sndBackend(
                 ctx,
-                ringSink({ ring: d.ring, port: d.port, wake: d.wake, stats: d.stats, untaken: () => ctx.untaken() }),
-                micSource({ ring: d.mic, port: d.port, untaken: () => ctx.untaken() }),
+                ringSink({
+                  ring: d.ring,
+                  port: d.port,
+                  wake: d.wake,
+                  stats: d.stats,
+                  untaken: () => ctx.untaken(),
+                  ran,
+                }),
+                micSource({ ring: d.mic, port: d.port, untaken: () => ctx.untaken(), ran }),
                 mixer,
               );
         }
@@ -778,6 +793,14 @@ export class Devices {
   /** Device `i`'s answer to `query` (a disk's surface or one of its ranges: web/surface.ts); `none` for a device that has none. */
   async inspect(i: number, query: InspectQuery): Promise<InspectAnswer> {
     return (await this.backends[i]?.inspect?.(query)) ?? { kind: 'none' };
+  }
+
+  /** The vCPUs' steps, summed (`DevicesInit.counters`; 0 without them). A view per call: only the sound asks, after a resume until they moved. */
+  steps() {
+    return this.counters.reduce(
+      (n, at) => n + Number(Atomics.load(new BigUint64Array(this.memory.buffer, at + 8 * Counter.STEPS, 1), 0)),
+      0,
+    );
   }
 
   /** The vCPUs paused or resumed (`Backend.paused`). */

@@ -1819,7 +1819,9 @@ guest share without copies (Venus's ring, its command streams, its reply buffers
   (`Ctx.untaken`: it takes them when a vCPU runs), so the guest's clock ran that long and ALSA's jiffies check takes
   a whole buffer for a wrap even if its work runs late (`completionBound`, [audio.md](audio.md) "Linux driver behavior"); a take counts only once the batch gave
   something, and not while the vCPUs are paused (`Backend.paused`, from the machine worker's pause and resume: a snapshot's drain takes completions with
-  no vCPU running). After a restore the bound counts the
+  no vCPU running), nor after a resume until the vCPUs' step count moved (`DevicesInit.counters`: the drain may have
+  taken them all). While paused nothing completes (the ring plays on), nor does a control's notification. The
+  backend's `close` (the machine's) ends the sink's and source's pumps. After a restore the bound counts the
   guest as having had a whole buffer in flight: completions the old device made may be in the restored RAM unseen. The spec's `ring` and `port` are the page's (web/audio.ts `attach`; the port says the stream's
   start, with its rate, and its stop, and with `stats` its completions' timing each second); without them the sink
   makes a ring nothing plays. [audio.md](audio.md) "How it fits together".

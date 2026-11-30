@@ -8,6 +8,7 @@ import {
   LATENCY,
   PLAYED,
   QUANTA,
+  QUANTUM,
   RATE,
   READ,
   RUN,
@@ -113,9 +114,12 @@ const JIFFY_MARGIN_MS = 30;
  * Takes made while the guest's clock doesn't run don't count (#202; each left a whole buffer completed that the guest
  * read as no progress, and its next write failed): none while nothing of the batch was given (a restored stream before
  * its vCPUs start, when there is nothing to take), and none while the vCPUs are paused (`hold`: a snapshot's own drain
- * takes them with the vCPUs out, then holds the clock), the wait starting again from the resume.
+ * takes them with the vCPUs out, then holds the clock). After a resume the wait starts once the vCPUs ran (`ran`, their
+ * step count, moved since): the drain may have taken every completion, so no take is left to see, and a resume's
+ * message can come before the vCPUs leave the pause. While paused nothing completes at all: a paused VM's RAM stays as
+ * the pause left it (docs/platform.md "Pausing a VM").
  */
-function completionBound(untaken?: () => number) {
+function completionBound(untaken?: () => number, ran?: () => number) {
   /** Bytes completed since the guest's last message. */
   let since = 0;
   /** When the core was first seen to have taken this batch's completions, the vCPUs running. */
@@ -125,6 +129,8 @@ function completionBound(untaken?: () => number) {
   let given = 0;
   /** The vCPUs are paused (`hold`): what the core takes meanwhile isn't the guest's. */
   let paused = false;
+  /** The vCPUs' steps at the resume, until they moved: no take counts before. */
+  let resumedAt: number | undefined;
   return {
     /** The guest posted a message: it saw what completed before. */
     posted() {
@@ -132,7 +138,7 @@ function completionBound(untaken?: () => number) {
     },
     /** The vCPUs paused (true) or resumed (false): the wait counts from a take seen after the resume. */
     hold(on: boolean) {
-      [paused, takenAt] = [on, undefined];
+      [paused, takenAt, resumedAt] = [on, undefined, on ? undefined : ran?.()];
     },
     /**
      * A restored machine's stream: its held messages were posted again (`bytes` of them), and completions the old
@@ -144,16 +150,22 @@ function completionBound(untaken?: () => number) {
     },
     /** A pump at `t`: notes when the core has taken the batch's completions. */
     look(t: number) {
-      if (!paused && given > 0 && takenAt === undefined && (untaken?.() ?? 0) === 0) takenAt = t;
+      if (paused) return;
+      if (resumedAt !== undefined) {
+        if (ran?.() === resumedAt) return;
+        resumedAt = undefined;
+      }
+      if (given > 0 && takenAt === undefined && (untaken?.() ?? 0) === 0) takenAt = t;
     },
-    /** Whether a message of `bytes` may complete at `t`; true the first time it waits (for the stats). */
+    /** Whether a message of `bytes` may complete at `t` (never while paused); true the first time it waits (for the stats). */
     allows(t: number, p: SndParams, bytes: number): [boolean, boolean] {
+      if (paused) return [false, false];
       if (since === 0 || since + bytes <= p.bufferBytes - p.periodBytes) return [true, false];
       const wait = Math.max(
         CAP_WAIT_MS,
         (500 * p.bufferBytes) / (p.channels * SAMPLE_BYTES[p.format] * p.rate) + JIFFY_MARGIN_MS,
       );
-      if (!paused && takenAt !== undefined && t - takenAt >= wait) {
+      if (takenAt !== undefined && t - takenAt >= wait) {
         [since, takenAt, held, given] = [0, undefined, false, 0]; // a new batch
         return [true, false];
       }
@@ -177,7 +189,8 @@ function completionBound(untaken?: () => number) {
  * it at the stream's rate (a machine without a page, a page whose context waits for a click), so a guest never
  * stalls for want of a listener. Completions are made by `pump`, which runs on a timer or when the worklet notifies
  * (`wake`), never more than a buffer less a period at once (docs/audio.md "Linux driver behavior"): the rest waits for the guest's next
- * message (`completionBound`, counted across pumps, with `untaken` the core's completions not taken yet). `now` and
+ * message (`completionBound`, counted across pumps, with `untaken` the core's completions not taken yet and `ran` the
+ * vCPUs' step count). `close` ends it for good (the machine's close: no pump runs after it). `now` and
  * `schedule: false` are for tests (which call `pump` themselves).
  */
 export function ringSink(
@@ -189,6 +202,7 @@ export function ringSink(
     now?: () => number;
     schedule?: boolean;
     untaken?: () => number;
+    ran?: () => number;
     fault?: (e: unknown) => void;
   } = {},
 ) {
@@ -229,8 +243,18 @@ export function ringSink(
   /** On the own clock, dry: when the wait for the guest was last added to the ring's open gap (`GAP_OPEN`). */
   let dryFrom: number | undefined;
   let lastQuanta = Atomics.load(h, QUANTA);
+  /** When a pump last saw the heartbeat move (the worklet is live for `LIVE_MS` after). */
   let quantaAt = -Infinity;
-  const bound = completionBound(o.untaken);
+  /** The last pump's time: the quanta a pump sees were played after it. */
+  let seenAt = 0;
+  /**
+   * When the worklet's last quantum seen ended, and (taking over) its first one began: the worklet plays in real time,
+   * so a pump that comes late (the device worker is shared with the disks) places its quanta by their count, not by
+   * when it saw them.
+   */
+  let quantaEnd = -Infinity;
+  let quantaFrom = 0;
+  const bound = completionBound(o.untaken, o.ran);
   // Stats (with `stats`): the second being counted.
   const st = { completions: 0, pumps: 0, busyMs: 0, ownClock: 0, capped: 0, dev: [] as number[], lastDone: -1 };
   let statsAt = now();
@@ -268,7 +292,16 @@ export function ringSink(
     const t0 = performance.now();
     if (running && p) {
       const q = Atomics.load(h, QUANTA);
-      if (q !== lastQuanta) [lastQuanta, quantaAt] = [q, t];
+      if (q !== lastQuanta) {
+        const ms = (((q - lastQuanta) | 0) * QUANTUM * 1000) / p.rate;
+        const after = Math.max(seenAt, startedAt);
+        // A worklet that starts: its quanta end now, so the first began their time ago. One that played on: they go on
+        // from its last (and stopped after them, if they took less than the time since).
+        if (ownClock) [quantaFrom, quantaEnd] = [Math.max(after, t - ms), t];
+        else quantaEnd = Math.min(t, Math.max(quantaEnd, after) + ms);
+        [lastQuanta, quantaAt] = [q, t];
+      }
+      seenAt = t;
       const own = t - quantaAt >= LIVE_MS;
       const r = Atomics.load(h, READ);
       const avail = (Atomics.load(h, WRITE) - r) >>> 0;
@@ -281,9 +314,9 @@ export function ringSink(
       };
       const played = Atomics.load(h, PLAYED) !== 0;
       if (own) {
-        // Taking over from the worklet: from its last quantum (or the start), so its silence since isn't lost time
-        // (and a gap it had open goes on from there).
-        if (!ownClock) base = { read: r >>> 0, t: Math.max(quantaAt, startedAt) };
+        // Taking over from the worklet: from the end of its last quantum (or the start), so its silence since isn't
+        // lost time (and a gap it had open goes on from there).
+        if (!ownClock) base = { read: r >>> 0, t: Math.max(quantaEnd, startedAt) };
         else if (avail === 0) {
           // Dry: the clock waits for the guest from where the ring ran out; the wait is the open gap's.
           if (played) wait(t);
@@ -296,8 +329,9 @@ export function ringSink(
           dryFrom = undefined;
         }
       } else {
-        // The worklet took over (from its first quantum): a wait of this clock's goes on as the worklet's gap.
-        if (ownClock && avail === 0 && played) wait(Math.max(quantaAt, base.t));
+        // The worklet took over (from its first quantum): a wait of this clock's goes on as the worklet's gap, which
+        // counts its own quanta of silence from there.
+        if (ownClock && avail === 0 && played) wait(Math.max(quantaFrom, base.t));
         dryFrom = undefined;
       }
       ownClock = own;
@@ -413,6 +447,7 @@ export function ringSink(
       Atomics.store(h, RUN, 1);
       ownClock = false; // the next pump on its own clock starts it afresh, from now
       startedAt = now();
+      quantaEnd = -Infinity;
       dryFrom = undefined;
       post({ type: 'start', rate: params.rate });
       schedule();
@@ -429,6 +464,11 @@ export function ringSink(
     },
     restored: (params: SndParams, bytes: number) => bound.restored(params, bytes),
     hold: (on: boolean) => bound.hold(on),
+    close() {
+      halt();
+      items = [];
+      Atomics.notify(h, WAKE); // the wake loop's wait ends now, and the loop with it
+    },
     save: () => null,
   } satisfies SndSink & Record<string, unknown>;
 }
@@ -462,8 +502,8 @@ function writeFrames(f32: Float32Array, from: number, n: number, p: SndParams, v
  * frames, at most a buffer behind (older frames are skipped: latency, not a backlog, after a stall); otherwise (no
  * page, no permission yet or refused, the microphone turned off) silence at the stream's rate by the clock (paused
  * while stopped), the clock starting afresh at each switch and START so neither side makes a burst. Both under `completionBound`.
- * START and its stop are said on `port` (the page opens and closes the microphone). `now` and `schedule: false` are
- * for tests.
+ * START and its stop are said on `port` (the page opens and closes the microphone). `close` ends it for good. `now` and
+ * `schedule: false` are for tests.
  */
 export function micSource(
   o: {
@@ -472,6 +512,7 @@ export function micSource(
     now?: () => number;
     schedule?: boolean;
     untaken?: () => number;
+    ran?: () => number;
   } = {},
 ) {
   const ring = o.ring ?? newRing();
@@ -488,7 +529,7 @@ export function micSource(
   let live = false;
   let lastQuanta = Atomics.load(h, QUANTA);
   let quantaAt = -Infinity;
-  const bound = completionBound(o.untaken);
+  const bound = completionBound(o.untaken, o.ran);
   let timer: ReturnType<typeof setInterval> | undefined;
   /** The clock's silence, one zeroed buffer given to every such message (receivers read it, never write it). */
   let silence = new Uint8Array(0);
@@ -572,6 +613,10 @@ export function micSource(
       [before, given] = [0, 0];
       Atomics.store(h, READ, Atomics.load(h, WRITE));
       bound.posted();
+    },
+    close() {
+      halt();
+      items = [];
     },
   } satisfies SndSource & Record<string, unknown>;
 }

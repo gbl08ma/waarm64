@@ -226,10 +226,15 @@ indexes of their instance).
 
 A snapshot needs every vCPU out of the core and the backends done with every request they
 don't hold. `pause()` gets there without ending anything: the vCPU workers keep their core
-instances, function tables and JIT code caches. It resolves true once nothing runs guest code and
-nothing writes guest RAM (until `resume()`), false if the machine ended meanwhile (an exit that
-ends the run, a closed VM); `resume()` without a pause does nothing, and a second `pause()` is the
-same pause.
+instances, function tables and JIT code caches. It resolves true once nothing runs guest code and the backends know
+(`Backend.paused`) until `resume()`, false if the machine ended meanwhile (an exit that ends the run, a closed VM);
+`resume()` without a pause does nothing, a second `pause()` is the same pause, and a `resume()` before a pause
+resolved wins: the pause resolves true with the machine running and the backends aren't told of it (before, they were
+told after the resume and stayed held while the guest ran). While paused the guest's RAM changes only where a backend
+answers the outside world (a frame received, an input event, the agent's vsock data) into a buffer the guest posted:
+the saved state has that buffer in flight and posts it again at a restore, so the guest never reads those bytes. The
+sound completes nothing while paused (its realtime sink and source wait for the resume, the ring playing on; its
+control notifications too), since it would every few milliseconds, through a snapshot's RAM pass.
 - **Parallel:** the coordinator makes the pause word (scratch page, `S_PAUSE`) odd, a generation,
   and raises STOP (which also bumps the wake words, so idle and off vCPUs wake). A worker that
   gets `STOP` with the word odd writes that generation to its own parked word, bumps the
@@ -554,7 +559,8 @@ container is streamed both ways (RAM is up to GiBs) and knows nothing of the cor
   the machine worker as before. A worker that fails mid-save (an error it didn't catch, which the pool handles and
   cancels so that it goes no further up, or a reply that can't be read), or a pool with work out that answers nothing
   for 10 s (`STALL_MS`), fails **the whole pool**: its workers are ended at once, and every chunk in flight on any of
-  them and every later one is made by the writer itself (RAM doesn't move while it is written): time lost, not the
+  them and every later one is made by the writer itself (the paused guest's RAM doesn't move while it is written,
+  but for buffers in flight, which it never reads: "Pausing a VM"): time lost, not the
   file; once the write itself has failed (the sink), no chunk is made. A view that isn't shared memory or 4-aligned,
   and a writer of a codec the workers don't write (only the core's codec is `pooled`: web/lz.ts), take the one-thread
   path too (`tests/snapshot-pool.test.ts`). A close that is the machine worker's end (a suspend, a save during a stop:

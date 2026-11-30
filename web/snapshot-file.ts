@@ -602,9 +602,9 @@ export class SnapshotWriter {
 
   /**
    * `ram()` through a pool: chunk c to a worker (the pool deals them: c mod its size), three in flight a worker, the
-   * frames written in order as they come back. A chunk whose worker failed is made here (RAM doesn't move while it is
-   * written), so a failed worker costs time, not the file. `times` sums the workers' scan, codec and CRC (CPU time, not
-   * the wall's).
+   * frames written in order as they come back. A chunk whose worker failed is made here (the paused RAM doesn't move
+   * while it is written), so a failed worker costs time, not the file. `times` sums the workers' scan, codec and CRC
+   * (CPU time, not the wall's).
    */
   async #poolRam(
     ram: Uint8Array,

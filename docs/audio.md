@@ -77,7 +77,11 @@ the guest images in [images.md](images.md), the tests in [testing.md](testing.md
   gap across a hand-over is counted whole, once. (Each end used to keep its own: a dry spell of the sink's clock was
   dropped when the worklet took over, and a worklet that hadn't played since START didn't count one; a restored page
   whose worklet starts late loses the re-posted buffer's wait that way: #55, `tests/audio.test.ts` "sink and
-  worklet".)
+  worklet".) The hand-over's edges are placed by the quanta a pump sees, at 128 frames each in real time, not by when
+  the pump saw them (it can be late: the device worker serves the disks too): a worklet that starts began that many
+  quanta ago, one that stops ended its last that long after the pump before. A quantum whose compare-and-exchange the
+  sink's clock beat is silence but no gap (the clock played the ring's sound). Placed at the pump's time, a late pump
+  counted the overlap twice when the worklet took over, and lost the silence since its last quantum when it stopped.
 - **Worklet** (`web/audio-worklet.ts`, `waarm64-snd`): copies up to 128 frames per render quantum out of the ring, silence
   for what's missing, counts a gap in a started stream's sound as an underrun when sound returns, plays only while RUN
   is set and its context runs at the stream's rate, and allocates nothing in `process`. It bumps and `Atomics.notify`s
@@ -94,7 +98,10 @@ the guest images in [images.md](images.md), the tests in [testing.md](testing.md
   Closed when the guest stops recording (the browser's indicator goes off). Its opens and closes run in order on a
   chain of their own: playback never waits for the browser's prompt.
 - **A stopped machine** (`PageAudio.detach`): the context is suspended (it would render silence) and the latency
-  timer stops; the next stream's start resumes it.
+  timer stops; the next stream's start resumes it. On the device's side the machine's close (`Devices.close`) closes
+  the backend, which ends the sink's and source's pumps (their wake loop and timers) and stops hearing the page's
+  changes: a stream started at the close no longer moves the ring or completes into the closed VM's memory, which it
+  would otherwise keep alive.
 - **Time and determinism.** Deterministic mode (tests, native runners) has no wall clock: the sink (`checksumSink`,
   FNV-1a of the frames) completes a message at the end of the `DEVICE` exit that posted it, and the source
   (`patternSource`: integer triangle waves, 1 kHz left, 1.5 kHz right) fills at the end of the exit, so a guest plays a
@@ -146,7 +153,11 @@ are shaped as they are.
   take made while the guest's clock runs counts** (#202): none before anything of the batch was given (a restored
   stream before its vCPUs start: nothing given reads as nothing untaken), and none while the vCPUs are paused (the
   machine worker tells the device worker at each pause and resume, `Backend.paused`: a snapshot's own drain takes the
-  completions with the vCPUs out, then holds the clock). Before, under load either let the last period of a buffer
+  completions with the vCPUs out, then holds the clock), nor after a resume until the vCPUs ran (their step count,
+  which the device worker reads, moved since: the drain may have taken every completion, so no take is left to see,
+  and the resume's message can come before the vCPUs leave the pause). While paused nothing completes at all, the ring
+  playing on (a paused VM's RAM stays as the pause left it, through a snapshot's RAM pass: platform.md "Pausing a
+  VM"). Before, under load either let the last period of a buffer
   complete before the guest ran, in the saved machine and in the restored one: the guest's driver saw a whole buffer
   as no progress, its next write failed with `EIO`, and nothing more came to complete (which read as an SPI never
   taken again: the GIC's line was low and the queues empty).

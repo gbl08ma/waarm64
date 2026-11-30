@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deviceEntry } from '../web/devices.ts';
 import type { Ctx, Request } from '../web/virtio.ts';
-import { CAPACITY, QUANTA, RATE, RUN, WRITE, ringViews } from '../web/audio-ring.ts';
+import { CAPACITY, QUANTA, RATE, READ, RUN, WRITE, ringViews } from '../web/audio-ring.ts';
 import { ramLayout } from '../web/ram.ts';
 import { CONTROLQ, EVENTQ, FMT_FLOAT, FMT_S16, FMT_S32, RATE_BITS, RXQ, R_CHMAP_INFO, R_JACK_INFO, R_JACK_REMAP, R_PCM_INFO, R_PCM_PREPARE, R_PCM_RELEASE, R_PCM_SET_PARAMS, R_PCM_START, R_PCM_STOP, S_BAD_MSG, S_NOT_SUPP, S_OK, TXQ, type SndParams, EVT_CTL_NOTIFY, F_CTLS, R_CTL_ENUM_ITEMS, R_CTL_INFO, R_CTL_READ, R_CTL_TLV_READ, R_CTL_TLV_WRITE, R_CTL_WRITE, VOLUME_MAX, levelToValue, valueToLevel, type SndMixer } from '../web/snd-proto.ts';
 import { checksumSink, fnv1a, pattern as wave, patternSource } from '../web/snd-test.ts';
-import { fromF32, micSource, toF32, type SndToPage } from '../web/snd-realtime.ts';
+import { fromF32, micSource, ringSink, toF32, type SndToPage } from '../web/snd-realtime.ts';
 import { sndBackend, type SndState } from '../web/snd.ts';
 
 const RATE_48000 = 7;
@@ -652,4 +652,44 @@ test('snd: the microphone\'s ring: frames in order in the stream\'s format while
   at(1060 + 22);
   assert.equal(got.length, n + 1);
   assert.ok(got[n].every((b) => b === 0));
+});
+
+test('snd: while the vCPUs are paused the page\'s changes wait to notify the guest: its RAM stays as the pause left it', () => {
+  // review/sound-ending-console finding 5: a paused VM's RAM was written by the event queue's notifications.
+  const r = rig(undefined, undefined, MIXER);
+  const [ev] = r.exit(() => r.post(EVENTQ, [], [8]));
+  r.dev.paused(true);
+  r.dev.mixer({ level: 1, muted: false });
+  assert.deepEqual(r.completed(ev), [], 'notified while paused');
+  assert.deepEqual([...r.written(ev)], [0, 0, 0, 0, 0, 0, 0, 0]);
+  r.dev.paused(false);
+  assert.deepEqual(r.completed(ev), [{ w0: ev.w0, len: 8 }], 'the resume tells it');
+});
+
+test('snd: the backend\'s close ends the realtime sink\'s and source\'s pumps: nothing completes or moves after it', async () => {
+  // review/sound-ending-console finding 4: the backend had no close, so a machine closed with its streams started kept
+  // their timers pumping (the rings moving, completions into the closed VM's memory, the VM kept alive).
+  const sink = ringSink();
+  const source = micSource();
+  const r = rig(sink as unknown as ReturnType<typeof checksumSink>, source as unknown as ReturnType<typeof patternSource>);
+  for (const stream of [0, 1]) {
+    r.status(setParams({ stream }));
+    r.status(pcm(R_PCM_PREPARE, stream));
+    r.status(pcm(R_PCM_START, stream));
+  }
+  r.exit(...[0, 1, 2, 3].map((k) => () => r.tx(pattern(4096, k))), ...[0, 1, 2, 3].map(() => () => r.rx(4096)));
+  const out = ringViews(sink.ring).h;
+  const mic = ringViews(source.ring).h;
+  try {
+    await new Promise((res) => setTimeout(res, 10));
+    (r.dev as { close?: () => void }).close?.();
+    const [n, read] = [r.done.length, Atomics.load(out, READ)];
+    await new Promise((res) => setTimeout(res, 120)); // the four periods are 85 ms on the sink's clock
+    assert.equal(r.done.length, n, 'completions after the close');
+    assert.equal(Atomics.load(out, READ), read, "the sink's clock moved the ring after the close");
+    assert.deepEqual([Atomics.load(out, RUN), Atomics.load(mic, RUN)], [0, 0]);
+  } finally {
+    sink.release();
+    source.release();
+  }
 });

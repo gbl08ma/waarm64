@@ -682,6 +682,8 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
   // The window is memory 1's bytes at `windowAt`; its write-watch's words are memory 0's.
   const venusWindow = windowBytes ? { at: windowAt, bytes: windowBytes, watch: ex.vm_window_watch(vm) } : undefined;
   const layout = ramLayout(o.ramSize, spillSizes, windowBytes, spillAt);
+  /** Each vCPU's counter block (round-robin counts everything in block 0); the devices read their step counts. */
+  const blocks = Array.from({ length: ncpus }, (_, i) => ex.vm_counters(vm, i));
   const devices = await deviceHost(
     {
       memory,
@@ -697,6 +699,7 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
       deterministic,
       wakes,
       stops,
+      counters: blocks,
       state: restore?.host.devices,
       xhci,
       io,
@@ -786,7 +789,6 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
   if (restore?.host.input.length) queued.push(Uint8Array.from(restore.host.input));
   /** The buffer `snapshot` has the core write its state to (never freed: kept for the next one). */
   let stateBuf = { at: 0, len: 0 };
-  const blocks = Array.from({ length: ncpus }, (_, i) => ex.vm_counters(vm, i));
   // The JIT cache's gauge (ABI 45), asked for before any vCPU runs.
   const gauge = ex.vm_jit_gauge(vm);
   const counters = blocks[0];
@@ -826,11 +828,14 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
       })
     : undefined;
   if (!par) o.warm?.end();
+  /** `resume` calls: a pause that one came during leaves the backends as it left them. */
+  let resumes = 0;
   /**
    * Lets a paused VM run on (nothing without a pause). The backends' `paused(false)` that failed (its answer lost) is
    * a device's fault, told; not when the backends failed (the run's error says that).
    */
   const resume = () => {
+    resumes++;
     devices.paused(false).catch((e: unknown) => {
       if (!devices.broken()) o.onNotice?.(deviceFault(e));
     });
@@ -1218,15 +1223,21 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
     /**
      * Stops every vCPU at its next chunk boundary and waits until the backends are done with every
      * request they don't hold (the ones they hold, a receive buffer, wait for the guest to run).
-     * Resolves true once nothing runs guest code and nothing writes guest RAM (until `resume`);
+     * Resolves true once nothing runs guest code and the backends complete only what the outside world brings (a
+     * frame, an input event: docs/platform.md "Pausing a VM") until `resume`;
      * false if the machine ended meanwhile (an exit that ends the run, a closed VM). The workers keep
-     * their core instances and code caches. Twice is the same pause. Round-robin: between `run` calls
+     * their core instances and code caches. Twice is the same pause; a `resume` before it resolved wins (true, the
+     * machine running on: the backends aren't told of a pause). Round-robin: between `run` calls
      * the vCPUs are out already, so this only settles the devices.
      */
     pause: async (): Promise<boolean> => {
+      const before = resumes;
       if (par) {
         if (!(await par.pause())) return false;
       } else await devices.quiesce();
+      // A resume while the pause was on its way: the vCPUs run on (the coordinator resumed them as the pause ended),
+      // and the backends must too, as that resume told them.
+      if (resumes !== before) return true;
       // Before a snapshot's core state: its drain takes completions with no vCPU running (`Backend.paused`). A failure
       // runs the machine on (the backends told too), as it is after it: the pause rejects.
       await devices.paused(true).catch((e: unknown) => {

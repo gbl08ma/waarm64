@@ -395,6 +395,36 @@ test('parallel: a resume whose devices.paused(false) rejects is told as a device
   }
 });
 
+test('parallel: a resume while the pause is on its way leaves the backends running with the vCPUs (1 vCPU, no image)', { timeout: 30_000 }, async () => {
+  // review/sound-ending-console finding 9: the coordinator resumed the vCPUs as the pause ended, and the pause then told
+  // the backends the vCPUs were paused (after the resume's word), so they stayed held while the guest ran: the sound
+  // never credited a take, its last period never completing.
+  const vm = await spinner();
+  const paused = Devices.prototype.paused;
+  const calls: boolean[] = [];
+  let devices: Devices | undefined;
+  Devices.prototype.paused = function (this: Devices, on: boolean) {
+    calls.push(on);
+    devices = this;
+    paused.call(this, on);
+  };
+  try {
+    assert.ok(await runsOn(vm), 'the spinner never ran');
+    const p = vm.pause();
+    vm.resume();
+    assert.ok(await p);
+    assert.ok(!vm.paused().held, 'the vCPUs held after the resume');
+    assert.ok(await runsOn(vm), 'no run after the resume');
+    assert.equal(calls.at(-1), false, `the backends were last told: ${calls.join(', ')}`);
+    // What tells the sound the guest ran after a resume (web/snd-realtime.ts `completionBound`): the vCPUs' steps.
+    const seen = devices!.steps();
+    assert.ok(seen > 0 && seen <= vm.stats().steps, `the devices read ${seen} steps, the VM ${vm.stats().steps}`);
+  } finally {
+    Devices.prototype.paused = paused;
+    await vm.close();
+  }
+});
+
 for (const [name, n] of [['buildroot', 1], ['buildroot-4cpu', 4]] as const) {
   test(`round-robin: pausing between runs leaves ${name}'s step count exact (JIT, ${n} vCPU${n > 1 ? 's' : ''})`, { skip, timeout: TIMEOUT }, async () => {
     let pauses = 0;

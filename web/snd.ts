@@ -136,7 +136,10 @@ export function sndBackend(
   let reposted: number[] | undefined;
   /** Controls changed by the page that the guest wasn't told yet (it hears of them as event buffers come). */
   const notify: number[] = [];
+  /** The vCPUs are paused (`paused`): the guest's RAM stays as the pause left it, so notifications wait for the resume. */
+  let held = false;
   const flush = () => {
+    if (held) return;
     while (notify.length && events.length) {
       const r = events.shift()!;
       if (room(r) < 8) {
@@ -232,8 +235,16 @@ export function sndBackend(
       source.tick?.();
     },
     paused(on: boolean) {
+      held = on;
       sink.hold?.(on);
       source.hold?.(on);
+      flush();
+    },
+    /** The machine closed: the realtime sink's and source's pumps end, and the page's changes are no longer heard. */
+    close() {
+      if (mixer?.port) mixer.port.onmessage = null;
+      sink.close?.();
+      source.close?.();
     },
     reset() {
       drop(OUT);

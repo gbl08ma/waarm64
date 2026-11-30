@@ -12,6 +12,7 @@ import {
   GAP_OPEN,
   PLAYED,
   QUANTA,
+  QUANTUM,
   RATE,
   READ,
   RUN,
@@ -28,8 +29,6 @@ declare function registerProcessor(name: string, ctor: unknown): void;
 declare class AudioWorkletProcessor {
   constructor(options?: { processorOptions?: unknown });
 }
-
-const QUANTUM = 128;
 
 class SndProcessor extends AudioWorkletProcessor {
   private h: Int32Array;
@@ -53,6 +52,8 @@ class SndProcessor extends AudioWorkletProcessor {
     }
     const r = Atomics.load(h, READ);
     let n = Math.min(QUANTUM, (Atomics.load(h, WRITE) - r) >>> 0);
+    /** The ring had sound, but the device worker's clock played it: no gap of the ring's. */
+    let lost = false;
     if (n > 0) {
       const at = (r >>> 0) % CAPACITY;
       for (let k = 0; k < n; k++) {
@@ -61,13 +62,16 @@ class SndProcessor extends AudioWorkletProcessor {
         if (right) right[k] = this.data[i + 1];
       }
       // Lost to the device worker's clock (a hand-over): this quantum is silence.
-      if (Atomics.compareExchange(h, READ, r, (r + n) | 0) !== r) n = 0;
+      if (Atomics.compareExchange(h, READ, r, (r + n) | 0) !== r) {
+        n = 0;
+        lost = true;
+      }
     }
     left.fill(0, n);
     right?.fill(0, n);
     // The gap is the ring's (web/audio-ring.ts `GAP_OPEN`): one the device worker's clock had open goes on here.
     if (n > 0) endGap(h);
-    if (n < QUANTUM && Atomics.load(h, PLAYED)) Atomics.add(h, GAP_OPEN, QUANTUM - n);
+    if (n < QUANTUM && !lost && Atomics.load(h, PLAYED)) Atomics.add(h, GAP_OPEN, QUANTUM - n);
     if (n > 0) Atomics.store(h, PLAYED, 1);
     Atomics.add(h, QUANTA, 1);
     if (++this.quanta % WAKE_QUANTA === 0) {

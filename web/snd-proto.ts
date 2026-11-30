@@ -105,6 +105,8 @@ export type SndSink = {
   restored?(p: SndParams, bytes: number): void;
   /** The vCPUs paused (true) or resumed (false): see `completionBound`. */
   hold?(on: boolean): void;
+  /** The machine closed: nothing runs or completes after it (no timer, no wait left). */
+  close?(): void;
 };
 
 /**
@@ -125,6 +127,8 @@ export type SndSource = {
   restored?(p: SndParams, bytes: number): void;
   /** As `SndSink.hold`. */
   hold?(on: boolean): void;
+  /** As `SndSink.close`. */
+  close?(): void;
 };
 
 const u32 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(at, true);

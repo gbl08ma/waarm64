@@ -46,6 +46,9 @@ export const GAP_OPEN = 11;
 const HEADER_WORDS = 16;
 const HEADER_BYTES = HEADER_WORDS * 4;
 
+/** Frames of the worklet's render quantum (Web Audio's), the frames of one heartbeat. */
+export const QUANTUM = 128;
+
 /** The worklet wakes the device worker every this many quanta (~5 ms at 48 kHz). */
 export const WAKE_QUANTA = 2;
 
