@@ -78,7 +78,7 @@ Since decided (the user, 2026-10-17):
 | **Variable store** | the EFI flash bank (1 MiB), **per machine** (its boot entries are the machine's, e.g. after an install from an ISO onto a blank disk) | OPFS `machines/<id>/flash` |
 | **Snapshot** | id, name, created, size, the shape and its hash, the pins (§5.1); the `WAARMSNP` file | OPFS `machines/<id>/snapshots/<id>`, its record in IndexedDB `snapshots` |
 | **Suspended copy** | a snapshot without the overlays' blocks (§5.3) | OPFS `machines/<id>/suspend` |
-| **Stored disk** | an imported image in the overlay's sparse block format (§4.4), with a generation and what it holds (`DiskRecord.bytes`: read at its import, after a run written in place or a merge, and once at the page's opening for a record from before it was kept) | OPFS `disks/<id>/` |
+| **Stored disk** | an imported image in the overlay's sparse block format (§4.4), with a generation and what it holds (`DiskRecord.bytes`: read at its import, after a run written in place or a merge, and once at the page's opening, after its tidy, for a record from before it was kept) | OPFS `disks/<id>/` |
 | **Connection** | a tailnet or tailcat, the browser's (networking/adapters.md) | IndexedDB `connections` |
 | **Folder** | a shared folder, the browser's: a folder on this computer (its directory handle) or a folder in the browser, a name, Read-only (shares.md §2.1) | IndexedDB `folders`; a folder in the browser's files in OPFS `folders/<id>/` |
 

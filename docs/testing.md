@@ -1076,6 +1076,13 @@ the host's load stretches the load (the core's compile, the firmware's and the k
 with 12 copies of the test at once) more than the page's clicks, and delaying the guest's images by 8 s
 (`context.route`) failed the old wait every time.
 
+A wait after an action waits for what the action changes, not for a state that already held before it: after a
+restore through `#load-snapshot-input` in a page that runs, `running` and the agent's stub (`window.__agentStub`) are
+the first boot's until the restore replaces the run, so `tests/page-template-renew.test.ts` clears the stub first and
+waits for the restored run's ([#338](https://github.com/gbl08ma/waarm64/issues/338)). Its save clicked on the run the
+restore then replaced was dropped without a download (`#ready` in web/app/areas/snapshot-actions.ts: the machine moved
+on), and the test waited out its 120 s: once in two `scripts/ci.sh` runs, and two runs in three with no wait at all.
+
 ## A test file that never ends
 
 `node --test`'s spec reporter prints a file's results only when the file's process ends (only the first file's stream as they come),

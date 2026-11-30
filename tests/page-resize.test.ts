@@ -14,6 +14,7 @@ import { MAX_RESIZE } from '../web/app/resize.ts';
 import { answerAsks } from './page-ask.ts';
 import { words } from './words.ts';
 import { openHome } from './page-home.ts';
+import { eventually } from './until.ts';
 import { existsSync } from 'node:fs';
 
 // A guest boots on the default kernel: skipped without it (a clone without images, GitHub Actions).
@@ -111,7 +112,15 @@ test("Resize… in the browser's Disks pane: a stored disk, an overlay's row, a 
   assert.equal(await card(ids.u).locator('[data-action=resize-disk]').count(), 0);
   // The stored disk's line: what it holds of its size.
   const heldLine = words('disks:DiskInfo.meta.held', { held: bytesText(ids.sBytes), size: bytesText(196608) });
-  await page.waitForFunction(([sel, re]) => new RegExp(re).test(document.querySelector(sel)?.textContent ?? ''), [`[data-disk="${ids.s}"]`, heldLine.source] as const);
+  await page.waitForFunction(([sel, re]) => new RegExp(re).test(document.querySelector(sel)?.textContent ?? ''), [`[data-disk="${ids.s}"]`, heldLine.source] as const)
+    .catch(async (e) => assert.fail(`${e}; the card says ${JSON.stringify(await card(ids.s).textContent())}; ${JSON.stringify(await page.evaluate(async (id) => {
+      const { Store } = await import('/web/app/store.ts' as string);
+      const store = await Store.open();
+      const d = await store.get('disks', id);
+      store.close();
+      const q = await navigator.locks.query();
+      return { bytes: d.bytes, held: q.held?.map((l) => l.name), pending: q.pending?.map((l) => l.name) };
+    }, ids.s))}`));
 
   // B runs (its Web Lock held, as another tab's run holds it).
   await page.evaluate((name) => new Promise<void>((held) => {
@@ -314,5 +323,39 @@ test("Resize… on a machine's Disks tab: its overlay, its stored disk written i
   await d.waitFor({ state: 'detached' });
   assert.deepEqual((await records(page))[ids.r], { size: 256 * MiB, grow: null });
   assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the stored disks whose records don't say what they hold are all read at the page's opening, none skipped as in use by its own tidy (#337)", async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await answerAsks(page);
+  await page.goto(`${base}/web/app/?autostart=1`);
+  // Many, so that the tidy's check of each for a cut-off import (which holds its lock) meets the read on one of them:
+  // before the read waited for the tidy, 10 runs in 13 left one
+  // unread (skipped as in use, its own lock held: the tidy's).
+  const N = 24;
+  await page.evaluate(async (N) => {
+    const { Store } = await import('/web/app/store.ts' as string);
+    const { importStored } = await import('/web/app/disks.ts' as string);
+    const store = await Store.open();
+    const raw = await (await fetch('/tests/qcow2/data.raw')).arrayBuffer();
+    for (let i = 0; i < N; i++) {
+      const s = await importStored(store, new File([raw], `d${i}.raw`), () => {});
+      const { bytes: _, ...d } = await store.get('disks', s.id);
+      await store.put('disks', d);
+    }
+    store.close();
+  }, N);
+  await page.reload();
+  const unread = () => page.evaluate(async () => {
+    const { Store } = await import('/web/app/store.ts' as string);
+    const store = await Store.open();
+    const n = (await store.all('disks')).filter((d: { bytes?: number }) => d.bytes === undefined).length;
+    store.close();
+    return n;
+  });
+  // Read from Node, a page.evaluate at a time: the timing the skip showed with (a waitForFunction in the page hid it).
+  await eventually(async () => assert.equal(await unread(), 0, `stored disks never read, of ${N}`), 15_000);
   await context.close();
 });

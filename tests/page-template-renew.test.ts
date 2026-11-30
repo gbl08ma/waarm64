@@ -62,7 +62,10 @@ const RENEW_FRAME = encodeFrame(FRAME.RENEW, new Uint8Array(64)).length;
 
 /** Save snapshot as a download, kept in `name`: its header's `template`. */
 async function save(page: Page, name: string) {
-  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.locator('#save-snapshot').click()]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 120_000 }).catch(async (e) => assert.fail(`${name}: ${e}; the state is ${await page.evaluate(() => `${document.body.dataset.state}: ${document.getElementById('message-text')?.textContent}`)}`)),
+    page.locator('#save-snapshot').click(),
+  ]);
   const file = join(dir, name);
   await download.saveAs(file);
   await state(page, 'running');
@@ -92,6 +95,9 @@ test("a template saved or suspended before its agent renewed it keeps the renewa
   const b = await fresh();
   await b.page.goto(`${base}/web/app/?autostart=1&${QUERY}`);
   await state(b.page, 'running');
+  // The first boot's stub is cleared first: the restored run sets its own (`running` and a stub before the restore began
+  // let the save below go to the run the restore then replaced, which drops it without a download: #338).
+  await b.page.evaluate(() => { (window as unknown as { __agentStub?: MessagePort }).__agentStub = undefined; });
   await b.page.setInputFiles('#load-snapshot-input', template);
   await b.page.waitForFunction(() => !!(window as unknown as { __agentStub?: MessagePort }).__agentStub && document.body.dataset.state === 'running', null, { timeout: 60_000, polling: 100 });
   const early = await save(b.page, 'early.waarm64snap');

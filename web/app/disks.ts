@@ -234,11 +234,18 @@ export async function refreshStored(store: Store, id: string) {
 
 /**
  * The stored disks whose records don't say what they hold yet (made before `DiskRecord.bytes` was kept) read from their
- * files once, when the page opens; those a machine has open now are left for their next refresh.
+ * files once, when the page opens, after its tidy (web/app/main.ts: `Store.dropCutFills` holds each disk's lock while
+ * it checks it, which would read as in use here); those a machine has open now are left for their next refresh.
+ * Failures are logged, never thrown.
  */
 export async function fillStoredBytes(store: Store) {
-  for (const d of await store.all('disks'))
-    if (d.kind === 'stored' && d.bytes === undefined && !(await inUse(diskDir(d.id)))) await refreshStored(store, d.id);
+  try {
+    for (const d of await store.all('disks'))
+      if (d.kind === 'stored' && d.bytes === undefined && !(await inUse(diskDir(d.id))))
+        await refreshStored(store, d.id);
+  } catch (e) {
+    console.warn('waarm64: the stored disks could not be read:', e);
+  }
 }
 
 /** Loads a changes file (Export's "changes only") into a new overlay of `d`, named after the file. */

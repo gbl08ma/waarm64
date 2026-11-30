@@ -112,9 +112,9 @@ const folders = new PageFolders({ store, me: () => machineTitle(machine) });
 window.__folders = folders; // tools/screens.ts's hook
 void folders.refresh();
 void records.watch(store);
-void fillStoredBytes(store).catch((e: unknown) => console.warn('waarm64: the stored disks could not be read:', e));
-// What a closed tab or a crash left in OPFS (an import cut off, bytes without their record) and the rooms of machines gone.
-void store.tidy((id) => net.conns.delete(id));
+// What a closed tab or a crash left in OPFS (an import cut off, bytes without their record) and the rooms of machines gone;
+// then the stored disks' bytes (after: the tidy holds each disk's lock while it checks it, which reads as in use: #337).
+void store.tidy((id) => net.conns.delete(id)).then(() => fillStoredBytes(store));
 store.onChange((c) => {
   void net.refresh();
   void folders.refresh();
