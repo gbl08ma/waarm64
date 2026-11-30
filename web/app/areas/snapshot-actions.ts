@@ -1,7 +1,7 @@
 // Snapshots (docs/frontend.md "Snapshots", docs/machines.md §5.2): the running machine, RAM and disk changes and all,
 // saved to a file or kept in the browser, and Suspend (docs/frontend.md "Suspend"). Restoring and loading one is
 // web/app/areas/snapshot-restore.ts.
-import { msg, t, type Msg } from '../../i18n.ts';
+import { describe, msg, t, type Msg } from '../../i18n.ts';
 import type { SnapshotDisk } from '../../snapshot.ts';
 import { SNAPSHOT_VERSION } from '../../snapshot-file.ts';
 import { ask } from '../ask.svelte.ts';
@@ -110,7 +110,7 @@ export class SnapshotActions {
   async #refused(r: Run, what: 'snapshot' | 'suspend', runsOn: string) {
     const e = await this.#d.refusal(r, what);
     if (!e) return false;
-    if (r.live()) this.#d.messages.notify(withNote(e, runsOn), 'error');
+    this.#say(r, e, runsOn);
     return true;
   }
 
@@ -155,7 +155,7 @@ export class SnapshotActions {
     once.done = true;
     power.paused = false;
     r.input.hold(false);
-    if (r.live()) this.#d.agent.syncClock();
+    if (r.live() && isLive(power.state)) this.#d.agent.syncClock(); // a machine stopped meanwhile has none
     void this.#d.plugBack(r, unplugged);
   }
   /** The save is over (it worked or not): it was resumed (`#resumed`, if not yet), and another save may start. */
@@ -181,11 +181,18 @@ export class SnapshotActions {
       : undefined;
     this.#d.messages.notify(said ?? msg(SAVED[how], words));
   }
-  /** Says the save failed, if the machine runs on (`what`: what the page did about it). */
-  #failed(r: Run, e: unknown, what: string) {
-    if (!r.live()) return;
-    this.#d.messages.setState(power.state);
-    this.#d.messages.notify(withNote(e, what), 'error');
+  /**
+   * Says a save's error `e`, if the run is still the page's: with `runsOn` (what the page did about it) while the
+   * machine runs on, bare once it stopped by itself (the guest powered off, it crashed: the run stays the page's until
+   * the next stop, web/app/run/runner.ts `ended`), whose state says so.
+   */
+  #say(r: Run, e: unknown, runsOn: string) {
+    if (r.live()) this.#d.messages.notify(isLive(power.state) ? withNote(e, runsOn) : describe(e), 'error');
+  }
+  /** The save failed: the state's words back over its phases while the machine runs on (a stopped one's stay); `#say`. */
+  #failed(r: Run, e: unknown, runsOn: string) {
+    if (r.live() && isLive(power.state)) this.#d.messages.setState(power.state);
+    this.#say(r, e, runsOn);
   }
 
   /**
@@ -330,7 +337,7 @@ export class SnapshotActions {
     return this.#alone(() => this.#suspend());
   }
   async #suspend() {
-    const { machine: m, messages } = this.#d;
+    const m = this.#d.machine;
     const r = m.run;
     if (!r || power.busy || !isLive(power.state)) return;
     if (await this.#refused(r, 'suspend', t('machine:snapshot-actions.runsOn'))) return;
@@ -353,15 +360,13 @@ export class SnapshotActions {
         done: (m) => {
           if (m.type === 'suspend-done') suspendNumbers(m);
         },
-        // It runs on, its clock held during the pause (if it came to one) set as a snapshot's resume does.
+        // It runs on, its clock held during the pause (if it came to one) set as a snapshot's resume does (unless it
+        // stopped by itself meanwhile: `#failed`).
         error: (e) => {
           power.saving = power.paused = false;
           r.input.hold(false);
-          if (r.live()) {
-            this.#d.agent.syncClock();
-            messages.setState(power.state);
-            messages.notify(withNote(e, t('machine:snapshot-actions.runsOn')), 'error');
-          }
+          if (r.live() && isLive(power.state)) this.#d.agent.syncClock();
+          this.#failed(r, e, t('machine:snapshot-actions.runsOn'));
           void this.#d.plugBack(r, unplugged);
         },
       },

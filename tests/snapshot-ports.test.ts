@@ -3,7 +3,8 @@
 // (`plugBack`), the built-in keyboard too, for a snapshot to a file, a kept one and Suspend alike
 // (review/template-gate-tidy-names finding 6); a second save asked before the first's starts is none
 // (review/sound-renew-overlay-asks finding 4); a Suspend that fails sets the guest's clock as a snapshot's resume does
-// (finding 3). In Chromium over a made-up run, no guest. ~3 s.
+// (finding 3); a save that fails after the machine stopped by itself (the guest powered off) doesn't say it runs on
+// (review/console-renew-save-mic finding 2). In Chromium over a made-up run, no guest. ~3 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -160,5 +161,64 @@ test("a Suspend that fails (the machine runs on) sets the guest's clock, held du
     return { failed, synced, saving: power.saving, paused: power.paused };
   });
   assert.deepEqual(r, { failed: true, synced: 1, saving: false, paused: false });
+  await page.close();
+});
+
+test('a save that fails after the machine stopped by itself says no "still running" and leaves the stopped state as it is', { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`);
+  const r = await page.evaluate(async () => {
+    (window as unknown as { showSaveFilePicker: unknown }).showSaveFilePicker = undefined; // a download: no picker
+    const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
+    const { power } = await import('/web/app/areas/power.svelte.ts' as string);
+    const { said: words, t } = await import('/web/i18n.ts' as string);
+    const { MsgError } = await import('/web/msg.ts' as string);
+    const noop = () => undefined;
+    const said: { states: string[]; notes: string[][]; synced: number } = { states: [], notes: [], synced: 0 };
+    // The run stays the page's after the guest powered off (web/app/run/runner.ts `ended`): `live()` is still true.
+    const run = {
+      live: () => true,
+      input: { hold: () => undefined },
+      save: (_m: unknown, o: { error: (e: unknown) => void }) => {
+        power.state = 'off'; // the worker said `off` during the save, and its end failed the save
+        o.error(new MsgError('snapshots:run.stopped'));
+      },
+    };
+    const actions = new SnapshotActions({
+      machine: {
+        run,
+        name: 'm',
+        stored: { record: { id: 'm1', name: 'm' }, disks: new Map() },
+        about: async () => ({ shape: {}, shapeHash: 'h', urls: [] }),
+        store: { writing: (f: () => Promise<unknown>) => f(), put: async () => undefined },
+      },
+      messages: {
+        stateText: noop,
+        notify: (m: unknown) => said.notes.push(words(m).details),
+        setState: (s: string) => said.states.push(s),
+      },
+      agent: { syncClock: () => void said.synced++, dropCaches: async () => undefined, owesRenew: () => false },
+      refusal: async () => undefined,
+      askBytes: async () => 0,
+      emptyPorts: async () => [],
+      plugBack: async () => undefined,
+    });
+    for (const f of [() => actions.save({ toFile: true }), () => actions.keep('k'), () => actions.suspend()]) {
+      power.state = 'running';
+      power.switching = power.saving = false;
+      await f();
+    }
+    const runsOn = [
+      t('snapshots:snapshot-actions.runsOn.noFile'),
+      t('snapshots:snapshot-actions.runsOn.nothingKept'),
+      t('machine:snapshot-actions.runsOn'),
+    ];
+    return { ...said, runsOn: said.notes.flat().filter((l) => runsOn.includes(l)), saving: power.saving };
+  });
+  assert.equal(r.notes.length, 3, 'each failure is said');
+  assert.deepEqual(r.runsOn, [], 'none says the machine runs on');
+  assert.deepEqual(r.states, [], "the stopped state's message and actions stay");
+  assert.equal(r.synced, 0, 'no clock to set');
+  assert.equal(r.saving, false);
   await page.close();
 });

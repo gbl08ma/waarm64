@@ -633,7 +633,7 @@
   },
   "worker-snapshot.suspend.failed": {
     "message": "Couldn't suspend the machine",
-    "note": "Error headline in the message bar (under the toolbar) when Suspend failed (the machine runs on); why is the detail under it."
+    "note": "Error headline in the message bar (under the toolbar) when Suspend failed (the machine runs on, and a line under it says so, unless it stopped by itself meanwhile); why is the detail under it."
   },
   "soft-power.refused.off": {
     "message": "The guest refused to shut down: a program is holding it off.",

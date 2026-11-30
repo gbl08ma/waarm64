@@ -1422,7 +1422,11 @@ Preferences' switch (devices.md "The caches dropped before a snapshot"), then th
 (devices.md "balloon": tens of ms; `hintMs` and `hinted` in `data-snapshot`), and gives the memory back after the save.
 Meanwhile the save's pool of workers starts (platform.md "A save's pool": RAM's frames made on several threads; a pool
 that can't start leaves them to the worker). The worker pauses it (`vm.pause()`), writes the file with
-`writeSnapshot` and resumes, also on an error.
+`writeSnapshot` and resumes, also on an error. A failed save (or Suspend) says its error with a line that the machine
+runs on ([The machine is still running, and no file was saved.](ui:snapshots:snapshot-actions.runsOn.noFile) and its
+kin); one whose machine stopped by itself meanwhile (the guest powered off, it crashed: the run stays the page's until
+the next stop) says the error alone, and leaves the stopped state's message and actions as they are
+(web/app/areas/snapshot-actions.ts `#say`).
 
 **A file save is staged through OPFS** (web/snapshot-stage.ts; SNAPZ's decision 3: the picked file's stream takes
 ~430 MB/s, half what the save's pool makes, and a download's Blob parts held the file in the page's memory): the page

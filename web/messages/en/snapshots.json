@@ -809,6 +809,6 @@
   },
   "worker-snapshot.notSaved": {
     "message": "Couldn't save the snapshot",
-    "note": "Error headline in the message bar (under the toolbar) when a snapshot failed (the machine runs on); why is the detail under it."
+    "note": "Error headline in the message bar (under the toolbar) when a snapshot failed (the machine runs on, and a line under it says so, unless it stopped by itself meanwhile); why is the detail under it."
   }
 }
