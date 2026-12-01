@@ -807,6 +807,8 @@ pub struct Run {
     /// For each of `Boot::snapshots`: the size of the saved state, and the
     /// chains the backends held that the restored VM posted again.
     pub snapshots: Vec<(usize, usize)>,
+    /// The steps at which console input moved into the RX ring (a snapshot run's equal the unbroken run's).
+    pub deliveries: Vec<u64>,
     pub summary: String,
     /// The first gpu's state at the end, and its visible scanout as RGBA (width, height, rows).
     pub gpu: Option<gpu::State>,
@@ -1048,6 +1050,7 @@ pub fn boot(b: &Boot) -> Run {
 
     let t = Instant::now();
     let (mut out, mut steps) = (Vec::new(), 0);
+    let mut deliveries = Vec::new();
     let x0;
     let kind = if parallel {
         // A run for each stretch between snapshots: when it ends, every vCPU's
@@ -1084,7 +1087,8 @@ pub fn boot(b: &Boot) -> Run {
     } else {
         let mut queued: VecDeque<u8> = VecDeque::new();
         let mut input = input;
-        let mut cut = false;
+        // After a budget cut short by a snapshot: the rest of the unbroken run's budget, which ends at its boundary.
+        let mut rest: Option<u64> = None;
         loop {
             // As web/vm.ts `run`: DEVICE exits are handled within one budget,
             // which stops at the input's step (and at a snapshot's).
@@ -1092,6 +1096,9 @@ pub fn boot(b: &Boot) -> Run {
                 Some((at, _)) if steps < at => (at - steps).min(100_000_000),
                 _ => 100_000_000,
             };
+            // The input's step and the USB events' were within it when it was taken.
+            let cut = rest.is_some();
+            let budget = rest.take().unwrap_or(budget);
             // USB plugs at their steps (web/vm.ts `runToPowerOff`), exactly there.
             while let Some(&(at, c, o)) = usb_events.peek()
                 && steps >= at
@@ -1108,15 +1115,17 @@ pub fn boot(b: &Boot) -> Run {
                 None => budget,
             };
             // A budget that ends only for a snapshot isn't a boundary of the
-            // unbroken run: the input's next bytes aren't pumped there.
+            // unbroken run: the input's next bytes aren't pumped there, and the
+            // next budget is the rest of this one.
             let (whole, budget) = match snapshots.peek() {
                 Some(&at) if steps < at => (budget, budget.min(at - steps)),
                 _ => (budget, budget),
             };
             let mut ran = 0;
+            let mut first = true;
             let kind = loop {
-                if !core::mem::take(&mut cut) {
-                    pump(&vm, &mut queued);
+                if !(core::mem::take(&mut first) && cut) && pump(&vm, &mut queued) {
+                    deliveries.push(steps + ran);
                 }
                 let kind = vm.run(budget - ran);
                 ran += vm.exit.retired;
@@ -1142,7 +1151,9 @@ pub fn boot(b: &Boot) -> Run {
                 && steps >= at
             {
                 queued.extend(bytes);
-                pump(&vm, &mut queued);
+                if pump(&vm, &mut queued) {
+                    deliveries.push(steps);
+                }
                 input = None;
             }
             let start = out.len();
@@ -1161,7 +1172,7 @@ pub fn boot(b: &Boot) -> Run {
                     &mut backends,
                     flush_only,
                 ));
-                cut = budget < whole;
+                rest = (budget < whole).then_some(whole - budget);
             }
             match kind {
                 exit::BUDGET | exit::TX_FULL if steps < max_steps => {}
@@ -1198,6 +1209,7 @@ pub fn boot(b: &Boot) -> Run {
         flash,
         steps,
         snapshots: restored,
+        deliveries,
         kind,
         x0,
         console: String::from_utf8_lossy(&out).replace("\r\n", "\n"),
@@ -1286,8 +1298,8 @@ fn sparse_copy(ram: &[u128]) -> Vec<u128> {
 }
 
 /// Moves queued console input into the PL011's RX ring as far as it has
-/// room, and signals RX if it moved any (`web/vm.ts` `send`'s pump).
-fn pump(vm: &Vm, queued: &mut VecDeque<u8>) {
+/// room, and signals RX if it moved any (`web/vm.ts` `send`'s pump): whether it did.
+fn pump(vm: &Vm, queued: &mut VecDeque<u8>) -> bool {
     let mut moved = false;
     while let Some(&b) = queued.front() {
         if !vm.shared.console.rx.push(b) {
@@ -1299,6 +1311,7 @@ fn pump(vm: &Vm, queued: &mut VecDeque<u8>) {
     if moved {
         vm.signal(SIGNAL_RX);
     }
+    moved
 }
 
 /// How long a parallel run may take (they can deadlock).

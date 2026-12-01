@@ -38,10 +38,17 @@ fn skip() -> bool {
 }
 
 struct Xvfb {
-    dir: PathBuf,
-    server: Child,
+    /// Dropped before `dir` (fields drop in order): the server's log is in it.
+    server: Server,
+    dir: TestDir,
     n: u32,
     auth: PathBuf,
+}
+
+/// An X server on display `n`, stopped (see `stop`) when dropped, a failed test's too.
+struct Server {
+    child: Child,
+    n: u32,
 }
 
 impl Xvfb {
@@ -52,80 +59,108 @@ impl Xvfb {
 
     /// `start`, or with `xorg` an Xorg on the dummy driver (RandR's modes can be made and set on it, not on Xvfb's).
     fn start_with(name: &str, xorg: bool) -> Xvfb {
-        let dir =
-            std::env::temp_dir().join(format!("waarm64-agent-x11-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).unwrap();
+        // From the pid so that parallel test processes differ.
+        let n = 100 + (std::process::id() % 400) * 2 + name.len() as u32 % 2;
+        Xvfb::start_from(name, xorg, n, "xauth")
+    }
+
+    /// `start_with` from display `n` up: a free one (see `free`) whose server comes up as its own. Two processes can
+    /// both find a display free; the server that loses it ends ("already active"), and the next free one is tried.
+    /// `xauth` is the program that writes the cookie (a test's stub fails it).
+    fn start_from(name: &str, xorg: bool, mut n: u32, xauth: &str) -> Xvfb {
+        // A guard from the start, so that a failure before the server is up leaves no directory either.
+        let dir = TestDir::new(&format!("waarm64-agent-x11-{name}-{}", std::process::id()));
         let auth = dir.join("Xauthority");
-        // A display number nobody holds (see `free`), from the pid so that parallel tests differ.
-        let mut n = 100 + (std::process::id() % 400) * 2 + name.len() as u32 % 2;
-        while !free(n) {
+        for _ in 0..8 {
+            while !free(n) {
+                n += 1;
+            }
+            let cookie: String = (0..16)
+                .map(|i| {
+                    format!(
+                        "{:02x}",
+                        (std::process::id() as usize * 31 + i * 7 + n as usize) as u8
+                    )
+                })
+                .collect();
+            let st = Command::new(xauth)
+                .arg("-f")
+                .arg(&auth)
+                .args(["add", &format!(":{n}"), "MIT-MAGIC-COOKIE-1", &cookie])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(st.success(), "{xauth} failed: {st}");
+            if let Some(server) = Server::on(&dir, &auth, n, xorg) {
+                return Xvfb {
+                    server,
+                    dir,
+                    n,
+                    auth,
+                };
+            }
             n += 1;
         }
-        let cookie: String = (0..16)
-            .map(|i| {
-                format!(
-                    "{:02x}",
-                    (std::process::id() as usize * 31 + i * 7 + n as usize) as u8
-                )
-            })
-            .collect();
-        let st = Command::new("xauth")
-            .arg("-f")
-            .arg(&auth)
-            .args(["add", &format!(":{n}"), "MIT-MAGIC-COOKIE-1", &cookie])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(st.success());
-        #[allow(clippy::zombie_processes)]
-        // waited for in Drop, or the test fails (and its process ends)
-        let server = if xorg {
+        panic!(
+            "no display came up as this test's own: {}",
+            std::fs::read_to_string(dir.join("xvfb.log")).unwrap_or_default()
+        );
+    }
+}
+
+impl Server {
+    /// The server started on display `n` (its files in `dir`), once it's up as the display's own: alive, its pid in
+    /// the lock, its socket listening. None if it ended first (the display another server's, its log says why).
+    fn on(dir: &Path, auth: &Path, n: u32, xorg: bool) -> Option<Server> {
+        let log = std::fs::File::create(dir.join("xvfb.log")).unwrap();
+        let mut c = if xorg {
             std::fs::write(dir.join("xorg.conf"), XORG_DUMMY).unwrap();
-            Command::new("Xorg")
-                .arg(format!(":{n}"))
+            let mut c = Command::new("Xorg");
+            c.arg(format!(":{n}"))
                 .arg("-config")
                 .arg(dir.join("xorg.conf"))
                 .arg("-logfile")
                 .arg(dir.join("xorg.log"))
                 .arg("-auth")
-                .arg(&auth)
-                .args(["-noreset", "-nolisten", "tcp"])
-                .stdout(Stdio::null())
-                .stderr(std::fs::File::create(dir.join("xvfb.log")).unwrap())
-                .spawn()
-                .unwrap()
+                .arg(auth)
+                .args(["-noreset", "-nolisten", "tcp"]);
+            c
         } else {
-            Command::new("Xvfb")
-                .arg(format!(":{n}"))
-                .arg("-auth")
-                .arg(&auth)
-                .args(["-nolisten", "tcp", "-screen", "0", "320x240x24"])
-                .stdout(Stdio::null())
-                .stderr(std::fs::File::create(dir.join("xvfb.log")).unwrap())
-                .spawn()
-                .unwrap()
+            let mut c = Command::new("Xvfb");
+            c.arg(format!(":{n}")).arg("-auth").arg(auth).args([
+                "-nolisten",
+                "tcp",
+                "-screen",
+                "0",
+                "320x240x24",
+            ]);
+            c
         };
-        let x = Xvfb {
-            dir,
-            server,
+        let mut s = Server {
+            child: c.stdout(Stdio::null()).stderr(log).spawn().unwrap(),
             n,
-            auth,
         };
         let end = Instant::now() + Duration::from_secs(20);
-        // Up once its socket is there (its listen follows at once).
-        while !Path::new(&socket(n)).exists() {
+        loop {
+            if !matches!(s.child.try_wait(), Ok(None)) {
+                return None;
+            }
+            if locked_by(n) == Some(s.child.id() as i32)
+                && std::os::unix::net::UnixStream::connect(socket(n)).is_ok()
+            {
+                return Some(s);
+            }
             assert!(
                 Instant::now() < end,
-                "Xvfb didn't start: {}",
-                std::fs::read_to_string(x.dir.join("xvfb.log")).unwrap_or_default()
+                "the X server on :{n} didn't start: {}",
+                std::fs::read_to_string(dir.join("xvfb.log")).unwrap_or_default()
             );
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(200));
-        x
     }
+}
 
+impl Xvfb {
     fn cmd(&self, program: &str) -> Command {
         let mut c = Command::new(program);
         c.env("DISPLAY", format!(":{}", self.n))
@@ -215,49 +250,49 @@ fn locked_by(n: u32) -> Option<i32> {
     std::fs::read_to_string(lock(n)).ok()?.trim().parse().ok()
 }
 
-/// Whether display `n` is free: no lock nor socket, or a stale lock (its pid no process's, as the X server itself judges a
-/// lock), which goes with its socket so that the socket `start_with` waits for is the new server's.
+/// Whether display `n` is free: no lock nor socket, or a stale lock (its pid no process's, as the X server itself
+/// judges a lock). Nothing is removed here: the server that takes `n` replaces a stale lock and socket itself, and a
+/// removal after this check could hit another process's server's fresh ones.
 fn free(n: u32) -> bool {
-    let (lock, socket) = (lock(n), socket(n));
-    if !Path::new(&lock).exists() {
-        return !Path::new(&socket).exists();
+    if !Path::new(&lock(n)).exists() {
+        return !Path::new(&socket(n)).exists();
     }
-    let gone = locked_by(n)
+    locked_by(n)
         .and_then(rustix::process::Pid::from_raw)
-        .is_some_and(|p| rustix::process::test_kill_process(p) == Err(rustix::io::Errno::SRCH));
-    if gone {
-        let _ = std::fs::remove_file(&lock);
-        let _ = std::fs::remove_file(&socket);
-    }
-    gone
+        .is_some_and(|p| rustix::process::test_kill_process(p) == Err(rustix::io::Errno::SRCH))
 }
 
 impl Xvfb {
+    fn stop(&mut self) {
+        self.server.stop();
+    }
+}
+
+impl Server {
     /// The server stopped as its user's session ends it (SIGTERM: it removes its lock and socket), waited for; killed
     /// if it doesn't end in 5 s, its lock and socket then removed here (still its own: its pid in the lock).
     fn stop(&mut self) {
-        if let Ok(None) = self.server.try_wait() {
-            if let Some(p) = rustix::process::Pid::from_raw(self.server.id() as i32) {
+        if let Ok(None) = self.child.try_wait() {
+            if let Some(p) = rustix::process::Pid::from_raw(self.child.id() as i32) {
                 let _ = rustix::process::kill_process(p, rustix::process::Signal::TERM);
             }
             let end = Instant::now() + Duration::from_secs(5);
-            while matches!(self.server.try_wait(), Ok(None)) && Instant::now() < end {
+            while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
-        let _ = self.server.kill();
-        let _ = self.server.wait();
-        if locked_by(self.n) == Some(self.server.id() as i32) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if locked_by(self.n) == Some(self.child.id() as i32) {
             let _ = std::fs::remove_file(lock(self.n));
             let _ = std::fs::remove_file(socket(self.n));
         }
     }
 }
 
-impl Drop for Xvfb {
+impl Drop for Server {
     fn drop(&mut self) {
         self.stop();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -1142,7 +1177,7 @@ fn a_failed_test_leaves_no_display_or_directory_behind() {
             page.next(frame::SESSION, 5000).is_some(),
             "SESSION once on the X server"
         );
-        *made.lock().unwrap() = Some((x.n, x.dir.clone(), runtime.to_path_buf()));
+        *made.lock().unwrap() = Some((x.n, x.dir.to_path_buf(), runtime.to_path_buf()));
         panic!("the test fails (on purpose)");
     }));
     assert!(failed.is_err());
@@ -1160,4 +1195,115 @@ fn a_failed_test_leaves_no_display_or_directory_behind() {
     .filter(|p| Path::new(p).exists())
     .collect();
     assert!(left.is_empty(), "left in /tmp: {left:?}");
+}
+
+/// A display number from `n` up with no lock nor socket at all (for a test that plants them).
+fn unused(mut n: u32) -> u32 {
+    while Path::new(&lock(n)).exists() || Path::new(&socket(n)).exists() {
+        n += 1;
+    }
+    n
+}
+
+/// A pid no process has: a child's, once it's reaped.
+fn dead_pid() -> u32 {
+    let mut c = Command::new("true").spawn().unwrap();
+    c.wait().unwrap();
+    c.id()
+}
+
+/// A display whose lock's pid is gone is free, and its lock and socket are left to the server that takes it, which
+/// replaces them; one whose lock's pid is alive (any process's) isn't, and nothing of it is touched.
+#[test]
+fn a_stale_lock_is_free_for_the_server_to_take_and_a_live_one_is_not() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let n = unused(700 + std::process::id() % 200);
+    let plant = |pid: u32| {
+        std::fs::write(lock(n), format!("{pid:10}\n")).unwrap();
+        std::fs::write(socket(n), b"").unwrap();
+    };
+    let both = || Path::new(&lock(n)).exists() && Path::new(&socket(n)).exists();
+    let clean = || {
+        let _ = std::fs::remove_file(lock(n));
+        let _ = std::fs::remove_file(socket(n));
+    };
+    plant(std::process::id());
+    let live = free(n);
+    let kept = both();
+    clean();
+    assert!(!live && kept, "a live pid's lock: free {live}, kept {kept}");
+    plant(dead_pid());
+    let stale = free(n);
+    let kept = both();
+    if !stale || !kept {
+        clean();
+    }
+    assert!(stale, "a gone pid's lock isn't free");
+    assert!(
+        kept,
+        "free() removed a lock and socket (another process's server may have just made them)"
+    );
+    let x = Xvfb::start_from("stale", false, n, "xauth");
+    assert_eq!(x.n, n, "the server didn't take the stale display");
+    assert_eq!(locked_by(n), Some(x.server.child.id() as i32));
+    x.copy(b"on the new server", "UTF8_STRING");
+    assert_eq!(
+        x.paste("UTF8_STRING").as_deref(),
+        Some(&b"on the new server"[..]),
+        "a client reaches the new server"
+    );
+    drop(x);
+    let left = both();
+    clean();
+    assert!(!left, "the server's lock and socket left");
+}
+
+/// A server started on a display another one holds doesn't pass for up: it ends, and `start_from` goes on to the
+/// next display, with a server of its own there.
+#[test]
+fn a_display_another_server_holds_is_never_taken_as_up() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let x = Xvfb::start("held");
+    let dir = TestDir::new(&format!("waarm64-agent-x11-held2-{}", std::process::id()));
+    let auth = dir.join("Xauthority");
+    assert!(
+        Server::on(&dir, &auth, x.n, false).is_none(),
+        "a second server on :{} passed for up",
+        x.n
+    );
+    // Two starts from one number at once (as two test processes can): each ends up with a server of its own.
+    let n = unused(x.n + 1);
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| Xvfb::start_from("racea", false, n, "xauth"));
+        let b = s.spawn(|| Xvfb::start_from("raceb", false, n, "xauth"));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert_ne!(a.n, b.n, "both on :{}", a.n);
+    for (x, name) in [(&a, "a"), (&b, "b")] {
+        assert_eq!(
+            locked_by(x.n),
+            Some(x.server.child.id() as i32),
+            "{name}'s display :{} isn't its server's",
+            x.n
+        );
+    }
+}
+
+/// A start that fails before its server is up (here its cookie's `xauth`) leaves no directory in /tmp.
+#[test]
+fn a_failed_start_leaves_no_directory_behind() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("waarm64-agent-x11-noauth-{}", std::process::id()));
+    let failed = std::panic::catch_unwind(|| Xvfb::start_from("noauth", false, 100, "false"));
+    assert!(failed.is_err(), "the start didn't fail");
+    assert!(!dir.exists(), "left in /tmp: {}", dir.display());
 }

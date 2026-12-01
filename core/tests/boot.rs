@@ -394,6 +394,51 @@ fn console_input_survives_snapshots() {
     assert_eq!(r.steps, common::steps("console-input"));
 }
 
+#[test]
+#[ignore = "needs target/images (images/build.sh) and --release"]
+fn console_input_past_a_budget_survives_snapshots() {
+    // 64 KiB of input (16 RX rings) to a shell busy past the input's 100 M
+    // budget: the ring is refilled only at budget boundaries, so a snapshot run
+    // must keep the unbroken run's boundaries after its cuts.
+    let kernel = common::image("linux/Image");
+    let devices = common::guest_devices("buildroot/rootfs.ext4", None);
+    let cmdline = format!("{} -- /bin/sh", common::GUEST_CMDLINE);
+    let mut input = Vec::from(
+        "stty -echo; i=0; while [ $i -lt 15000 ]; do i=$((i+1)); done; head -c 65536 | wc -c; exit\n",
+    );
+    input.extend((0..1024).flat_map(|i| format!("{i:063}\n").into_bytes()));
+    let s = common::CONSOLE_INPUT_STEP;
+    let boot = |at: &[u64]| {
+        common::boot(&common::Boot {
+            devices: &devices,
+            input: Some((s, &input)),
+            max_steps: 1_000_000_000,
+            snapshots: at,
+            ..common::Boot::new(&kernel, &cmdline)
+        })
+    };
+    let whole = boot(&[]);
+    eprintln!("[{}] deliveries {:?}", whole.summary, whole.deliveries);
+    assert!(whole.powered_off(), "no SYSTEM_OFF\n{}", whole.console);
+    assert!(whole.console.contains("\n65536\n"), "{}", whole.console);
+    // A delivery at a budget's end past the input's step: the case this test is for.
+    assert!(
+        whole
+            .deliveries
+            .iter()
+            .any(|&d| d > s && (d - s).is_multiple_of(100_000_000)),
+        "no delivery at a budget boundary: {:?}",
+        whole.deliveries
+    );
+    // Two cuts within the input's budget, one within the next.
+    let at = [s + 1_000_000, s + 47_000_000, s + 150_000_000];
+    let cut = boot(&at);
+    eprintln!("[{}] deliveries {:?}", cut.summary, cut.deliveries);
+    assert_eq!(cut.snapshots.len(), at.len());
+    assert_eq!(cut.deliveries, whole.deliveries);
+    assert_eq!(cut.steps, whole.steps);
+}
+
 /// Parallel SMP through snapshots (M8 phase C loop 2): each stretch runs a
 /// thread per vCPU; between them the VM is saved with every vCPU out of the
 /// core and a new one restored (power states, CPU_ON requests, WFI, the timer
