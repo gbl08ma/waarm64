@@ -1,6 +1,0 @@
-round 1 rc=0 629s closeNotes=0 ℹ fail 0 stall=
-round 2 rc=0 725s closeNotes=0 ℹ fail 0 ℹ fail 0  stall=
-round 3 rc=0 710s closeNotes=0 ℹ fail 0 ℹ fail 0  stall=
-round 4 rc=0 712s closeNotes=0 ℹ fail 0 ℹ fail 0  stall=
-round 5 rc=0 717s closeNotes=0 ℹ fail 0 ℹ fail 0  stall=
-round 6 rc=0 725s closeNotes=0 ℹ fail 0 ℹ fail 0  stall=
