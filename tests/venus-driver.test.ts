@@ -249,7 +249,7 @@ for (const [scenario, what, want] of [
   // L6c (the review of L5-L6a: finding 4): the worker's clear draws aren't counted by occlusion queries.
   ['clearQuery', 'occlusion queries count draws, not vkCmdClearAttachments', { topLeft: red, bottomLeft: red }],
   // VK4 T46: queries cut by many clears, past slot 4,096, and timestamps on the GPU, copied with their availability.
-  ['manyQueries', 'occlusion queries cut by 100 clears and past slot 4,096 count, and timestamps come from the GPU', { topLeft: red, bottomLeft: red }],
+  ['manyQueries', 'occlusion queries cut by 4,200 clears (past the set\'s 4,096 slots) and past index 4,096 count, and timestamps come from the GPU', { topLeft: red, bottomLeft: red }],
   // L6c (the review of L5-L6a: finding 7): a draw split by face only where its faces' stencil state conflicts.
   ['facesUnused', 'faces whose stencil references differ but go unused draw once', { topLeft: red, bottomLeft: green, topRight: blue, bottomRight: blue }],
   ['facesSplit', 'faces whose stencil references both compare draw as two, front faces passing', { topLeft: red, bottomLeft: green, topRight: blue, bottomRight: blue }],

@@ -18,6 +18,9 @@ struct wg_limits wg_limits;
 #define WG_VENDOR_GOOGLE 0x1ae0
 #define WG_SWIFTSHADER_LARGEST ((1u << 30) - 256)
 
+/* The adapter's maxBufferSize, before SwiftShader's cut (wg_caps_init): the Vulkan limits it gives. */
+static uint64_t adapter_buffer_size;
+
 /* venus_init's: the device's features and limits (`count` words, as struct wg_limits): 0 if the count is another's. */
 int
 wg_caps_init(uint32_t features, const uint32_t *limits, uint32_t count)
@@ -27,6 +30,7 @@ wg_caps_init(uint32_t features, const uint32_t *limits, uint32_t count)
       return 0;
    }
    memcpy(&wg_limits, limits, sizeof(wg_limits));
+   adapter_buffer_size = wg_limits.max_buffer_size;
    /* SwiftShader (Google's adapter) adds 15 bytes to an allocation before checking it against its 1 GiB, which Dawn
     * advertises as maxBufferSize, so a GPUBuffer of 1 GiB is refused there: the largest is taken as 256 bytes under it
     * (https://github.com/gbl08ma/waarm64/issues/350; the address buffer grew to 1 GiB and was refused: issue 68). */
@@ -400,8 +404,10 @@ wg_caps_properties(struct vk_properties *p)
    const uint32_t ubo = L->max_uniform_buffers - 1 + folded, ssbo = storage - folded - (wg_address_regions() - 1);
    const uint32_t samples = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT;
    /* WebGPU's buffers are ranges of one GPUBuffer a memory: an allocation is at most a buffer (and a 32-bit size), which
-    * has what room is left past it for a pad (wg_memory_pad). */
-   const uint64_t max_buffer = MIN2((uint64_t)L->max_buffer_size, 0xffffffffu);
+    * has what room is left past it for a pad (wg_memory_pad). The adapter's, not SwiftShader's cut of it: Vulkan 1.3
+    * asks for 1 GiB (dEQP's `*_limits_validation` cases failed at 1 GiB - 256), and an allocation under the limit may
+    * still fail out of device memory, as one of 1 GiB does there (wg_device.c refuses past the cut largest). */
+   const uint64_t max_buffer = MIN2(adapter_buffer_size, 0xffffffffu);
 
    p->deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; /* a GPU: libplacebo, GTK4 and wlroots turn CPUs away */
    /* The adapter's maker, as Venus on a native host passes its GPU's on (not Mesa's own ID: programs key quirks of

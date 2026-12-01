@@ -771,6 +771,47 @@ repeatedly: every Venus window is likely black there (vkcube on the desktop wasn
 creating FBO texture! Disabling advanced rendering" (L7's held-back float formats) and "Imported object requires 16384
 bytes, larger than the provided size 8192" once a run, as on the M4.
 
+## FIX loop 77: the M4's lost device with GPU timestamps — reproduced, not named; occlusion counts past 4,096 fixed
+
+2026-12-01, the M4 (Metal, Chrome for Testing 158.0.8127.88, `bench/gpu/sway-mac.sh` with `SCRIPT=deqp-run.ts`,
+`STRIDE=1`, `CASES=`), web/venus-host.ts's hold on Apple's `timestamp-query` taken out for the runs
+([#108](https://github.com/gbl08ma/waarm64/issues/108)). JSON in `results/fix77/` (`m4-<run>.json`, the lists
+`cases-<run>.txt`).
+
+**Occlusion queries past 4,096 counts in one pass** (fixed): a query cut by 4,200 clears read 1 (reported passing),
+and so did every query begun after slot 4,095 in that pass (wg_test.c `wgt_pass` 8 with 2,100 clears each side of
+the quad; `tests/venus-driver.test.ts` "occlusion queries cut by 4,200 clears…" failed: `1,1,…`). Now the WebGPU pass
+is cut at the set's end, its slots resolved, and the pass counts on from slot 0 (vk/README.md "The driver").
+
+**The lost device** ("Insufficient Memory", `kIOGPUCommandBufferCallbackErrorOutOfMemory`, Metal's command buffer):
+dEQP runs a case list in its tree's order, here alphabetical, so T46's "after the same 740 others" is a position, not
+740 cases of timestamps: the loss is always at `timestamp.basic_compute_tests.all_commands_stage_out_of_render_pass`,
+the first of the compute cases (timestamps after a dispatch), 765th of T46's 1,614 (`results/vk4/t46/cases.txt` sorted),
+after `fragment_operations`, `glsl.texture_functions`, `multiview` and the timestamp cases before it, which pass.
+
+| Run | Cases | Lost |
+|---|---|---|
+| r1, r2 | T46's 1,614 | 2 of 2 |
+| C, C3 | `multiview` (505) and the 56 pipeline cases up to `basic_compute` | 1 of 2 |
+| Rb1, Rt1 | the first 800 | 1 of 2 (Rt1 with `--enable-dawn-features=disable_timestamp_query_conversion`: Dawn's conversion pass isn't it) |
+| A | the 48 pipeline cases up to `basic_compute` | 0 of 1 |
+| C1, C2 | each half of `multiview` and the same 56 | 0 of 2 |
+| D | `fragment_operations`, `glsl`, `query_pool`, `transform_feedback` and the same 56 | 0 of 1 |
+
+So the loss needs a long history before the case (~500 cases or more) and then comes about every second run, at one
+case. Bisecting a 1-in-2 event at ~5 min a run needs tens of runs: left with a concrete next step on #108 (below).
+Apple's GPUs keep the CPU's timestamps.
+
+**The push tier's dEQP-VK sample** found `api.info.vulkan1p3_limits_validation.khr_maintenance4` failing
+(`maxBufferSize` 1073741568, least 1073741824), with `vulkan1p2_limits_validation.general` and `.khr_maintenance_3`
+alike (3 of 3 fail; 3 of 3 pass without loop 76's cut): loop 76 advertised SwiftShader's cut largest buffer. The
+limits are the adapter's again; the cut stays the driver's own largest GPUBuffer (vk/README.md).
+
+**Next** (on #108): (1) the case's WebGPU calls alone, replayed many times in one device (the guest's commands of
+`basic_compute`'s submit, `CAPTURE`), to see whether the history matters or only the count of runs; (2) the
+`timestamp()` pass as a render pass's end write instead of a dispatch's (Metal writes both); (3) the same runs under
+another macOS or Chrome to place it in Metal or Dawn, then an upstream report with the smallest reproduction.
+
 ## VK4 T50: the M4's `draw_index` failures — Apple's Metal compiler misreads a thread array of words; scratch is vec4s
 
 **2026-11-27**, the M4 (Metal, Chrome for Testing 158.0.8127.88, `bench/gpu/sway-mac.sh`, `VIRGL_GPU=virgl,vulkan`) and

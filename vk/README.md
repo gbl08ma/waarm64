@@ -553,16 +553,18 @@ a guest through Mesa 26.3's Venus on: 26.2's leaves it out). Two memory types, e
   vertex stage's pre-pass, a byte count) end the WebGPU query and carry it on in the next slot (VK3 L6c), as a layered
   pass's later layers count theirs (VK4 T43). At the pass's end its slots are resolved at once into the device's scratch
   buffer, each query's own count copied to its place (runs of consecutive slots to consecutive queries in one copy), and
-  the later slots' counts added to their queries' by one dispatch a pool (`gpu_query_add`, in their order); past 4,096
-  counts in a pass a query is reported as passing, said once. `vkCmdCopyQueryPoolResults` is one dispatch (VK4 T46,
+  the later slots' counts added to their queries' by one dispatch a pool (`gpu_query_add`, in their order); at a count
+  past the set's 4,096 slots the WebGPU pass is cut, what its slots counted resolved there the same way, and the rest
+  of the pass counts from slot 0 again (`query_count`; [#108](https://github.com/gbl08ma/waarm64/issues/108)). `vkCmdCopyQueryPoolResults` is one dispatch (VK4 T46,
   `gpu_copy_queries`): each query's values from its pool's buffer and its availability (the queue's order: what the
   replay has seen ended and not reset since, passed as bits) where Vulkan puts them, the bytes between results
   untouched and an unavailable query's values unwritten without `PARTIAL_BIT`; a submit reads the values its queries
   ended back for `vkGetQueryPoolResults`, which reports a query available once that submit completed (`VK_NOT_READY`
   before, `WAIT_BIT` too: the host can't wait for a completion; Venus's guest driver reads its feedback buffers, which
   the copies fill, instead). **Timestamps** are the GPU's where the adapter has `timestamp-query` (VK4 T46; the device
-  asks for it), but on Apple's GPUs, where they are held (web/venus-host.ts: with them the M4 lost its device in 3 of
-  6 runs of dEQP's query cases, [#108](https://github.com/gbl08ma/waarm64/issues/108)): outside a render pass the end write of a compute pass of one invocation that does nothing (Metal writes none
+  asks for it), but on Apple's GPUs, where they are held (web/venus-host.ts: with them the M4 loses its device in about
+  every second run of dEQP's query cases, always at the first compute timestamp case after a long history; not yet named,
+  bench/vulkan/REPORT.md "FIX loop 77"; [#108](https://github.com/gbl08ma/waarm64/issues/108)): outside a render pass the end write of a compute pass of one invocation that does nothing (Metal writes none
   for an empty pass) into the device's timestamp set; inside one the
   end of the WebGPU pass's part it is in (each part of a Vulkan pass whose commands write timestamps ends with a write:
   `begin_pass`), so every timestamp of a part reads its end, later than the commands before it, as Vulkan allows. A
@@ -1011,9 +1013,11 @@ compute pass writes `round(depth · 65535)` as halves, so a texel uploaded comes
 - **What Vulkan requires and isn't offered** (VK4 R7; `api.info.*`): `R32G32_SFLOAT` and `R32G32B32A32_SFLOAT` multisampled
   (WebGPU multisamples neither, and they're mandatory attachments: [#112](https://github.com/gbl08ma/waarm64/issues/112)); `textureCompressionBC` needs `texture-component-swizzle` (BC1's RGB formats read alpha 1 through a view's swizzle)
   and `shaderStorageImageExtendedFormats` needs `texture-formats-tier1` (its list has the 16-bit normalized formats): each
-  off without them. `maxMemoryAllocationSize` is the largest GPUBuffer, the adapter's `maxBufferSize`
-  (on SwiftShader 256 bytes under its 1 GiB, `wg_caps_init`: it refuses a buffer of 1 GiB, [#350](https://github.com/gbl08ma/waarm64/issues/350);
-  a memory that large has what room is left for its pad): under Vulkan 1.3's 1 GiB on an adapter of WebGPU's default 256 MiB, as nothing can back more. Multi-planar
+  off without them. `maxMemoryAllocationSize` (and `maxBufferSize`) is the largest GPUBuffer, the adapter's `maxBufferSize`
+  (a memory that large has what room is left for its pad; on SwiftShader the adapter's 1 GiB still, Vulkan 1.3's least,
+  though it refuses a buffer of 1 GiB, [#350](https://github.com/gbl08ma/waarm64/issues/350): the driver takes its
+  largest as 256 bytes under it, `wg_caps_init`, and an allocation past that fails out of device memory, as Vulkan lets
+  one under the limit; advertising the cut failed dEQP's `*_limits_validation` cases): under Vulkan 1.3's 1 GiB on an adapter of WebGPU's default 256 MiB, as nothing can back more. Multi-planar
   formats list copies for linear tiling, as dEQP asks, but the image query refuses a linear image of one.
 - **Vertex bindings past WebGPU's** (VK4 R7): Vulkan's minimum is 16, WebGPU's vertex buffers commonly 8, so bindings 8 and
   up are always pulled, below, and never set as vertex buffers. Each takes a storage binding of the vertex stage: a draw

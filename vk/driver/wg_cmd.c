@@ -3735,17 +3735,26 @@ pass_queries(const uint8_t *p, const uint8_t *end, bool *stop, bool *timestamps)
    return any;
 }
 
+static void begin_pass(struct replay *r, uint32_t keep);
+
 /* An occlusion query of `pool` begins counting (`add`: a part of it, added to what it counted before) in the next
- * slot of the device's set. False past the set's slots. */
-static bool
+ * slot of the device's set (in a render pass, no query counting). Past the set's 4,096 slots the WebGPU pass is cut
+ * there: what its slots counted resolved into their pools (`resolve_queries`), and the rest of the pass counts from
+ * slot 0 again, a query cut there carried on as an add (#108: it was reported as passing). */
+static void
 query_count(struct replay *r, struct wg_query_pool *pool, uint32_t index, bool add)
 {
-   if (r->qnext >= WG_QUERY_SET_MAX)
-      return false;
+   if (r->qnext >= WG_QUERY_SET_MAX) {
+      gpu_pass_end();
+      r->pass = NONE;
+      resolve_queries(r);
+      r->qnext = 0;
+      r->pass = RENDER;
+      begin_pass(r, 2);
+   }
    const uint32_t slot = r->qnext++;
    gpu_begin_occlusion(slot);
    util_dynarray_append_typed(&r->pass_queries, struct pass_query, ((struct pass_query){ pool, index, slot, false, add }));
-   return true;
 }
 
 /* The compute passes a render pass's draws need, made before it begins (the render-pass rule, docs/graphics.md:
@@ -4969,21 +4978,11 @@ begin_pass(struct replay *r, uint32_t keep)
 }
 
 /* A query cut around something the pass mustn't count (a clear's draw, a part of the pass ended): it carries on in the
- * next slot of the device's set (WebGPU can't take a slot again in one pass), added to it at the resolve. Past the
- * set's 4,096 slots, the query is reported as passing. */
+ * next slot of the device's set (WebGPU can't take a slot again in one pass), added to it at the resolve. */
 static void
 query_carry_on(struct replay *r, struct wg_query_pool *qp)
 {
-   if (query_count(r, qp, r->qactive, true))
-      return;
-   static bool warned;
-   if (!warned)
-      fprintf(stderr, "wg: a render pass's occlusion queries past 4,096 counts: reported as passing\n");
-   warned = true;
-   util_dynarray_foreach (&r->pass_queries, struct pass_query, q)
-      if (q->pool == qp && q->index == r->qactive)
-         q->passing = true;
-   r->qactive_pool = NULL;
+   query_count(r, qp, r->qactive, true);
 }
 
 /* A feedback loop: WebGPU refuses a texture written and sampled in one render pass, and Vulkan lets an input attachment
@@ -5865,10 +5864,9 @@ replay(struct replay *r, struct wg_cmd_buffer *cmd)
             r->qactive = r->qouter_index;
             if (r->qouter_counted)
                query_carry_on(r, r->qouter);
-            else if (query_count(r, r->qouter, r->qouter_index, false))
-               r->qouter_counted = true;
             else
-               r->qactive_pool = NULL;
+               query_count(r, r->qouter, r->qouter_index, false);
+            r->qouter_counted = true;
          }
          /* The attachments' size, for scissors (in the JSON's tail). */
          const char *w = strstr(json, "\"width\":");
@@ -6195,8 +6193,8 @@ replay(struct replay *r, struct wg_cmd_buffer *cmd)
          if (r->layered && r->view_order) {
             /* A layered pass's layer past the first (VK4 T43): an occlusion query's samples of this layer counted in a
              * slot of the device's set, added to what the first layer's counted; nothing else again. */
-            if (q->kind == 2 && occlusion && r->pass == RENDER && r->qpass && !r->qactive_pool &&
-                query_count(r, pool, first, true)) {
+            if (q->kind == 2 && occlusion && r->pass == RENDER && r->qpass && !r->qactive_pool) {
+               query_count(r, pool, first, true);
                r->qactive_pool = pool;
                r->qactive = first;
             } else if (q->kind == 3 && occlusion && r->pass == RENDER && r->qactive_pool == pool &&
@@ -6229,7 +6227,8 @@ replay(struct replay *r, struct wg_cmd_buffer *cmd)
             if (q->kind == 3)
                query_ended(r, pool, first);
          } else if (q->kind == 2 && occlusion) {
-            if (r->pass == RENDER && r->qpass && !r->qactive_pool && query_count(r, pool, first, false)) {
+            if (r->pass == RENDER && r->qpass && !r->qactive_pool) {
+               query_count(r, pool, first, false);
                r->qactive_pool = pool;
                r->qactive = first;
             } else if (r->pass != RENDER && !r->qouter) {
@@ -6237,11 +6236,10 @@ replay(struct replay *r, struct wg_cmd_buffer *cmd)
                r->qouter_index = first;
                r->qouter_counted = false;
             } else {
-               /* Two at once (Vulkan says no: VUID-vkCmdBeginQuery-queryPool-01922, one active query of a type), or
-                * past the set's slots. */
+               /* Two at once (Vulkan says no: VUID-vkCmdBeginQuery-queryPool-01922, one active query of a type). */
                static bool warned;
                if (!warned)
-                  fprintf(stderr, "wg: an occlusion query begun inside another or past a pass's 4,096: reported as passing\n");
+                  fprintf(stderr, "wg: an occlusion query begun inside another: reported as passing\n");
                warned = true;
             }
          } else if (q->kind == 3) {

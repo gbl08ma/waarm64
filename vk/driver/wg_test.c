@@ -2450,8 +2450,9 @@ wgt_xfb_done(void)
  *    faces, the front's reference 1 and the back's 2 (VK3 L6c, the L5-L6a review's finding 7: one draw, since neither
  *    face uses its reference, and a split one reorders the draw's primitives).
  * 7: as 6 with EQUAL on both faces, the front's reference 0: the quad (front faces) drawn, in two draws.
- * 8: as 5 with a pool of 5,000 occlusion queries and one of 3 timestamps (VK4 T46): 1 around the quad with 100
- *    vkCmdClearAttachments before and after it, 4500 around the quad alone, 4999 around 70 clears and the quad; the
+ * 8: as 5 with a pool of 5,000 occlusion queries and one of 3 timestamps (VK4 T46): 1 around the quad with 2,100
+ *    vkCmdClearAttachments before and after it (4,201 counts: past the device set's 4,096 slots, #108), 4500 around
+ *    the quad alone, 4999 around 70 clears and the quad; the
  *    timestamps before the pass, inside it and after it; copied to wgt_pass_query 64-bit with their availability, 16
  *    bytes apart (queries 1 and 2, 2 never begun: its value's bytes left 0xee; 4500 at 32, 4999 at 48, the timestamps
  *    at 64), and query 1 in 32 bits with its availability at 112.
@@ -2690,15 +2691,16 @@ wgt_pass(uint32_t scenario)
          CmdBeginQuery(cmd, qp, 2, 0);
       }
       if (scenario == 8) {
-         /* VK4 T46: a query cut by 100 clears on each side of the quad (past what spare slots a pool had), one past
-          * slot 4,096 around the quad alone, one past it cut by 70 clears, and a timestamp inside the pass. */
+         /* VK4 T46: a query cut by 2,100 clears on each side of the quad (past what spare slots a pool had, and its
+          * 4,201 counts past the device set's 4,096 slots: #108), one past index 4,096 around the quad alone, one past
+          * it cut by 70 clears, and a timestamp inside the pass. */
          const VkClearAttachment ca = { VK_IMAGE_ASPECT_COLOR_BIT, 0, { .color = { .float32 = { 1, 0, 0, 1 } } } };
          const VkClearRect rect = { { { 0, 0 }, { 32, 64 } }, 0, 1 };
          CmdBeginQuery(cmd, qp, 1, 0);
-         for (int k = 0; k < 100; k++)
+         for (int k = 0; k < 2100; k++)
             CmdClearAttachments(cmd, 1, &ca, 1, &rect);
          CmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
-         for (int k = 0; k < 100; k++)
+         for (int k = 0; k < 2100; k++)
             CmdClearAttachments(cmd, 1, &ca, 1, &rect);
          CmdEndQuery(cmd, qp, 1);
          CmdBeginQuery(cmd, qp, 4500, 0);
