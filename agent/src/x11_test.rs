@@ -26,7 +26,9 @@ fn have(cmd: &str, arg: &str) -> bool {
 /// Xorg on the dummy driver: one screen, room for 2048×2048 (its outputs start at 1024×768).
 const XORG_DUMMY: &str = "Section \"Device\"\n  Identifier \"d\"\n  Driver \"dummy\"\n  VideoRam 65536\nEndSection\nSection \"Screen\"\n  Identifier \"s\"\n  Device \"d\"\n  DefaultDepth 24\n  SubSection \"Display\"\n    Depth 24\n    Virtual 2048 2048\n  EndSubSection\nEndSection\n";
 
-/// The tests one at a time: each one's child takes any display of the user's it finds (another test's too).
+/// The tests one at a time within a process (`cargo test`'s threads), for their servers' and clients' timing. Nothing
+/// depends on it across processes (two runs at once): each test's child reaches its own server alone, by its display
+/// (`Where::display`) or, without one, through a sockets directory holding that server's alone.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn skip() -> bool {
@@ -270,7 +272,7 @@ impl Xvfb {
 
 impl Server {
     /// The server stopped as its user's session ends it (SIGTERM: it removes its lock and socket), waited for; killed
-    /// if it doesn't end in 5 s, its lock and socket then removed here (still its own: its pid in the lock).
+    /// if it doesn't end in 5 s (`kill`).
     fn stop(&mut self) {
         if let Ok(None) = self.child.try_wait() {
             if let Some(p) = rustix::process::Pid::from_raw(self.child.id() as i32) {
@@ -281,12 +283,31 @@ impl Server {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        self.kill(|| {});
+    }
+
+    /// The server killed if it still runs, its lock and socket removed if they're still its own (its pid in the lock),
+    /// then reaped. The removal comes before the reaping: till then the server is a zombie whose pid `kill(pid, 0)`
+    /// still finds, so no other process's server judges the lock stale and takes the display between the check and
+    /// the removal (`between`: a test's step there), and the files removed are never another server's. A server
+    /// already reaped (it ended by itself) is left alone: a lock it left is stale, and the next server replaces it.
+    fn kill(&mut self, between: impl FnOnce()) {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let _ = self.child.kill();
-        let _ = self.child.wait();
-        if locked_by(self.n) == Some(self.child.id() as i32) {
+        let pid = self.child.id() as i32;
+        let zombie = Pid::from_raw(pid).is_some_and(|p| {
+            waitid(
+                WaitId::Pid(p),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            )
+            .is_ok()
+        });
+        if zombie && locked_by(self.n) == Some(pid) {
+            between();
             let _ = std::fs::remove_file(lock(self.n));
             let _ = std::fs::remove_file(socket(self.n));
         }
+        let _ = self.child.wait();
     }
 }
 
@@ -579,8 +600,16 @@ fn a_compositor_without_data_control_gives_way_to_x11() {
         return;
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let x = Xvfb::start("nodc");
+    // Another server of the user's on a lower display (another test process's, here the test's own): the child, which
+    // tries the user's displays lowest first, is pointed at a sockets directory holding the test's server's alone.
+    let other = Xvfb::start("nodc-other");
+    let x = Xvfb::start_from("nodc", false, other.n + 1, "xauth");
     let runtime = TestDir::new(&format!("waarm64-agent-x11run-nodc-{}", std::process::id()));
+    let sockets = TestDir::new(&format!(
+        "waarm64-agent-x11sock-nodc-{}",
+        std::process::id()
+    ));
+    std::os::unix::fs::symlink(socket(x.n), sockets.join(format!("X{}", x.n))).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(runtime.join("wayland-0")).unwrap();
     // The compositor: get_registry (new_id 2) and sync (new_id 3) come; the callback's done, and nothing else.
     let compositor = std::thread::spawn(move || {
@@ -605,7 +634,7 @@ fn a_compositor_without_data_control_gives_way_to_x11() {
     // No session file's display: the child finds the user's (Xvfb's own command line names it).
     let w = Where {
         runtime: runtime.to_str().unwrap().to_owned(),
-        x11: session::X11_DIR.into(),
+        x11: sockets.to_str().unwrap().to_owned(),
         display: None,
         jobs: Jobs {
             clip: true,
@@ -1293,6 +1322,37 @@ fn a_display_another_server_holds_is_never_taken_as_up() {
             x.n
         );
     }
+}
+
+/// A killed server's lock and socket are removed while they're its own, never those of a server that takes the
+/// display meanwhile: another process's server tries to, between the check and the removal (`Server::kill`), and
+/// finds the display still held.
+#[test]
+fn a_killed_servers_files_are_removed_and_never_anothers() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut x = Xvfb::start("killed");
+    let n = x.n;
+    let (dir, auth) = (&x.dir, &x.auth);
+    let mut other = None;
+    x.server.kill(|| other = Server::on(dir, auth, n, false));
+    if let Some(o) = &other {
+        let (held, listening) = (locked_by(n), Path::new(&socket(n)).exists());
+        assert!(
+            held == Some(o.child.id() as i32) && listening,
+            "the files of the server that took :{n} removed (lock {held:?}, socket {listening})"
+        );
+    }
+    assert!(
+        other.is_none(),
+        "a server took :{n} before the killed one's files were removed"
+    );
+    assert!(
+        !Path::new(&lock(n)).exists() && !Path::new(&socket(n)).exists(),
+        "the killed server's lock or socket left"
+    );
 }
 
 /// A start that fails before its server is up (here its cookie's `xauth`) leaves no directory in /tmp.
