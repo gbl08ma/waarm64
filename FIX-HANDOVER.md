@@ -74,7 +74,7 @@ Loops 1-72 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #
 loops 8, 11, 14, 16-23, 25, 26, 28-33, 36, 37, 39, 41, 45-49, 51, 52, 55, 56, 57, 59, 60, 61, 62, 63, 64, 67, 68, 69, 71 and 72 fixed review findings): each loop's commit and its issue's comment hold the detail. Review
 branches with rows left below (deleted when their rows are done):
 `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`, `review/intro-close-errors`, `review/crash-videodelay-spin`, `review/usb-lock-flush-spin`, `review/usb-locks-suspend-clock`, `review/usbworker-locks-x11`, `review/usbclose-x11-chromium`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
-ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 73. Next: loop 73, row 1.
+ci-jit.sh at ~711 s) are Measurements, outside the track's scope. #349 (`worker_installs` counting local compiles) needs a host ABI change: waits for the user's OK. Next review after loop 73. Next: loop 73, row 1.
 
 ## The queue (the first is next)
 
