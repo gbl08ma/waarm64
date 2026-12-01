@@ -221,7 +221,9 @@ test("a visit that opens the introduction, Home or the store first doesn't start
   const { ctx, page, errors } = await visitor(browser);
   await standIn(page);
   const started = () => page.evaluate(() => (window as unknown as { __starts: unknown[] }).__starts.length);
-  const settled = () => page.waitForFunction(() => ['off', 'idle', 'failed'].includes(document.body.dataset.state ?? ''), null, { timeout: 30_000, polling: 50 });
+  // Stopped, as the page leaves a machine that waits for its Start (or a wrong start's end, from the stand-in once the
+  // start reached it): not `idle`, which this machine (a disk, no crash) never waits in.
+  const settled = () => page.waitForFunction(() => ['off', 'failed'].includes(document.body.dataset.state ?? ''), null, { timeout: 30_000, polling: 50 });
   await page.goto(`${base}/web/app/?autostart=1`);
   await page.waitForFunction(() => document.body.dataset.state === 'idle', null, { timeout: 30_000, polling: 50 });
   // A machine with a disk, opened on the page: it starts (the stand-in answers "off").
@@ -235,8 +237,10 @@ test("a visit that opens the introduction, Home or the store first doesn't start
     await p.openMachine(m.id);
   });
   await page.waitForFunction(() => (window as unknown as { __starts: unknown[] }).__starts.length === 1, null, { timeout: 30_000, polling: 50 });
+  // Each address asks for the start (`?autostart=1`, as the Preferences' "start with its tab"): only the page opened
+  // first holds it back.
   for (const [address, shows] of [['#intro', 'intro'], ['#home', 'machines'], ['#demos', 'demos']] as const) {
-    await page.goto(`${base}/web/app/${address}`);
+    await page.goto(`${base}/web/app/?autostart=1${address}`);
     await page.reload();
     await becomes(page, shows);
     await settled();

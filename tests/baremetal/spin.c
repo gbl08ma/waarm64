@@ -32,6 +32,26 @@
 #define FORMS 12
 #define ENVS 3
 
+// The exit codes (tests/spin.test.ts `exitWhy` says them in words): a failure of the run's own steps, an exception's
+// vector past E_VECTOR, or a shape's failure: its kind times 16 plus the shape's form, so no two say the same.
+#define E_CPU_ON 2     // CPU 1 didn't start (PSCI CPU_ON)
+#define E_STOP_IN 3    // the stop phase: CPU 1 never spun in it
+#define E_STOP_OUT 4   // the stop phase: CPU 1 never left it
+#define E_END 5        // CPU 1 never ended
+#define E_IRQ 6        // an IRQ nothing sent
+#define E_VECTOR 16    // + the vector: an exception nothing caused
+#define E_SHAPE(kind, form) ((kind) * 16 + (form))
+_Static_assert(FORMS <= 16, "a shape's exit codes are 16 apart");
+enum {
+  K_START = 2,  // CPU 1 never spun in the shape
+  K_LAPS,       // its laps never reached their count
+  K_HOST_LATE,  // the host's answer didn't come in 30 s
+  K_HOST_GONE,  // the host failed (cleared host[3]; the test reports its error)
+  K_PING,       // the ping's answer never came
+  K_TIMER,      // CPU 1's own timer never came
+  K_STOP,       // CPU 1 never left the shape
+};
+
 #define TABLE 3UL
 #define PAGE 3UL
 #define BLOCK 1UL
@@ -129,7 +149,7 @@ void on_exception(struct frame *f, u64 vec) {
     mmio32(UART + 0x30) = 0x301;
     uart_puts("esr "); uart_dec(f->esr); uart_puts(" elr "); uart_dec(f->elr); uart_puts(" far "); uart_dec(f->far); uart_puts("\n");
 #endif
-    power_off(100 + vec);
+    power_off(E_VECTOR + vec);
   }
   u64 iar = sysreg(ICC_IAR1_EL1);
   // Shape 8 (no memory access): out of its loop once `done` is set.
@@ -146,7 +166,7 @@ void on_exception(struct frame *f, u64 vec) {
     set_sysreg(cntv_ctl_el0, 0);
     __atomic_store_n(&g.timer, 1, __ATOMIC_SEQ_CST);
   } else if (iar != 1023) {
-    power_off(90);
+    power_off(E_IRQ);
   }
   set_sysreg(ICC_EOIR1_EL1, iar);
 }
@@ -499,11 +519,11 @@ static void stop(u64 cmd, u64 code) {
 static void run(u64 env, u64 form) {
   u64 cmd = (env << 8 | form) + 1, gap = sysreg(CNTFRQ_EL0) / 20000; // 50 µs
   g.laps = 0;
-  start(cmd, 10 + form);
+  start(cmd, E_SHAPE(K_START, form));
   // Shapes 5 and 6 run their copies' and f1's blocks 16 times a lap: compiled after ~1000-2000 dispatches each (the
   // loop calling f1 may stay interpreted: the dispatcher's looks at the stop word land there too, at the lap's end).
   // Interpreted, they'd be stopped at the dispatcher's next look, at the lap's end too: more laps than that, cheap ones.
-  if (form == 5 || form == 6 || form >= 9) WAIT(__atomic_load_n(&g.laps, __ATOMIC_SEQ_CST) >= (form == 6 ? 400 : 200), 60 + form);
+  if (form == 5 || form == 6 || form >= 9) WAIT(__atomic_load_n(&g.laps, __ATOMIC_SEQ_CST) >= (form == 6 ? 400 : 200), E_SHAPE(K_LAPS, form));
   // A host (`host[3]`) measures the shape's own code now, CPU 1 in it with nothing else going on, before CPU 0 pings
   // it: it says so in host[4], and the host pauses the machine at a window's ends to read CPU 1's counters (a window
   // more while the shape is still interpreted, its modules on their way: tests/spin.test.ts), then answers in host[5].
@@ -513,8 +533,8 @@ static void run(u64 env, u64 form) {
     u64 t = now(), f = sysreg(CNTFRQ_EL0);
     __atomic_store_n(&host[4], cmd, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&host[5], __ATOMIC_SEQ_CST) != cmd) {
-      if (!__atomic_load_n(&host[3], __ATOMIC_SEQ_CST)) power_off(80 + form);
-      if (now() - t > 30 * f) power_off(70 + form);
+      if (!__atomic_load_n(&host[3], __ATOMIC_SEQ_CST)) power_off(E_SHAPE(K_HOST_GONE, form));
+      if (now() - t > 30 * f) power_off(E_SHAPE(K_HOST_LATE, form));
     }
   }
   u64 r[ROUNDS], p[ROUNDS], in = 0;
@@ -523,7 +543,7 @@ static void run(u64 env, u64 form) {
     g.back = 0;
     u64 t0 = now();
     sgi(1, 1);
-    WAIT(__atomic_load_n(&g.back, __ATOMIC_SEQ_CST), 20 + form);
+    WAIT(__atomic_load_n(&g.back, __ATOMIC_SEQ_CST), E_SHAPE(K_PING, form));
     r[i] = g.t1 - t0;
     p[i] = g.tping - t0;
     in += g.elr >= g.inside[form][0] && g.elr < g.inside[form][1];
@@ -541,20 +561,20 @@ static void run(u64 env, u64 form) {
     r[i] = now() - t0;
   }
   g.tlbi[env][form] = us(median(r));
-  stop(cmd, 40 + form);
-  start(cmd | TIMED, 10 + form);
+  stop(cmd, E_SHAPE(K_STOP, form));
+  start(cmd | TIMED, E_SHAPE(K_START, form));
   // Nothing ends a chunk for the timer but its steps (P2's ticker will): with a host's long chunks, a ping after
   // 50 ms makes CPU 1 look (a slow run's latency, still bounded).
   u64 t = now(), n = 0;
   while (!__atomic_load_n(&g.timer, __ATOMIC_SEQ_CST)) {
-    if (n++ > 400000000UL) power_off(30 + form);
+    if (n++ > 400000000UL) power_off(E_SHAPE(K_TIMER, form));
     if (t && now() - t > sysreg(CNTFRQ_EL0) / 20) {
       t = 0;
       sgi(1, 1);
     }
   }
   g.timer_late[env][form] = us(g.late);
-  stop(cmd | TIMED, 40 + form);
+  stop(cmd | TIMED, E_SHAPE(K_STOP, form));
 }
 
 static const char *const ENV[ENVS] = {"el1-off", "el1-on", "el0-on"};
@@ -578,7 +598,7 @@ int main(void) {
   // says hello in the stop phase.
   volatile u64 *host = (volatile u64 *)HOST;
   host[0] = host[1] = host[2] = host[4] = host[5] = 0;
-  check(psci(PSCI_CPU_ON, 1, (u64)secondary_start, (u64)(g.stack1 + sizeof g.stack1)) == 0, 2);
+  check(psci(PSCI_CPU_ON, 1, (u64)secondary_start, (u64)(g.stack1 + sizeof g.stack1)) == 0, E_CPU_ON);
   __asm__ volatile("msr daifclr, #2" ::: "memory");
   for (u64 env = 0; env < ENVS; env++) {
     if (env == 1) mmu_on();
@@ -586,7 +606,7 @@ int main(void) {
       if (runs(env, form)) run(env, form);
   }
   // The host's pauses: CPU 1 spins in the loop at EL1.
-  start(CMD_STOP, 50);
+  start(CMD_STOP, E_STOP_IN);
   __atomic_store_n(&host[0], PHASE_STOP, __ATOMIC_SEQ_CST);
   // Without a host (the oracles, the other runners) the guest moves on after 10 ms; with one, it waits for the hello
   // however late it comes (a host's GC, a loaded event loop), so the pauses are timed while CPU 1 spins.
@@ -599,9 +619,9 @@ int main(void) {
     ;
   // Cleared so a late host sees the phase gone, not one to time.
   __atomic_store_n(&host[0], 0, __ATOMIC_SEQ_CST);
-  stop(CMD_STOP, 51);
+  stop(CMD_STOP, E_STOP_OUT);
   __atomic_store_n(&g.cmd, CMD_END, __ATOMIC_SEQ_CST);
-  WAIT(__atomic_load_n(&g.finished, __ATOMIC_SEQ_CST) == CMD_END, 52);
+  WAIT(__atomic_load_n(&g.finished, __ATOMIC_SEQ_CST) == CMD_END, E_END);
   __asm__ volatile("msr daifset, #2" ::: "memory");
   mmio32(UART + 0x30) = 0x301; // CR: UARTEN, TXE, RXE
   for (u64 env = 0; env < ENVS; env++)

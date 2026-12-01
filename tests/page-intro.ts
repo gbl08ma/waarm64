@@ -22,7 +22,9 @@ export const hash = (page: Page) => new URL(page.url()).hash;
  * A path's stepping on the test's clock (Playwright's, installed before the page's load): paused once the path is on
  * screen, run on by the test, so neither check waits out the path's 3.2 s steps in real time. `steps` runs the clock a
  * step at a time until the path moves on from where it is (its IntersectionObserver says it's on screen in a frame of
- * its own: a wait on that, not on time); `stands` runs it three steps' time on and says whether the path stayed.
+ * its own: a wait on that, not on time), then one step's time more, in which it must step again: a path slower than
+ * its 3.2 s would make `stands` pass whatever stopped it; `stands` runs it three steps' time on and says whether the
+ * path stayed.
  */
 export async function pathClock(page: Page, path: Locator) {
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
@@ -30,6 +32,9 @@ export async function pathClock(page: Page, path: Locator) {
   const steps = async () => {
     const from = await at();
     await until(async () => (await page.clock.runFor(3200), (await at()) !== from), `the path to step on from stage ${from}`);
+    const next = await at();
+    await page.clock.runFor(3200);
+    if ((await at()) === next) throw new Error(`the path stood at stage ${next} longer than a step's 3.2 s`);
   };
   const stands = async () => {
     const from = await at();

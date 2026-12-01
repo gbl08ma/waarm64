@@ -68,6 +68,19 @@ const PAUSE_MS = 5;
 const LINES = 12 * 3 - 4;
 const MAX_MS = Number(process.env.WAARM64_SPIN_MAX_MS ?? 60_000);
 
+/** spin.c's shapes' names (`FORM`), by form. */
+const FORMS = ['loop', 'chain', 'br', 'miss', 'byva', 'alias', 'calls', 'debug', 'pure', 'xpage', 'xpage', 'xpage'];
+/** spin.c's exit code in words: its `E_*` and, a shape's, `E_SHAPE(K_*, form)`. */
+function exitWhy(code: bigint): string {
+  const c = Number(code);
+  const fixed: Record<number, string> = { 0: 'passed', 2: "CPU 1 didn't start", 3: 'the stop phase: CPU 1 never spun in it', 4: 'the stop phase: CPU 1 never left it', 5: 'CPU 1 never ended', 6: 'an IRQ nothing sent' };
+  if (fixed[c]) return `exit ${c}: ${fixed[c]}`;
+  if (c >= 16 && c < 32) return `exit ${c}: an exception nothing caused, at vector ${c - 16}`;
+  const kinds: Record<number, string> = { 2: 'CPU 1 never spun in the shape', 3: "the shape's laps never reached their count", 4: "the host's answer didn't come in 30 s", 5: 'the host failed', 6: "the ping's answer never came", 7: "CPU 1's own timer never came", 8: 'CPU 1 never left the shape' };
+  const [kind, form] = [c >> 4, c & 15];
+  return kinds[kind] && form < FORMS.length ? `exit ${c}: ${kinds[kind]} (shape ${form}, ${FORMS[form]})` : `exit ${c}: not one of spin.c's codes`;
+}
+
 type Line = { env: string; form: string; rtt: number; ping: number; tlbi: number; timer: number; inside: number; share: Share };
 
 const opts = (jit: 1 | 2 | 3 | 4): BootOptions => ({ ramSize: 16 << 20, kernel: KERNEL, kernelOffset: 0, cmdline: '', ncpus: 2, parallel: true, idleLimitMs: 30_000, jit });
@@ -79,7 +92,7 @@ type Share = { steps: number; jit: number; windows: number };
 
 async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
   let host!: Promise<{ ms: number[]; cpu1: ReturnType<Vm["stats"]>; shapes: Map<number, Share> }>;
-  // The host's error, which the test reports before the guest's exit (`HOST` word 3 cleared: spin.c's code 80+form).
+  // The host's error, which the test reports before the guest's exit (`HOST` word 3 cleared: spin.c's K_HOST_GONE).
   let failed: Error | undefined;
   let ended = false;
   const r = await runToPowerOff(WASM, opts(jit), 1e12, (vm) => {
@@ -144,8 +157,8 @@ async function run(jit: 1 | 2 | 3 | 4, long: boolean) {
       Atomics.store(words(), 2, 1n);
     });
   }, undefined, MAX_MS).finally(() => (ended = true));
-  if (failed) assert.fail(`the host's side failed (the guest then exited ${r.x[1]}): ${failed.stack}\n${r.console}`);
-  assert.equal(r.x[1], 0n, r.console);
+  if (failed) assert.fail(`the host's side failed (the guest's ${exitWhy(r.x[1])}): ${failed.stack}\n${r.console}`);
+  assert.equal(r.x[1], 0n, `${exitWhy(r.x[1])}\n${r.console}`);
   // The pauses were timed while CPU 1 spun: the guest heard the hello before it moved on.
   assert.match(r.console, /^spin stop hello$/m, r.console);
   const { ms: pauses, cpu1, shapes } = await host;

@@ -214,16 +214,30 @@ test("#1: a demo's start belongs to its pane: left mid-download (another demo's 
     await page.waitForFunction(() => document.querySelector('progress') || document.querySelector('[data-field="progress"]'), null, { timeout: 30_000, polling: 50 });
     await until(() => s.requests.some((u) => u.includes('/pieces/')), `${leave}: the piece's download`, 15_000);
     // The page's demo start in flight (web/app/areas/demos.svelte.ts), to wait for its end.
-    await page.evaluate(async () => ((window as unknown as { __demos: unknown }).__demos = (await import('/web/app/areas/demos.svelte.ts' as string)).demos));
+    // Its abort, as the page sees it (not the request's failure, which reaches the test later): whether Stop had been
+    // clicked by then, so a Keep downloading that stopped the download, however late, isn't taken for Stop's.
+    await page.evaluate(async () => {
+      const w = window as unknown as { __demos: { starting: AbortController }; __stopClicked?: boolean; __aborted?: string };
+      w.__demos = (await import('/web/app/areas/demos.svelte.ts' as string)).demos;
+      document.addEventListener('click', (e) => (e.target as Element).closest('#ask [data-answer="ok"]') && (w.__stopClicked = true), true);
+      w.__demos.starting.signal.addEventListener('abort', () => (w.__aborted = w.__stopClicked ? 'after-stop' : 'before-stop'));
+    });
+    const aborted = () => page.evaluate(() => (window as unknown as { __aborted?: string }).__aborted);
     await page.locator(leave).click(); // asked first: Keep downloading stays on the demo, its download going on
     await page.locator('#ask[open]').waitFor();
     assert.equal(await text(page, '#ask [data-answer="ok"]'), t('machines:demo-leave.stop.ok'));
     await page.locator('#ask [data-answer="cancel"]').click();
+    // The answer taken (the question gone), then a settle: a check that the download didn't stop (docs/testing.md
+    // "Waiting in tests").
+    await page.locator('#ask[open]').waitFor({ state: 'detached' });
+    await page.waitForTimeout(500);
     assert.equal(await page.locator('article[data-demo="alpine-term"] [data-field="progress"]').count(), 1, `${leave}: kept, the demo's pane stays`);
+    assert.equal(await aborted(), undefined, `${leave}: kept, the download goes on`);
     assert.ok(!failed.some((u) => u.includes('/pieces/')), `${leave}: kept, the download goes on`);
     await page.locator(leave).click();
     await page.locator('#ask [data-answer="ok"]').click();
     await until(() => failed.some((u) => u.includes('/pieces/')), `${leave}: the download kept going`, 5_000);
+    assert.equal(await aborted(), 'after-stop', `${leave}: the download stopped by Keep downloading, not Stop`);
     // The start's own end (its `finally`: web/app/DemoStart.svelte), with its download's answer let go: whatever it
     // would make or open is done by then.
     release();

@@ -557,8 +557,12 @@ the ends of a 3 ms window (a pause publishes CPU 1's counters whole) and reads t
 compiled, in that shape alone; at least 80%, a window more while it's under that (the shape's modules on their way:
 in 1 of 60 JIT-check runs the first four shapes were still interpreted a few ms in) or while CPU 1 ran no step in it
 (a window of 0 steps passed `0 ≥ 0.8 × 0` before FIX loop 52, and every shape must end with some), for 1 s at most. A
-failure on the host's side clears host word 3 (the host is gone): the guest powers off at once with 80+form (or, in the
-stop phase, is released) and the test reports the host's error, not the guest's 30 s wait for an answer (70+form). One share over the
+failure on the host's side clears host word 3 (the host is gone): the guest powers off at once with its code for that
+(or, in the stop phase, is released) and the test reports the host's error, not the guest's 30 s wait for an answer.
+spin.c's exit codes are distinct: a shape's failure is its kind × 16 + the shape's form (`E_SHAPE`), apart from the run's
+own steps' (2-6) and an exception's (16 + its vector), and the test's message says the code in words (`exitWhy`):
+with the kinds 10 apart and twelve forms, 80 meant both "the host failed at shape 0" and "no host answer at shape 10"
+(FIX loop 57). One share over the
 whole run, which the test asked for before (FIX loop 16), couldn't tell: the stop phase and the timer's pass spin
 compiled code and an interpreted shape runs fewer steps, so with the alias, calls and xpage shapes kept from compiling
 (a planted change) CPU 1 still ran 90% of its steps compiled and the test passed; per shape those ran 0-0.9%, the others
@@ -1090,12 +1094,19 @@ wait. An effect that goes through the thread pool (crypto's hashes: the clipboar
 waited on too, never given a fixed `quiet()`. A page's own timed behavior (the introduction's paths stepping every
 3.2 s) runs on Playwright's clock (`page.clock.install()` before the load, `pauseAt` once it's up, `runFor` to step
 it: `pathClock` in `tests/page-intro.ts`): a check that it stood still runs the clock on instead of waiting real
-seconds out (the introduction's file took 48 s alone with real waits, 23 s on the clock). A worker's timed behavior
+seconds out (the introduction's file took 48 s alone with real waits, 23 s on the clock). Its `steps` also checks the
+period (once the path moved, it must move again within one step's 3.2 s): run on without a bound, a path planted at
+32 s passed every stand-still check (FIX loop 57). A worker's timed behavior
 isn't on that clock (Playwright's runs in the page's frames): a check that it stood still waits for what the worker
 sends instead (`stoodStill` in `tests/page-intro-guest.test.ts` counts the introduction's guest's stats, one a second,
 from an init script's `Worker` subclass: two equal in a row, then a third). A check that nothing followed a stopped
 action waits for the action's own end (`tests/page-demos-tour.test.ts`: the page's `demos.starting` cleared, its
-module put on `window` first), not a settle. `page.waitForFunction` with an `async` predicate passes at once: the
+module put on `window` first), not a settle. A check that something didn't happen is read where the page acts where it can be, not
+from what reaches the test later (a request's failure): the same file's Keep downloading records the start's abort in
+the page and whether Stop was clicked by then, checked after the question closed and a settle (an abort planted 300 ms
+after Keep downloading passed before, the later wait for Stop's abort met by it). What only the test's route sees is
+read after a last request of the page's own, sent past the settle: `page-demos.test.ts`'s other store waits two frames,
+the page's images and a settle first (a thumbnail prefetched 50 ms after the warning passed before). `page.waitForFunction` with an `async` predicate passes at once: the
 promise it returns is truthy; read a value already on `window` in a plain function.
 
 The wall clock steps back: on the dev VM, lima-guestagent's SyncTime sets it to the host's whenever they differ by
@@ -1120,6 +1131,12 @@ the first boot's until the restore replaces the run, so `tests/page-template-ren
 waits for the restored run's ([#338](https://github.com/gbl08ma/waarm64/issues/338)). Its save clicked on the run the
 restore then replaced was dropped without a download (`#ready` in web/app/areas/snapshot-actions.ts: the machine moved
 on), and the test waited out its 120 s: once in two `scripts/ci.sh` runs, and two runs in three with no wait at all.
+
+A check that the page didn't do something must ask for it, so that only the behavior under test holds it back:
+`tests/page-intro-tour.test.ts`'s "doesn't start the machine opened last" opens the introduction, Home and the store
+at addresses with `?autostart=1`; without it, nothing would have started the stored machine anyway, and a page planted
+to start it behind them passed (FIX loop 57). Its wait for the stopped machine accepts `off` and `failed`, not `idle`,
+which that machine never waits in.
 
 ## A test file that never ends
 

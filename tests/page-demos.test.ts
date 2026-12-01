@@ -15,7 +15,17 @@ test("?store= another store: its warning before anything past its JSON; accepted
   const { ctx, page, errors } = await visitor(undefined, other);
   await page.goto(`${env.base}/demos?store=${encodeURIComponent(`${OTHER}/store.json`)}&id=alpine-term`);
   await page.locator('[data-field="not-ours"]').waitFor({ timeout: 30_000 });
-  assert.deepEqual(other.requests, [`${OTHER}/store.json`], 'its JSON only');
+  // What the warning's rendering asks for has reached the route by now: two frames past it, every image on the page
+  // done, a settle (a check that nothing was fetched: docs/testing.md "Waiting in tests"), then a request of our own
+  // to the store's server, routed after whatever went before it.
+  const LAST = `${OTHER}/the-test-last`;
+  await page.evaluate(async (last) => {
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    await Promise.all([...document.images].map((i) => i.decode().catch(() => undefined)));
+    await new Promise((r) => setTimeout(r, 500));
+    await fetch(last).catch(() => undefined);
+  }, LAST);
+  assert.deepEqual(other.requests.filter((u) => u !== LAST), [`${OTHER}/store.json`], 'its JSON only');
   await page.locator('[data-action="accept-store"]').click();
   await page.locator('article[data-demo="alpine-term"] img').waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10_000, polling: 50 });
