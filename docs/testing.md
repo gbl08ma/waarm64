@@ -1231,7 +1231,12 @@ line and leave `run` waiting out its timeout; and the subshell isn't interactive
 `[1] <pid>` or `[1]+ Done` in the answer. So `cd` and variables don't carry from one `run` to the next, a job that
 stays (a server) is started detached with its output redirected (what it writes later lands in a later answer), and a
 command must be whole (an unbalanced quote takes the end line in). `tests/serial-console.test.ts` runs `run` against an
-interactive bash in a pty (`script`), as the guest's console has one. `stty -echo` keeps the
+interactive bash in a pty (`script`), as the guest's console has one: `TERM=vt220` (systemd's for the harness guests'
+serial getty) and readline's bracketed paste on, as Debian's bash has it, so the `ESC[?2004h`/`ESC[?2004l` it writes
+around each line read are in the output `run` strips (readline turns them off for `TERM=dumb`; the test fails if the
+host's shell doesn't write them). `run` strips CSI sequences only: a prompt that sets the window title (an OSC, as
+Debian's skeleton `.bashrc` does for `xterm*`) would stay in every answer, but root on the Debian guests `run` drives
+has none (`/etc/bash.bashrc`'s title line is commented out, `/root/.bashrc` sets no PS1). `stty -echo` keeps the
 terminal from echoing the end line while the command runs, which put it among the output under load; it also stops
 readline echoing it, so the prompt alone ends the console there, and a command that printed nothing must give '' rather
 than the prompt (#287: the tailcat upload's answer read as the line after it). `loginRoot` sets `dmesg -n 1`: a

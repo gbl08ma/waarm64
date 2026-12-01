@@ -27,12 +27,17 @@ test("a command's output is what it printed, without the prompt for the end line
 });
 
 // `run` against a real interactive bash in a pty (`script`), as the guest's serial console runs one: what a stale end
-// marker, a command reading stdin and a background job do to an answer.
+// marker, a command reading stdin and a background job do to an answer. Its terminal is the harness guests' (`vt220`,
+// systemd's for a serial getty) with readline's bracketed paste on, as Debian's bash has it: `ESC[?2004h` at each
+// prompt and `ESC[?2004l` after each line read, which `run` strips (readline turns it off for `TERM=dumb`, and some
+// hosts' inputrc off for all).
 type Shell = { page: Page; end(): Promise<void> };
 async function shell(): Promise<Shell> {
   const dir = mkdtempSync(join(tmpdir(), 'serial-console-'));
   writeFileSync(join(dir, 'rc'), "PS1='root@localhost:~# '; PS2='> '\n");
-  const sh = spawn('script', ['-qfec', `bash --noprofile --rcfile ${dir}/rc -i`, '/dev/null'], { env: { PATH: process.env.PATH, TERM: 'dumb', HOME: dir } });
+  writeFileSync(join(dir, 'inputrc'), 'set enable-bracketed-paste on\n');
+  const env = { PATH: process.env.PATH, TERM: 'vt220', HOME: dir, INPUTRC: join(dir, 'inputrc') };
+  const sh = spawn('script', ['-qfec', `bash --noprofile --rcfile ${dir}/rc -i`, '/dev/null'], { env });
   let out = '';
   sh.stdout.on('data', (d: Buffer) => (out += d.toString()));
   const harness = { output: () => out, error: () => undefined, send: (s: string) => sh.stdin.write(s) };
@@ -44,7 +49,8 @@ async function shell(): Promise<Shell> {
     },
     waitForTimeout: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
   } as unknown as Page;
-  await shows(page, /root@localhost:~# $/, 10_000);
+  await shows(page, /root@localhost:~# (\x1b\[\?2004h)?$/, 10_000);
+  assert.ok(out.includes('\x1b[?2004h'), "the shell's prompt has no bracketed paste: the tests below wouldn't cover its stripping");
   return {
     page,
     end: async () => {
