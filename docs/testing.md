@@ -1200,8 +1200,11 @@ The tests, tools and benchmarks launch Chromium through `tools/chromium.ts` (`im
 '../tools/chromium.ts'`, not playwright-core's): Playwright's `launch`, `launchPersistentContext` and `connectOverCDP`,
 with each launch given its own `TMPDIR` (`$TMPDIR/waarm64-chr-*`, kept short because Chromium's singleton socket goes
 under it: a long one aborts the launch with "Socket path too long"). The directory is removed when the browser
-disconnects or the persistent context closes, after a failed launch, and when the process exits. `tests/chromium.test.ts`
-checks it. A process that is killed leaves its open launches' directories behind.
+disconnects or the persistent context closes, after a failed launch, and when the process exits: the `exit` listener
+that removes them is kept after Playwright's (which kills the browsers still open; it is added again at each launch)
+and never throws, so a directory that can't be removed is left rather than the browser. `tests/chromium.test.ts`
+checks it (a child that exits with its browser stopped and a read-only directory in its `TMPDIR`). A process that is
+killed leaves its open launches' directories behind.
 
 The finding behind it (#333, #347): a fresh profile starts an on-demand download of the optimization guide's model
 manifest component in its first ~2 s, despite Playwright's `--disable-component-update`. A browser closed during

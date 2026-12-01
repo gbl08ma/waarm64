@@ -14,16 +14,34 @@ import { chromium as playwright, type Browser, type BrowserContext, type LaunchO
 type PersistentOptions = NonNullable<Parameters<typeof playwright.launchPersistentContext>[1]>;
 
 const live = new Set<string>();
-let exitHook = false;
+
+/** A directory removed; a busy one (a dying browser's last writes) retried a few times. */
+const remove = (dir: string) => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+
+/** At this process's exit, the open launches' directories removed. It must run after Playwright's own exit hook, which
+ * kills the browsers still open (it's added at a launch while none is open), and never throw: a throw would stop the
+ * listeners after it. */
+function removeAll() {
+  for (const d of live) {
+    try {
+      remove(d);
+    } catch {
+      // Left behind (as a killed process leaves them): the browsers' kill matters more.
+    }
+  }
+}
+
+/** `removeAll` made the last `exit` listener, after the one Playwright adds at a launch. */
+function lastExitHook() {
+  process.off('exit', removeAll);
+  process.on('exit', removeAll);
+}
 
 /** A new directory for one launch's TMPDIR. Short: Chromium's singleton socket goes under it (108 bytes at most). */
 function ownTmp() {
   const dir = mkdtempSync(join(tmpdir(), 'waarm64-chr-'));
   live.add(dir);
-  if (!exitHook) {
-    exitHook = true;
-    process.once('exit', () => { for (const d of live) rmSync(d, { recursive: true, force: true }); });
-  }
+  lastExitHook();
   return dir;
 }
 
@@ -31,7 +49,7 @@ function ownTmp() {
 export const liveTmpDirs = () => [...live];
 
 function drop(dir: string) {
-  if (live.delete(dir)) rmSync(dir, { recursive: true, force: true });
+  if (live.delete(dir)) remove(dir);
 }
 
 /** `options` with TMPDIR set to `dir` in the environment Chromium gets (the given one, or this process's). */
@@ -45,6 +63,7 @@ export const chromium = {
     const dir = ownTmp();
     try {
       const browser = await playwright.launch(withTmp(options, dir));
+      lastExitHook();
       browser.on('disconnected', () => drop(dir));
       return browser;
     } catch (e) {
@@ -57,6 +76,7 @@ export const chromium = {
     const dir = ownTmp();
     try {
       const context = await playwright.launchPersistentContext(userDataDir, withTmp(options, dir));
+      lastExitHook();
       context.on('close', () => drop(dir));
       return context;
     } catch (e) {

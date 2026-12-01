@@ -28,7 +28,8 @@ const XORG_DUMMY: &str = "Section \"Device\"\n  Identifier \"d\"\n  Driver \"dum
 
 /// The tests one at a time within a process (`cargo test`'s threads), for their servers' and clients' timing. Nothing
 /// depends on it across processes (two runs at once): each test's child reaches its own server alone, by its display
-/// (`Where::display`) or, without one, through a sockets directory holding that server's alone.
+/// (`Where::display`) or, without one, through a sockets directory holding that server's alone; the stale-lock test
+/// plants its files above the displays the others start from and touches no files but its own (`STALE_FROM`).
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn skip() -> bool {
@@ -138,13 +139,13 @@ impl Server {
             ]);
             c
         };
-        let mut s = Server {
+        let s = Server {
             child: c.stdout(Stdio::null()).stderr(log).spawn().unwrap(),
             n,
         };
         let end = Instant::now() + Duration::from_secs(20);
         loop {
-            if !matches!(s.child.try_wait(), Ok(None)) {
+            if s.ended() {
                 return None;
             }
             if locked_by(n) == Some(s.child.id() as i32)
@@ -271,15 +272,33 @@ impl Xvfb {
 }
 
 impl Server {
+    /// Whether the server has ended, without reaping it: a zombie (its pid held till `kill`'s removal is done), or
+    /// reaped already. `try_wait` would reap it, and a server killed by something else (the OOM killer under a memory
+    /// cap, a user) would leave its lock and socket behind.
+    fn ended(&self) -> bool {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let Some(p) = Pid::from_raw(self.child.id() as i32) else {
+            return true;
+        };
+        !matches!(
+            waitid(
+                WaitId::Pid(p),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
+            ),
+            Ok(None)
+        )
+    }
+
     /// The server stopped as its user's session ends it (SIGTERM: it removes its lock and socket), waited for; killed
-    /// if it doesn't end in 5 s (`kill`).
+    /// if it doesn't end in 5 s. Either way `kill` reaps it, removing the files a server that ended without removing
+    /// them left (one killed from outside).
     fn stop(&mut self) {
-        if let Ok(None) = self.child.try_wait() {
+        if !self.ended() {
             if let Some(p) = rustix::process::Pid::from_raw(self.child.id() as i32) {
                 let _ = rustix::process::kill_process(p, rustix::process::Signal::TERM);
             }
             let end = Instant::now() + Duration::from_secs(5);
-            while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < end {
+            while !self.ended() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
@@ -289,8 +308,8 @@ impl Server {
     /// The server killed if it still runs, its lock and socket removed if they're still its own (its pid in the lock),
     /// then reaped. The removal comes before the reaping: till then the server is a zombie whose pid `kill(pid, 0)`
     /// still finds, so no other process's server judges the lock stale and takes the display between the check and
-    /// the removal (`between`: a test's step there), and the files removed are never another server's. A server
-    /// already reaped (it ended by itself) is left alone: a lock it left is stale, and the next server replaces it.
+    /// the removal (`between`: a test's step there), and the files removed are never another server's. Nothing reaps
+    /// it before (`ended`); a server reaped already (a second stop) is left alone.
     fn kill(&mut self, between: impl FnOnce()) {
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let _ = self.child.kill();
@@ -1249,35 +1268,102 @@ fn a_stale_lock_is_free_for_the_server_to_take_and_a_live_one_is_not() {
         return;
     }
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let n = unused(700 + std::process::id() % 200);
-    let plant = |pid: u32| {
-        std::fs::write(lock(n), format!("{pid:10}\n")).unwrap();
-        std::fs::write(socket(n), b"").unwrap();
+    stale_lock_case(STALE_FROM + std::process::id() % 1000, |_, _| {});
+}
+
+/// Where the stale-lock case plants its files: above the displays the other tests start from (`start_with`: 100 to
+/// 899), so that their servers don't take its display while it holds planted files. Another process's run of the case
+/// can still meet it there, and the case keeps to files it planted itself (`plant`, `clean`).
+const STALE_FROM: u32 = 1000;
+
+/// Display `n`'s lock and socket planted for `pid` (a lock as the X server writes it, a plain file for the socket),
+/// both made new: false, nothing planted, if either is there already (another process's server took `n`).
+fn plant(n: u32, pid: u32) -> bool {
+    let new = |path: String, bytes: &[u8]| match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut f) => {
+            f.write_all(bytes).unwrap();
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => panic!("{path}: {e}"),
     };
-    let both = || Path::new(&lock(n)).exists() && Path::new(&socket(n)).exists();
-    let clean = || {
-        let _ = std::fs::remove_file(lock(n));
-        let _ = std::fs::remove_file(socket(n));
-    };
-    plant(std::process::id());
-    let live = free(n);
-    let kept = both();
-    clean();
-    assert!(!live && kept, "a live pid's lock: free {live}, kept {kept}");
-    plant(dead_pid());
-    let stale = free(n);
-    let kept = both();
-    if !stale || !kept {
-        clean();
+    if !new(lock(n), format!("{pid:10}\n").as_bytes()) {
+        return false;
     }
-    assert!(stale, "a gone pid's lock isn't free");
-    assert!(
-        kept,
-        "free() removed a lock and socket (another process's server may have just made them)"
-    );
+    if !new(socket(n), b"") {
+        let _ = std::fs::remove_file(lock(n));
+        return false;
+    }
+    true
+}
+
+/// Whether display `n`'s lock is the one planted for `pid`, and its socket a planted plain file.
+fn planted(n: u32, pid: u32) -> (bool, bool) {
+    (
+        std::fs::read_to_string(lock(n)).is_ok_and(|s| s == format!("{pid:10}\n")),
+        std::fs::symlink_metadata(socket(n)).is_ok_and(|m| m.file_type().is_file()),
+    )
+}
+
+/// Display `n`'s files planted for `pid` removed, and only those: a server's lock (its own pid) and socket (a socket)
+/// are left. The socket goes first, while the planted lock still holds the display.
+fn clean(n: u32, pid: u32) {
+    if planted(n, pid) == (true, true) {
+        let _ = std::fs::remove_file(socket(n));
+    }
+    if planted(n, pid).0 {
+        let _ = std::fs::remove_file(lock(n));
+    }
+}
+
+/// `a_stale_lock_is_free_for_the_server_to_take_and_a_live_one_is_not` from display `from` up. `at` is called at its
+/// steps (`"cleaned"`: the live lock removed; `"planted"`: the stale one planted) with the display, where another
+/// process's server can take it: the case then goes on to the next display, its files never touched.
+fn stale_lock_case(from: u32, mut at: impl FnMut(&str, u32)) {
+    let mut n = unused(from);
+    loop {
+        let me = std::process::id();
+        if !plant(n, me) {
+            n = unused(n + 1);
+            continue;
+        }
+        let live = free(n);
+        let kept = planted(n, me) == (true, true);
+        clean(n, me);
+        assert!(!live && kept, "a live pid's lock: free {live}, kept {kept}");
+        at("cleaned", n);
+        let dead = dead_pid();
+        if !plant(n, dead) {
+            n = unused(n + 1);
+            continue;
+        }
+        at("planted", n);
+        let stale = free(n);
+        let kept = planted(n, dead);
+        if kept != (true, true) && locked_by(n).is_some_and(|p| p != dead as i32) {
+            // Another process's server took the stale display: it's its own now.
+            clean(n, dead);
+            n = unused(n + 1);
+            continue;
+        }
+        if !stale || kept != (true, true) {
+            clean(n, dead);
+        }
+        assert!(stale, "a gone pid's lock isn't free");
+        assert!(
+            kept == (true, true),
+            "free() removed a lock and socket (another process's server may have just made them)"
+        );
+        break;
+    }
     let x = Xvfb::start_from("stale", false, n, "xauth");
     assert_eq!(x.n, n, "the server didn't take the stale display");
-    assert_eq!(locked_by(n), Some(x.server.child.id() as i32));
+    let pid = x.server.child.id() as i32;
+    assert_eq!(locked_by(n), Some(pid));
     x.copy(b"on the new server", "UTF8_STRING");
     assert_eq!(
         x.paste("UTF8_STRING").as_deref(),
@@ -1285,9 +1371,84 @@ fn a_stale_lock_is_free_for_the_server_to_take_and_a_live_one_is_not() {
         "a client reaches the new server"
     );
     drop(x);
-    let left = both();
-    clean();
+    let left = locked_by(n) == Some(pid);
+    if left {
+        let _ = std::fs::remove_file(socket(n));
+        let _ = std::fs::remove_file(lock(n));
+    }
     assert!(!left, "the server's lock and socket left");
+}
+
+/// Another process's server that takes the display while the stale-lock case has planted files there, or right after
+/// it removed them, keeps its own lock and socket: the case never overwrites nor removes files it didn't plant, and
+/// goes on to the next display.
+#[test]
+fn the_stale_lock_case_leaves_a_server_that_takes_its_display_alone() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    for step in ["cleaned", "planted"] {
+        let mut other = None;
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stale_lock_case(STALE_FROM + std::process::id() % 1000, |at, n| {
+                if at == step && other.is_none() {
+                    other = Some(Xvfb::start_from("taker", false, n, "xauth"));
+                }
+            })
+        }));
+        let o = other.expect("the other server started");
+        let n = o.n;
+        let (held, answers) = (
+            locked_by(n),
+            std::os::unix::net::UnixStream::connect(socket(n)).is_ok(),
+        );
+        assert!(
+            held == Some(o.server.child.id() as i32) && answers,
+            "{step}: the other server's files on :{n} touched (lock {held:?}, socket answers {answers})"
+        );
+        assert!(
+            run.is_ok(),
+            "{step}: the case failed with another server on :{n}"
+        );
+    }
+}
+
+/// A server killed by something else (the OOM killer under a memory cap, a user) leaves its lock and socket: once the
+/// test stops it, they're gone too.
+#[test]
+fn a_server_killed_from_outside_leaves_nothing_once_stopped() {
+    if skip() {
+        return;
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let x = Xvfb::start("outside");
+    let n = x.n;
+    let pid = rustix::process::Pid::from_raw(x.server.child.id() as i32).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        rustix::process::waitid(
+            rustix::process::WaitId::Pid(pid),
+            rustix::process::WaitIdOptions::EXITED
+                | rustix::process::WaitIdOptions::NOWAIT
+                | rustix::process::WaitIdOptions::NOHANG,
+        ),
+        Ok(Some(_))
+    ) {
+        assert!(Instant::now() < end, "the killed server didn't end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        Path::new(&lock(n)).exists() && Path::new(&socket(n)).exists(),
+        "the killed server's files are gone before the stop (SIGKILL leaves them)"
+    );
+    drop(x);
+    let left: Vec<String> = [lock(n), socket(n)]
+        .into_iter()
+        .filter(|p| Path::new(p).exists())
+        .collect();
+    assert!(left.is_empty(), "left in /tmp: {left:?}");
 }
 
 /// A server started on a display another one holds doesn't pass for up: it ends, and `start_from` goes on to the
