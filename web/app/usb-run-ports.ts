@@ -185,7 +185,9 @@ export class UsbPorts {
       const timer = setTimeout(() => {
         if (this.pending.get(connector)?.req !== req) return;
         this.pending.delete(connector);
-        if (m.type === 'usb-attach') this.free(connector);
+        // An attach given up on may still end in the device worker: it is detached (which cancels it there), and the
+        // connector and the device's lock are kept until that's answered, as for the user's detach.
+        if (m.type === 'usb-attach') void this.detach(connector).catch(() => undefined);
         this.onChange();
         reject(new UsbError('usb:usb-run-ports.noAnswer'));
       }, ms);

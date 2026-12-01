@@ -337,11 +337,19 @@ that don't fit the request ring wait in order, and are posted after the next com
   - `usb` and `hid` identities go to the opener registered for their API (`registerUsbOpener`). The
     device worker registers WebUSB's and WebHID's when it has `navigator.usb` and `navigator.hid`.
   - An opener gets `{connector, gone}`. `gone()` detaches the connector (`usb-state` detached,
-    `unplugged`).
-  - A `usb-detach` while the device is still opening answers detached at once; the device is let go of when it
-    opens (its `usb-attach` then answers nothing), so the guest never sees it. The page settles the attach waiting on
-    that connector when it sends the detach. A new `usb-attach` on that connector waits for the cancelled open to
-    end before it starts.
+    `unplugged`), while the device opens or once it is plugged in; for an attach a detach cancelled it does nothing.
+  - **Each connector's attaches and detaches run in order** (web/usb.ts `attaching`: the connector's latest attach or
+    detach still under way). An attach first waits for what came before it on the connector, a cancelled attach or a
+    detach still letting its device go, so that a page that heard `detached` can attach again at once. A
+    `usb-detach` cancels the attach under way, whether it waits for an earlier one or for its opener: a cancelled
+    attach opens nothing more, lets go of a device that opened, plugs nothing in and answers nothing (the page settled
+    it when it sent the detach), so the guest never sees it.
+  - **A detach is answered once the device is let go of:** the guest sees the unplug at once (`CPL_DETACH`), but the
+    `usb-state` detached waits for the device's release and close (`UsbDevice.closing`, for WebUSB and
+    WebHID) and for the attach it cancelled to end, each for at most 5 s (`DETACH_WAIT`, under the page's 10 s for
+    the answer). The page lets go of the device's lock on that answer, and another tab's device worker may then open
+    the device: before it, that open could find the interfaces still claimed here, or be closed under it by this
+    worker's late close (the opener's `CLOSE_WAIT`, below, orders a close and an open in one worker only).
   - Real devices are refused in deterministic mode.
 - **The page's messages** come on the port in `BootOptions.usb.port`, whenever they come, before the
   guest's driver runs too:
@@ -896,7 +904,10 @@ answer, a question) is followed by the checks again, because anything below can 
   answer carries back. Only the request still waiting takes an answer, so an attach's answer that crossed a detach
   (the worker had attached a virtual device before the detach reached it) neither ends the detach nor marks the
   connector attached. A detach while the attach is still opening ends the attach at once (the worker lets the device
-  go when it opens and answers nothing for it). A `usb-state` without an id is the device's own change (unplugged):
+  go when it opens and answers nothing for it; its answer to the detach comes once it has). An attach whose answer
+  doesn't come in time (30 s) fails, and the ports detach it, which cancels it in the worker: its connector record
+  (*detaching*) and the device's lock stay until that detach is answered or times out, so a late open in the worker
+  can't plug in a device the page no longer holds. A `usb-state` without an id is the device's own change (unplugged):
   it frees the connector and goes to `onGone`, unless a detach is already waiting for its answer.
 - **A device's lock** (`UsbLocks`): held while it has *claims*. Each attach claims it with its connector record
   (`take(lock, { by })`, `takeFrom` likewise) and lets go of its own claim only (`drop(lock, by)`): a refused attach,

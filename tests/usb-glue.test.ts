@@ -3,9 +3,12 @@
 // (core/src/xhci.rs `XhciShared`).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { UsbDevice, UsbState, UsbResult } from '../web/usb-device.ts';
+import type { UsbDevice, UsbOpenerContext, UsbState, UsbResult } from '../web/usb-device.ts';
 import { GadgetZero } from '../web/usb-gadget-zero.ts';
 import { Usb, registerUsbOpener } from '../web/usb.ts';
+import { webUsbOpener } from '../web/webusb.ts';
+import { FakeUsb } from './usb/fake-webusb.ts';
+import { fixtures } from './usb/webusb-fixtures.ts';
 
 let tag = 0;
 const control = (d: UsbDevice, requestType: number, request: number, value: number, index: number, length: number, data?: Uint8Array) =>
@@ -111,11 +114,11 @@ test('the glue turns request records into TDs and results into completion record
   assert.ok(kicks >= 4);
 });
 
-/** A glue on its own shared block, with helpers to post records and read completions. */
-function rig(deterministic = true) {
+/** A glue on its own shared block, with helpers to post records and read completions (`port`: the page's end). */
+function rig(deterministic = true, port?: MessagePort) {
   const memory = new WebAssembly.Memory({ initial: 2, maximum: 2, shared: true });
   const u32 = new Uint32Array(memory.buffer);
-  const usb = new Usb({ memory, shared: 0, ram: 65536, ramSize: 65536, deterministic, kick: () => {} });
+  const usb = new Usb({ memory, shared: 0, ram: 65536, ramSize: 65536, deterministic, kick: () => {}, port });
   const CPL = (8 + 8 + 4 * 4096) / 4;
   const completions = () => {
     const out: number[][] = [];
@@ -209,8 +212,10 @@ test('a detach while the device is still opening lets it go when it opens: the c
   }));
   const { usb, completions } = rig(false);
   const attach = usb.attach(0, { api: 'usb', vendorId: 1, productId: 2 });
-  assert.equal(usb.detach(0, 'page').state, 'detached');
+  const detach = usb.detach(0, 'page');
   opened();
+  assert.equal((await detach).state, 'detached');
+  assert.equal(detached, 1, 'the opened device is released before the detach is answered');
   const m = await attach;
   assert.equal(m.state, 'error');
   assert.equal(detached, 1, 'the opened device is released');
@@ -269,4 +274,95 @@ test('a device that completes its TD and then throws completes it once', async (
     console.error = err;
   }
   usb.close();
+});
+
+/** A realtime glue whose `usb-state`s land in `states` (closed after the test). */
+function paged(t: { after(f: () => void): void }) {
+  const channel = new MessageChannel();
+  const states: UsbState[] = [];
+  channel.port2.onmessage = (e) => states.push(e.data);
+  const r = rig(false, channel.port1);
+  t.after(() => { r.usb.close(); channel.port2.close(); });
+  return { ...r, states };
+}
+const said = (states: UsbState[]) => states.map((s) => `${s.state} ${s.req ?? '-'}${s.state === 'detached' ? ` ${s.reason}` : ''}`);
+const turns = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+const stub = (o: { detach?: () => void } = {}): UsbDevice => ({ speed: 'high', submit() {}, cancel() {}, reset() {}, detach: o.detach ?? (() => {}) });
+
+// review/usb-model-locks-spin finding 1: an attach waiting for the connector's cancelled open is cancelled by a detach
+// too, so the page, which heard that detach answered and let go of the device's lock, never finds it plugged in after.
+test('a detach cancels an attach that waits for a cancelled open: nothing is plugged in, nothing answers it', async (t) => {
+  const opens: ((d: UsbDevice) => void)[] = [];
+  registerUsbOpener('usb', () => new Promise<UsbDevice>((resolve) => opens.push(resolve)));
+  const { usb, states, completions } = paged(t);
+  let released = 0;
+  const x = { api: 'usb' as const, vendorId: 1, productId: 2 };
+  const y = { api: 'usb' as const, vendorId: 3, productId: 4 };
+  void usb.attach(0, x, true, 1);
+  const d2 = usb.detach(0, 'page', 2);
+  let over = false;
+  const a3 = usb.attach(0, y, true, 3).finally(() => (over = true));
+  const d4 = usb.detach(0, 'page', 4);
+  opens[0](stub({ detach: () => released++ }));
+  // The third attach ends without opening, or (the bug) opens Y: given its device, it plugs it in.
+  for (const t0 = Date.now(); !over && opens.length < 2 && Date.now() - t0 < 5000;) await new Promise((r) => setTimeout(r, 5));
+  opens[1]?.(stub({ detach: () => released++ }));
+  await Promise.all([d2, d4, a3]);
+  await turns();
+  assert.deepEqual(usb.attached(), [undefined, undefined, undefined, undefined], 'nothing on the connector');
+  assert.deepEqual(completions(), [], 'the guest saw nothing');
+  assert.equal(released, opens.length, 'every opened device let go of');
+  assert.deepEqual(said(states), ['detached 2 page', 'detached 4 page'], 'only the detaches are answered');
+});
+
+// review/usb-model-locks-spin finding 1, its second trigger: the cancelled open's device unplugged while it opens says
+// nothing (the page took that for the end of the attach after it); the attach after it is answered, once.
+test("a cancelled open's device going away doesn't end the attach that waits for it", async (t) => {
+  const opens: { resolve: (d: UsbDevice) => void; ctx: UsbOpenerContext }[] = [];
+  registerUsbOpener('usb', (_id, ctx) => new Promise<UsbDevice>((resolve) => opens.push({ resolve, ctx })));
+  const { usb, states, completions } = paged(t);
+  const x = { api: 'usb' as const, vendorId: 1, productId: 2 };
+  void usb.attach(0, x, true, 1);
+  const d2 = usb.detach(0, 'page', 2);
+  const a3 = usb.attach(0, x, true, 3);
+  opens[0].ctx.gone?.(); // unplugged while its cancelled open runs
+  opens[0].resolve(stub());
+  await d2;
+  for (const t0 = Date.now(); opens.length < 2 && Date.now() - t0 < 5000;) await new Promise((r) => setTimeout(r, 5));
+  opens[1].resolve(stub());
+  assert.equal((await a3).state, 'attached');
+  await turns();
+  assert.deepEqual(said(states), ['detached 2 page', 'attached 3'], 'no detach the page didn\'t ask for');
+  assert.deepEqual(completions().map((c) => c[1] & 0xff), [1], 'plugged in once');
+});
+
+// review/usb-model-locks-spin finding 2: the page lets go of the device's lock on `detached`, and another tab's device
+// worker may open the device then: the answer comes once this one's release and close have ended.
+test("a detach is answered once the host device is closed: another worker's open of it comes after", async (t) => {
+  const dev = new FakeUsb(fixtures.find((f) => f.name.startsWith('FTDI'))!);
+  const close = dev.close.bind(dev);
+  let late = () => {};
+  const usb = { getDevices: async () => [dev], addEventListener() {}, removeEventListener() {} };
+  // Two device workers (two tabs), each with its own opener: connector 0 is the first's, 1 the second's.
+  const first = webUsbOpener(usb);
+  const second = webUsbOpener(usb);
+  registerUsbOpener('usb', (id, ctx) => (ctx.connector === 0 ? first : second)(id, ctx));
+  const a = paged(t);
+  const b = paged(t);
+  const id = { api: 'usb' as const, vendorId: 0x0403, productId: 0x6001 };
+  assert.equal((await a.usb.attach(0, id, true, 1)).state, 'attached');
+  dev.close = () => new Promise<void>((r) => (late = r)).then(close); // a close queued behind a transfer
+  void a.usb.detach(0, 'page', 2);
+  await turns();
+  assert.deepEqual(said(a.states), ['attached 1'], 'no answer while the device is still being closed');
+  late();
+  for (const t0 = Date.now(); a.states.length < 2 && Date.now() - t0 < 5000;) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(said(a.states), ['attached 1', 'detached 2 page']);
+  // The page let go of the lock: the other tab's attach of the device starts now.
+  const mark = dev.log.length;
+  assert.equal((await b.usb.attach(1, id, true, 1)).state, 'attached');
+  assert.deepEqual(dev.log.slice(0, mark).filter((l) => l === 'open' || l === 'close'), ['open', 'close'], 'closed before the other open');
+  assert.ok(dev.log.slice(mark).includes('open'));
+  void b.usb.detach(1, 'page');
+  await turns();
 });

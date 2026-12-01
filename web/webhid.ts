@@ -127,6 +127,8 @@ export type WebHidOptions = {
 
 export class WebHidDevice extends VirtualDevice {
   readonly dev: WebHidDeviceLike;
+  /** After `detach`: the close, still running (`UsbDevice.closing`). */
+  closing?: Promise<void>;
   readonly layout: HidLayout;
   /** The collections WebHID keeps (part of) from the page, which the guest doesn't get either. */
   problems: UsbProblem[] = [];
@@ -280,6 +282,7 @@ export class WebHidDevice extends VirtualDevice {
     this.reports = [];
     this.dev.removeEventListener('inputreport', this.onInput);
     const closed = this.dev.close().catch(() => {});
+    this.closing = closed;
     this.opts.detached?.(closed);
   }
 }

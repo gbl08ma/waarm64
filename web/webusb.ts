@@ -399,6 +399,8 @@ export class WebUsbPassthrough implements UsbDevice {
 
   readonly dev: WebUsbDeviceLike;
   readonly opts: WebUsbOptions;
+  /** After `detach`: the interfaces' release and the close, still running (`UsbDevice.closing`). */
+  closing?: Promise<void>;
 
   constructor(dev: WebUsbDeviceLike, opts: WebUsbOptions = {}) {
     this.dev = dev;
@@ -687,6 +689,7 @@ export class WebUsbPassthrough implements UsbDevice {
       for (const n of held) await dev.releaseInterface(n).catch(() => {});
       await dev.close().catch(() => {});
     });
+    this.closing = closed;
     this.opts.detached?.(closed);
   }
 

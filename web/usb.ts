@@ -91,13 +91,40 @@ export type UsbInit = {
   io?: Float64Array;
 };
 
-type Plugged = { dev: UsbDevice; device: UsbIdentity | UsbVirtual };
+/**
+ * An attach or detach under way on its connector (docs/usb.md "The backend protocol"): `done` once it ended; an attach
+ * is `over` once a detach cancelled it or it ended without plugging its device in (a detach is over from the start).
+ */
+type Attaching = { over: boolean; done: Promise<void> };
+type Plugged = { dev: UsbDevice; device: UsbIdentity | UsbVirtual; by: Attaching };
 type Segment = { off: number; len: number; mem: number; imm?: Uint8Array };
 type InFlight = { connector: number; gen: number; into: boolean; segs: Segment[]; length: number };
-/** An attach whose opener is still running; a detach meanwhile cancels it. */
-type Opening = { done: Promise<void>; cancelled: boolean };
 /** At most this many records in a batch (each has three words). */
 const MAX_RECORDS = Math.ceil(RING_WORDS / 3);
+/**
+ * The longest a detach's answer waits for its device's close and for the attach it cancelled to end (ms): under the
+ * page's 10 s for the answer, and past the opener's 3 s wait for a device's last close (web/webusb.ts `CLOSE_WAIT`).
+ */
+const DETACH_WAIT = 5000;
+
+/** `p`, or nothing after `ms` (a wedged device's close or open may never end). */
+function bounded(p: Promise<unknown>, ms = DETACH_WAIT): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p.then(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, ms)))]).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
+/** Lets `dev` go; resolves once it has (its release and close: `UsbDevice.closing`), or after `DETACH_WAIT`. */
+function letGo(dev: UsbDevice, connector: number): Promise<void> {
+  try {
+    dev.detach();
+    return dev.closing ? bounded(dev.closing.catch(() => undefined)) : Promise.resolve();
+  } catch (e) {
+    console.error(`waarm64: USB device on connector ${connector}: detach threw`, e);
+    return Promise.resolve();
+  }
+}
 
 export class Usb {
   private init: UsbInit;
@@ -107,8 +134,12 @@ export class Usb {
   private inflight = new Map<number, InFlight>();
   /** Completion records that found the core's ring full, oldest first. */
   private waiting: [number, number, number][] = [];
-  /** Attaches waiting for an opener, by connector. */
-  private opening = new Map<number, Opening>();
+  /**
+   * Each connector's latest attach still under way (waiting for an earlier one, or for its opener), or detach still
+   * letting its device go. What came before it on the connector is over (a detach cancelled it) and it waits for that
+   * to end; a detach cancels it.
+   */
+  private attaching = new Map<number, Attaching>();
   private closed = false;
   /** Views of memory 0 and of guest RAM, made again when a memory grows (a new buffer). */
   private u32View?: Uint32Array;
@@ -138,7 +169,7 @@ export class Usb {
 
   private message(m: UsbToWorker) {
     if (m?.type === 'usb-attach') void this.attach(m.connector, m.device, true, m.req);
-    else if (m?.type === 'usb-detach') this.detach(m.connector, 'page', m.req);
+    else if (m?.type === 'usb-detach') void this.detach(m.connector, 'page', m.req);
     else if (m?.type === 'usb-key') {
       const dev = this.plugged[m.connector]?.dev;
       if (dev instanceof UsbKeyboard) {
@@ -155,12 +186,18 @@ export class Usb {
    * Plugs `device` into `connector`: opened (a virtual device at once, so in deterministic mode the
    * plug lands before the vCPU runs on), then posted to the core, then `usb-state` attached (or error),
    * the one answer to the page's `usb-attach` (none with `reply` false: the devices plugged in at start), carrying its
-   * `req`.
+   * `req`. An attach a detach cancelled answers nothing (the detach's answer ended it on the page) and plugs nothing in.
    */
   async attach(connector: number, device: UsbIdentity | UsbVirtual, reply = true, req?: number): Promise<UsbState> {
     const id = req === undefined ? {} : { req };
-    const fail = (e: unknown, detail?: UsbProblem[]): UsbState => {
-      const m: UsbState = {
+    const { promise: done, resolve: end } = Promise.withResolvers<undefined>();
+    const me: Attaching = { over: false, done };
+    const say = (m: UsbState) => {
+      if (reply && !me.over) this.post(m);
+      return m;
+    };
+    const fail = (e: unknown, detail?: UsbProblem[]) =>
+      say({
         type: 'usb-state',
         connector,
         state: 'error',
@@ -168,16 +205,35 @@ export class Usb {
         error: toWire(e),
         ...(detail?.length ? { detail } : {}),
         ...id,
-      };
-      if (reply) this.post(m);
-      return m;
-    };
+      });
     if (!(connector >= 0 && connector < CONNECTORS)) return fail(new Error(`no connector ${connector}`));
-    // An open a detach cancelled still holds the connector until it ends: the page has heard `detached`, so this
-    // attach waits for it rather than being turned down.
-    for (let o = this.opening.get(connector); o?.cancelled; o = this.opening.get(connector)) await o.done;
-    if (this.plugged[connector] || this.opening.has(connector))
+    const before = this.attaching.get(connector);
+    if (this.plugged[connector] || (before && !before.over))
       return fail(new Error(`connector ${connector} has a device`));
+    this.attaching.set(connector, me);
+    try {
+      return await this.plug(connector, device, me, before, say, fail, id);
+    } finally {
+      if (this.attaching.get(connector) === me) this.attaching.delete(connector);
+      if (this.plugged.at(connector)?.by !== me) me.over = true; // ended without plugging in
+      end(undefined);
+    }
+  }
+
+  /** `attach`'s work, from the wait for the connector's earlier attach (one a detach cancelled) to the plug. */
+  private async plug(
+    connector: number,
+    device: UsbIdentity | UsbVirtual,
+    me: Attaching,
+    before: Attaching | undefined,
+    say: (m: UsbState) => UsbState,
+    fail: (e: unknown, detail?: UsbProblem[]) => UsbState,
+    id: { req?: number },
+  ): Promise<UsbState> {
+    // An attach a detach cancelled holds the connector until it ends (its device let go of): the page has heard
+    // `detached`, so this one waits for it rather than being turned down.
+    if (before) await before.done;
+    if (this.ended(me, connector)) return fail(new MsgError('usb:usb.wentAway'));
     let dev: UsbDevice;
     if (device.api === 'virtual') {
       try {
@@ -195,37 +251,30 @@ export class Usb {
       const open = openers.get(device.api);
       if (!open)
         return fail(device.api === 'usb' ? new MsgError('usb:usb.noWebUsb') : new MsgError('usb:usb.noWebHid'));
-      const gen = this.gens[connector];
-      let resolve = () => {};
-      const opening: Opening = {
-        done: new Promise<void>((r) => {
-          resolve = r;
-        }),
-        cancelled: false,
-      };
-      this.opening.set(connector, opening);
       try {
-        dev = await open(device, { connector, gone: () => this.gone(connector, gen) });
+        // The host's device went: while it opens or once it's plugged in, the connector empties (`detached`
+        // 'unplugged', which ends the attach on the page); after a detach, nothing more is said.
+        dev = await open(device, {
+          connector,
+          gone: () => {
+            if (!me.over) void this.detach(connector, 'unplugged');
+          },
+        });
       } catch (e) {
-        // A cancelled attach was answered by the detach: a reply now would be taken for a later request's.
-        if (opening.cancelled) reply = false;
         return fail(
           new MsgError('usb:usb.openFailed', undefined, { cause: e }),
           (e as { problems?: UsbProblem[] }).problems,
         );
-      } finally {
-        this.opening.delete(connector);
-        resolve();
       }
-      if (this.closed || this.plugged[connector] || opening.cancelled) {
-        dev.detach();
-        if (opening.cancelled) reply = false;
+      if (this.ended(me, connector)) {
+        // Let go of before the attach ends: the detach that cancelled it answers once it has.
+        await letGo(dev, connector);
         return fail(new MsgError('usb:usb.wentAway'));
       }
     }
-    this.plugged[connector] = { dev, device };
+    this.plugged[connector] = { dev, device, by: me };
     this.completion([connector, CPL_ATTACH | (SPEEDS[dev.speed] << 8), 0]);
-    const m: UsbState = {
+    return say({
       type: 'usb-state',
       connector,
       state: 'attached',
@@ -233,26 +282,34 @@ export class Usb {
       speed: dev.speed,
       ...(dev.problems?.length ? { problems: dev.problems } : {}),
       ...id,
-    };
-    if (reply) this.post(m);
-    return m;
+    });
   }
 
-  /** The host's device went away (the device said so): the connector empties. */
-  private gone(connector: number, gen: number) {
-    if (this.gens[connector] === gen) this.detach(connector, 'unplugged');
+  /** Whether attach `me` is over after a wait: a detach cancelled it, the glue closed, or (a bug) a device is on its connector. */
+  private ended(me: Attaching, connector: number) {
+    return me.over || this.closed || this.plugged[connector] !== undefined;
   }
 
-  /** Unplugs `connector`: the device is released, the core fails its TDs, the guest sees a disconnect (`req`: the page's request this answers). */
-  detach(connector: number, reason: 'unplugged' | 'guest' | 'page' = 'page', req?: number): UsbState {
+  /**
+   * Unplugs `connector`: the core fails its TDs and the guest sees a disconnect at once; the attach under way on it is
+   * cancelled. Its `usb-state` detached (`req`: the page's request this answers) goes once the device is let go of and
+   * the cancelled attach ended (each within `DETACH_WAIT`): the page lets go of the device's lock on it, and another
+   * machine may then open the device.
+   */
+  async detach(connector: number, reason: 'unplugged' | 'guest' | 'page' = 'page', req?: number): Promise<UsbState> {
     const p = this.plugged[connector];
-    const opening = this.opening.get(connector);
-    if (opening) opening.cancelled = true; // its device is let go of when it opens (the page has heard `detached`)
+    const a = this.attaching.get(connector);
+    const waits: Promise<void>[] = [];
+    if (a) {
+      a.over = true;
+      waits.push(bounded(a.done));
+    }
     if (p) {
+      p.by.over = true;
       this.plugged[connector] = undefined;
       this.gens[connector] = (this.gens[connector] + 1) & 0xff;
       for (const [tag, f] of this.inflight) if (f.connector === connector) this.inflight.delete(tag);
-      p.dev.detach();
+      waits.push(letGo(p.dev, connector));
       this.completion([connector, CPL_DETACH, 0]);
     }
     const m: UsbState = {
@@ -262,7 +319,18 @@ export class Usb {
       reason,
       ...(req === undefined ? {} : { req }),
     };
+    if (!waits.length) {
+      this.post(m);
+      return m;
+    }
+    // The connector's next attach waits for this answer (as for an attach a detach cancelled): it comes after it.
+    const { promise: done, resolve: end } = Promise.withResolvers<undefined>();
+    const me: Attaching = { over: true, done };
+    this.attaching.set(connector, me);
+    await Promise.all(waits);
     this.post(m);
+    if (this.attaching.get(connector) === me) this.attaching.delete(connector);
+    end(undefined);
     return m;
   }
 
@@ -499,9 +567,9 @@ export class Usb {
     if (moved) this.init.kick();
   }
 
-  /** Waits for attaches whose device is still opening. */
+  /** Waits for the attaches and detaches under way. */
   async settled() {
-    await Promise.all(Array.from(this.opening.values(), (o) => o.done));
+    await Promise.all(Array.from(this.attaching.values(), (a) => a.done));
   }
 
   close() {

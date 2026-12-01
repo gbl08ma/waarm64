@@ -246,6 +246,38 @@ test("the ports: a detach while the attach is still opening settles it; the atta
   }
 });
 
+// #346: an attach the page gave up on (no answer in time) may still end in the device worker: the page detaches it
+// (which cancels it there), and keeps the connector and the device's lock until that detach is answered.
+test('the ports: an attach that timed out is detached, its lock kept until the worker answers', async () => {
+  const channel = `waarm64-usb-test-timeout-${process.pid}`;
+  const [a, b] = [new Store(memoryRecords(), memoryFiles(), { channel }), new Store(memoryRecords(), memoryFiles(), { channel })];
+  const locksA = new UsbLocks(a, () => 'Machine A', () => {});
+  const locksB = new UsbLocks(b, () => 'Machine B', () => {});
+  const mc = new MessageChannel();
+  const seen: UsbToWorker[] = [];
+  mc.port2.onmessage = (e: MessageEvent<UsbToWorker>) => seen.push(e.data); // a slow opener: no answer yet
+  const ports = new UsbPorts(mc.port1, locksA);
+  try {
+    const dev = { api: 'usb' as const, vendorId: 1, productId: 2, serialNumber: 'T346' };
+    await assert.rejects(ports.attach(0, dev, 't1', 50), (e) => msgOf(e)?.key === 'usb:usb-run-ports.noAnswer');
+    await until(() => seen.some((m) => m.type === 'usb-detach'), 'the detach of the attach given up on', 2000);
+    const detach = seen.find((m) => m.type === 'usb-detach')!;
+    assert.equal(ports.connectors[0]?.state, 'detaching', 'the connector is kept until the worker answers');
+    assert.equal(await locksB.take(usbLock(dev)), false, 'and so is the lock');
+    mc.port2.postMessage({ type: 'usb-state', connector: 0, state: 'detached', reason: 'page', req: 'req' in detach ? detach.req : undefined } satisfies UsbFromWorker);
+    await until(() => !ports.connectors[0], 'the connector freed');
+    assert.equal(await locksB.take(usbLock(dev)), true, 'the lock let go of once the worker let go of the device');
+    locksB.drop(usbLock(dev));
+  } finally {
+    ports.close();
+    locksA.close();
+    locksB.close();
+    a.close();
+    b.close();
+    mc.port2.close();
+  }
+});
+
 test("the ports: an attach the worker refused without the problems' words says so under the attach's headline (#164)", async () => {
   const channel = `waarm64-usb-test-refused-${process.pid}`;
   const store = new Store(memoryRecords(), memoryFiles(), { channel });

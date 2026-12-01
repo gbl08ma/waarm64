@@ -62,6 +62,11 @@ export interface UsbDevice {
   clearHalt?(ep: number): void;
   /** Unplugged: no `done` after this; release what the device holds. */
   detach(): void;
+  /**
+   * After `detach`, a host device's release and close, still running: the glue answers the page's detach once they ended
+   * (the page then lets go of the device's lock, and another tab may open it).
+   */
+  readonly closing?: Promise<void>;
   /** What of the host's device the guest doesn't get (an interface WebUSB refuses or the host holds, a HID collection WebHID hides): `usb-state`'s `problems`. */
   readonly problems?: UsbProblem[];
 }
