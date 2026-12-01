@@ -3,6 +3,7 @@
 // HELLO says CAP.CONSOLE; then the terminal fits its view, the page says its columns and rows (CONSOLE), and says them
 // again when the window's size changes; when the agent's connection ends, it keeps the size last said (the guest's tty
 // keeps it: it no longer fits, but shows what the guest was told), and so for an agent without it that comes next.
+// A refit waits while a cursor position report's exchange is open (a program's restore of the row it was told).
 // ~30 s.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -152,6 +153,48 @@ test("the serial terminal: 80×25 without an agent that sets the guest's size; w
   await until(() => consoles(page), (c) => c.length > 0, 'CONSOLE at the HELLO, hidden');
   await page.waitForTimeout(500);
   assert.ok((await consoles(page)).every(([c, r]) => c === cols2 && r === rows2), `the hidden terminal says the size kept: ${JSON.stringify(await consoles(page))}`);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("a cursor position report's row is still the cursor's when the program uses it: a refit (an agent's HELLO) waits until the report's exchange is over (systemd 257's size probe, #153)", { skip, timeout: 120_000 }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`${base}/web/app/?autostart=1&${PAGE_QUERY}machine=buildroot&view=terminal&agentstub`);
+  await page.waitForFunction(() => document.body.dataset.state === 'running' && /# $/.test(`${document.querySelector('.xterm-rows')?.textContent?.trimEnd()} `), null, { timeout: 60_000, polling: 200 });
+  await stub(page);
+  await openPort(page);
+  // A full screen and more (the scrollback a taller terminal pulls back into view).
+  await page.locator('.xterm').click();
+  await page.keyboard.type('i=0; while [ $i -lt 60 ]; do echo "old line $i of the boot"; i=$((i+1)); done\n', { delay: 5 });
+  await page.waitForFunction(() => /old line 59 of the boot/.test(document.querySelector('.xterm-rows')?.textContent ?? ''), null, { timeout: 10_000, polling: 100 });
+  assert.deepEqual(await shown(page), { rows: 25, size: '80x25', fit: false });
+  // The agent says HELLO the moment the terminal reports its cursor's position: the terminal is to fit a taller view
+  // while the program that asked (as systemd's executor does before a getty) has yet to move the cursor back.
+  await page.evaluate((b) => {
+    const w = window as unknown as { __agentStub: MessagePort; __stubConn: number };
+    const post = MessagePort.prototype.postMessage;
+    let said = false;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<typeof post>) {
+      post.apply(this, args);
+      const msg: unknown = args[0];
+      if (!said && typeof msg === 'string' && /\x1b\[\d+;\d+R/.test(msg)) {
+        said = true;
+        post.call(w.__agentStub, { type: 'data', bytes: new Uint8Array(b), conn: w.__stubConn });
+      }
+    } as typeof post;
+  }, [...encodeFrame(FRAME.HELLO, encodeHello({ version: 1, caps: CAP.TIME | CAP.CONSOLE }))]);
+  // The program: asks where the cursor is, takes a moment (its read of the report, a loaded guest), moves it back there
+  // and writes MARK (`\101`: its echo isn't the mark).
+  await page.keyboard.type(`stty -icanon -echo; printf '\\033[6n'; IFS='[;' read -r -d R _ row col; sleep 0.5; printf '\\033[%s;1HM\\101RK\\n' "$row"; stty icanon echo\n`, { delay: 5 });
+  await until(() => shown(page), (s) => s.fit && s.rows > 25, 'the terminal fitted after the HELLO');
+  await page.waitForFunction(() => /MARK/.test(document.querySelector('.xterm-rows')?.textContent ?? ''), null, { timeout: 10_000, polling: 100 })
+    .catch(async (e) => assert.fail(`${e}; the terminal shows: ${await page.evaluate(() => document.querySelector('.xterm-rows')?.textContent)}`));
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.xterm-rows > div')].map((d) => d.textContent!.replace(/\s+$/, '')));
+  const mark = rows.findIndex((r) => r.includes('MARK'));
+  assert.equal(rows[mark], 'MARK', `the program's line where the cursor was, not over an older one: ${JSON.stringify(rows.slice(Math.max(0, mark - 3), mark + 3))}`);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

@@ -21,6 +21,18 @@ const MIN_COLS = 20;
 const MIN_ROWS = 5;
 /** A size is told once the box has kept it this long (a window dragged makes many). */
 const SETTLE_MS = 150;
+/**
+ * How long after the terminal reports its cursor's position (`CSI 6n`'s answer) a new size waits. A program that asked
+ * moves the cursor back to the row it was told, an absolute row a size taken in between would make another line's
+ * (a taller terminal brings scrollback into view): systemd 257's executor measures a tty that way before a getty
+ * starts, and its restore lands within its 333 ms timeout, so a serial login drawn over the boot's lines when an
+ * agent's HELLO fitted the terminal in between (#153; systemd's main saves and restores the cursor in one write since
+ * ff99fc6112f2, upstream: #348). A second covers that and a loaded guest's round trip.
+ */
+const REPORT_HOLD_MS = 1000;
+/** xterm.js's cursor position report (DSR 6's, `CSI r ; c R`; DECXCPR's has a `?`). */
+// eslint-disable-next-line no-control-regex -- the report is an escape sequence
+const CURSOR_REPORT = /\x1b\[\??\d+;\d+R/;
 
 /** The log kept: past twice this, its older half goes (the terminal's scrollback is shorter). */
 const LOG_MAX = 1 << 20;
@@ -53,6 +65,10 @@ export class SerialTerminal {
   #settle?: ReturnType<typeof setTimeout>;
   /** The size last told this run (the guest's tty keeps it). */
   #said?: { cols: number; rows: number };
+  /** When the terminal last reported its cursor's position (`REPORT_HOLD_MS`), and the size waiting for it to pass. */
+  #reported = -Infinity;
+  #held?: ReturnType<typeof setTimeout>;
+  #wanted?: { cols: number; rows: number };
   /** The on-screen keyboard is shown: the device's own (a phone's, a tablet's) stays closed (`ownKeyboard`). */
   #own = false;
 
@@ -79,7 +95,9 @@ export class SerialTerminal {
       keys.typed.emit(e.code);
     });
     this.term.onData((d) => {
-      if (!this.#replaying) send(d);
+      if (this.#replaying) return;
+      if (CURSOR_REPORT.test(d)) this.#reported = performance.now();
+      send(d);
     });
   }
 
@@ -98,7 +116,7 @@ export class SerialTerminal {
     }
     if (!tell) {
       const { cols, rows } = this.#said ?? { cols: COLS, rows: ROWS };
-      if (this.term.cols !== cols || this.term.rows !== rows) this.term.resize(cols, rows);
+      this.#resize(cols, rows);
       return;
     }
     this.#refit();
@@ -108,6 +126,10 @@ export class SerialTerminal {
   /** The run's end: no guest has been told a size, so the terminal is 80×25 again (the firmware's, the boot's). */
   unfit() {
     this.#said = undefined;
+    // A new guest: no report of the last one's is waiting, and the firmware draws for 80×25 from its first byte.
+    this.#reported = -Infinity;
+    clearTimeout(this.#held);
+    this.#held = undefined;
     this.follow(undefined);
   }
 
@@ -130,6 +152,23 @@ export class SerialTerminal {
     const { both, stacked } = this.#layout();
     const cols = both ? COLS : Math.max(MIN_COLS, d.cols);
     const rows = both && stacked ? ROWS : Math.max(MIN_ROWS, d.rows);
+    this.#resize(cols, rows);
+  }
+
+  /** Takes a size, once a cursor position report's exchange is over (`REPORT_HOLD_MS`); the last one asked meanwhile. */
+  #resize(cols: number, rows: number) {
+    this.#wanted = { cols, rows };
+    if (this.#held !== undefined) return;
+    const wait = this.#reported + REPORT_HOLD_MS - performance.now();
+    if (wait > 0) {
+      this.#held = setTimeout(() => {
+        this.#held = undefined;
+        const w = this.#wanted;
+        if (w) this.#resize(w.cols, w.rows);
+      }, wait);
+      return;
+    }
+    this.#wanted = undefined;
     if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
   }
 
