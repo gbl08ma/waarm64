@@ -228,6 +228,43 @@ test('?gpu=vkgputime times a submit\'s passes on the GPU with timestamp queries,
   assert.equal(descs[0].timestampWrites, undefined);
 });
 
+// FIX loop 78 (#108, #351): on macOS 26 Apple's driver loses the device where a compute pass whose only timestamp is its
+// end write follows a compute pass without timestamps (an out-of-pass timestamp after a dispatch). The write is a
+// render pass's end, one 1x1 target for them all.
+test('a timestamp outside a render pass is the end write of a render pass that only clears, never a compute pass', async () => {
+  const passes: (GPURenderPassDescriptor | string)[] = [];
+  let textures = 0;
+  const set = {};
+  const device = {
+    addEventListener() {},
+    createTexture: (d: GPUTextureDescriptor) => { textures++; assert.deepEqual([d.size, d.format], [[1, 1], 'rgba8unorm']); return { createView: () => ({}) }; },
+    createCommandEncoder: () => ({
+      beginRenderPass: (d: GPURenderPassDescriptor) => { passes.push(d); return { end() {} }; },
+      beginComputePass: () => { passes.push('compute'); return { setPipeline() {}, dispatchWorkgroups() {}, end() {} }; },
+      finish: () => ({}),
+    }),
+    queue: { submit() {}, writeBuffer() {}, onSubmittedWorkDone: () => Promise.resolve() },
+  } as unknown as GPUDevice;
+  const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  const gpu = new VenusGpu(device, memory, () => {}, () => []);
+  (gpu as unknown as { objs: unknown[] }).objs[7] = set;
+  const wg = gpu.imports() as Record<string, (...a: number[]) => number | void>;
+  wg.gpu_encoder();
+  wg.gpu_timestamp(7, 3);
+  wg.gpu_timestamp(7, 4);
+  wg.gpu_submit(1);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(passes.length, 2);
+  for (const [i, p] of passes.entries()) {
+    assert.ok(typeof p !== 'string', 'a render pass');
+    assert.equal(p.timestampWrites?.querySet, set);
+    assert.deepEqual([p.timestampWrites?.beginningOfPassWriteIndex, p.timestampWrites?.endOfPassWriteIndex], [undefined, 3 + i]);
+    const [c] = [...p.colorAttachments];
+    assert.deepEqual([c?.loadOp, c?.storeOp], ['clear', 'discard']);
+  }
+  assert.equal(textures, 1, 'one target');
+});
+
 test('a storage texture a pass may write counts as written (VK3 L4c-F: presentation copies only written images)', async () => {
   // The review's "storage writes don't count as writes": a WSI image written by a compute shader wasn't marked.
   class Tex extends (globalThis as unknown as { GPUTexture: typeof FakeTexture }).GPUTexture { createView() { return {}; } }

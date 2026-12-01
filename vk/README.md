@@ -562,10 +562,11 @@ a guest through Mesa 26.3's Venus on: 26.2's leaves it out). Two memory types, e
   ended back for `vkGetQueryPoolResults`, which reports a query available once that submit completed (`VK_NOT_READY`
   before, `WAIT_BIT` too: the host can't wait for a completion; Venus's guest driver reads its feedback buffers, which
   the copies fill, instead). **Timestamps** are the GPU's where the adapter has `timestamp-query` (VK4 T46; the device
-  asks for it), but on Apple's GPUs, where they are held (web/venus-host.ts: with them the M4 loses its device in about
-  every second run of dEQP's query cases, always at the first compute timestamp case after a long history; not yet named,
-  bench/vulkan/REPORT.md "FIX loop 77"; [#108](https://github.com/gbl08ma/waarm64/issues/108)): outside a render pass the end write of a compute pass of one invocation that does nothing (Metal writes none
-  for an empty pass) into the device's timestamp set; inside one the
+  asks for it): outside a render pass the end write of a render pass that only clears a 1x1 texture (Metal writes none
+  for an empty compute pass, and on macOS 26 Apple's driver fails the command buffer, a lost device, where a compute pass
+  whose only write is its end's follows one without timestamps: the M4 lost it in 5 of 10 runs of dEQP's timestamp
+  cases, 0 of 10 with the render pass; bench/vulkan/REPORT.md "FIX loop 78",
+  [#351](https://github.com/gbl08ma/waarm64/issues/351)) into the device's timestamp set; inside one the
   end of the WebGPU pass's part it is in (each part of a Vulkan pass whose commands write timestamps ends with a write:
   `begin_pass`), so every timestamp of a part reads its end, later than the commands before it, as Vulkan allows. A
   timestamp right after a render pass (no work between) reads that pass's end write, unless the worker runs the pass's

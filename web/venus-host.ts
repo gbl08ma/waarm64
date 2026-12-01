@@ -450,11 +450,6 @@ export class VenusRenderer {
       );
     const instance = await WebAssembly.instantiate(module, imports);
     if ((instance.exports as unknown as Exports).venus_arena_end() >>> 0 !== VENUS_ARENA) throw new Error(stale);
-    // VK4 T46: Vulkan's timestamps stay the CPU's on Apple's GPUs: with them on the GPU the M4 lost its WebGPU device
-    // ("Insufficient Memory") in about every second run of dEQP's query cases, always at the first compute timestamp
-    // case after ~500 others or more (FIX loop 77, Chrome 158), and never without
-    // (https://github.com/gbl08ma/waarm64/issues/108).
-    const apple = caps?.adapterInfo?.vendor.toLowerCase() === 'apple' ? ['timestamp-query'] : [];
     self = new VenusRenderer(
       instance,
       memory,
@@ -463,7 +458,7 @@ export class VenusRenderer {
       device,
       caps,
       poll,
-      [...(options.heldFormats ? HELD_FEATURES : []), ...apple, ...(options.hold ?? [])],
+      [...(options.heldFormats ? HELD_FEATURES : []), ...(options.hold ?? [])],
       options.ycbcr ?? true,
       options.l9,
       options.subgroupAnchor,

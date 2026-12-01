@@ -275,6 +275,8 @@ export class VenusGpu {
   )[] = [];
   private readonly scratches = new Map<number, { buffer: GPUBuffer; at: number }>();
   private dummyStorage: GPUBuffer | undefined;
+  /** The render target of `timestamp`'s passes. */
+  private tsTarget: GPUTexture | undefined;
   private dummyWrite: GPUBuffer | undefined;
   /** Textures of packed formats (wg_format.c `WG_FMT_PACKED`): each of R, G, B, A's shift and bits, then a texel's
    * bytes in buffers. */
@@ -4594,22 +4596,20 @@ fn conv(v: u32, sk: u32, sn: u32, dk: u32, dn: u32) -> u32 {
   }
 
   /**
-   * A timestamp at this point of the encoder (wg_gpu.h `gpu_timestamp`): a compute pass's end write. The pass runs a
-   * dispatch of one invocation that does nothing: Metal writes no timestamps for an empty pass (0 came back on the M4,
-   * Chrome for Testing 157; a render pass's end, or a pass with a dispatch, writes them).
+   * A timestamp at this point of the encoder (wg_gpu.h `gpu_timestamp`): the end write of a render pass that only clears
+   * a 1x1 texture (Metal writes no timestamps for an empty compute pass: 0 came back on the M4, Chrome for Testing 157).
+   * Not a compute pass's: on macOS 26 Apple's driver fails a command buffer ("Insufficient Memory",
+   * kIOGPUCommandBufferCallbackErrorOutOfMemory) where a compute pass without timestamps is followed by one whose only
+   * write is its end's, which lost the M4's WebGPU device in 5 of 10 runs of dEQP's timestamp cases; this pass, 0 of 10
+   * (FIX loop 78, Chrome 158). Dawn works around it since 2026-11-02 (crbug.com/448394568), not yet in Chrome 158
+   * (https://github.com/gbl08ma/waarm64/issues/351).
    */
   private timestamp(set: GPUQuerySet, index: number) {
-    const d = this.device!;
-    let pipeline = this.metaComputes.get('timestamp');
-    if (!pipeline) {
-      const m = d.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' });
-      pipeline = d.createComputePipeline({ layout: 'auto', compute: { module: m, entryPoint: 'main' } });
-      this.metaComputes.set('timestamp', pipeline);
-    }
-    const pass = this.enc!.beginComputePass({ timestampWrites: { querySet: set, endOfPassWriteIndex: index } });
-    pass.setPipeline(pipeline);
-    pass.dispatchWorkgroups(1);
-    pass.end();
+    this.tsTarget ??= this.device!.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: RENDER_ATTACHMENT });
+    this.enc!.beginRenderPass({
+      colorAttachments: [{ view: this.tsTarget.createView(), loadOp: 'clear', storeOp: 'discard' }],
+      timestampWrites: { querySet: set, endOfPassWriteIndex: index },
+    }).end();
   }
 
   /**

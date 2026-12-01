@@ -771,6 +771,39 @@ repeatedly: every Venus window is likely black there (vkcube on the desktop wasn
 creating FBO texture! Disabling advanced rendering" (L7's held-back float formats) and "Imported object requires 16384
 bytes, larger than the provided size 8192" once a run, as on the M4.
 
+## FIX loop 78: the M4's lost device with GPU timestamps — Apple's macOS 26 driver; the out-of-pass write a render pass's
+
+2026-12-01, the M4 (macOS 26.6.2, Metal, Chrome for Testing 158.0.8127.88), `bench/gpu/sway-mac.sh` with
+`SCRIPT=deqp-run.ts VIRGL_GPU=virgl,vulkan STRIDE=1 CASES=results/fix78/cases-P.txt` (T46's 1,013 cases through
+`pipeline.monolithic`, sorted: `fragment_operations`, `glsl`, `multiview`, the timestamp cases; ~90 s a run that keeps
+its device, ~7 min one that loses it), web/venus-host.ts's Apple hold taken out. JSON in `results/fix78/`
+(`m4-ab<n>-<arm>.json`, `m4-t1-R.json`, `m4-ooprobe.json`).
+
+**The cause** is Apple's: on macOS 26 a Metal command buffer fails ("Insufficient Memory",
+`kIOGPUCommandBufferCallbackErrorOutOfMemory`) where a compute encoder with no counter samples is followed by one that
+samples only at its end. `gpu_timestamp` outside a render pass was such a pass (a dispatch, end write only), after
+`basic_compute`'s dispatch. Dawn works around it since 2026-11-02 (crbug.com/448394568, dawn 7d52a0285f: a blit
+encoder between them); Chrome 158's Dawn (`dawn_revision` 6e24542436) is older. Filed as
+[#351](https://github.com/gbl08ma/waarm64/issues/351) (`upstream`).
+
+**The smallest reproduction** (`results/fix78/ooprobe.mjs`, plain WebGPU on a localhost page, no emulator; 200 submits of
+32 pairs): an unsampled dispatch pass then a dispatch pass with only an end write, lost at the first submit; with a
+beginning write too, with the end write an empty render pass's, or without the unsampled pass before it, 200 of 200
+submits. (In dEQP only about every second run: the driver's merging of adjacent compute encoders, which Dawn's commit
+suspects, is not certain to happen; loop 77's "long history" was a position in the list, not a cause.)
+
+**The A/B** (alternated, one session): H, the compute pass (the code before); R, the end write of a render pass that
+only clears a 1x1 texture (Metal writes none for an empty compute pass, T46).
+
+| Arm | Runs | Lost | dEQP |
+|---|---|---|---|
+| H | 10 | 5 (runs 1, 7, 11, 13, 19; each at `basic_compute_tests.all_commands_stage_out_of_render_pass`) | the kept ones 983 pass, 30 not supported |
+| R | 10 + 1 | 0 | 983 pass, 30 not supported, each run |
+
+5 of 10 against 0 of 10: p = 0.016 (Fisher, one-sided). Apple's GPUs now take the GPU's timestamps (the hold is gone).
+Steps 1 and 3 of loop 77's next steps (a captured submit's replay, another macOS or Chrome) weren't needed: the
+reproduction places it.
+
 ## FIX loop 77: the M4's lost device with GPU timestamps — reproduced, not named; occlusion counts past 4,096 fixed
 
 2026-12-01, the M4 (Metal, Chrome for Testing 158.0.8127.88, `bench/gpu/sway-mac.sh` with `SCRIPT=deqp-run.ts`,
