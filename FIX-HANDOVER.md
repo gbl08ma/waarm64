@@ -73,7 +73,7 @@ quoted exactly).
 Loops 1-70 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332, #273, #154, #268, #337, #338, #299, #339, #145, #146, #147, #150, #164, #41, #342, #343, #344, #345, #346, #333, #153;
 loops 8, 11, 14, 16-23, 25, 26, 28-33, 36, 37, 39, 41, 45-49, 51, 52, 55, 56, 57, 59, 60, 61, 62, 63, 64, 67, 68 and 69 fixed review findings): each loop's commit and its issue's comment hold the detail. Review
 branches with rows left below (deleted when their rows are done):
-`review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`, `review/intro-close-errors`, `review/crash-videodelay-spin`, `review/usb-lock-flush-spin`, `review/usb-locks-suspend-clock`, `review/usbworker-locks-x11`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
+`review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`, `review/intro-close-errors`, `review/crash-videodelay-spin`, `review/usb-lock-flush-spin`, `review/usb-locks-suspend-clock`, `review/usbworker-locks-x11`, `review/usbclose-x11-chromium`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
 ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 73. Next: loop 71, row 1.
 
 ## The queue (the first is next)
@@ -86,45 +86,50 @@ area so that rows of one area share a CI topic script and can share a push tier.
 
 **Bugs, Medium**: none queued.
 
+**Bugs, Low: the tests**
+1. `review/usbclose-x11-chromium` findings 4, 5 and 6 (the X11 stale-lock test's displays overlapping other processes' under a process per test; a server killed by something else leaving its lock and socket; `tools/chromium.ts`'s exit hook able to stop Playwright's).
+
 **Bugs, Low: the CPU and platform** (ci-jit.sh where the JIT is touched)
-1. `review/names-jithost-suspend` findings 8, 9 and 10 (jit-host: an idle machine's modules never pruned, `gone` moving backwards on modules out of order, local compiles counted in `worker_installs`).
-2. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
-3. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
-4. #201 a guest suspend aborted after the devices' suspend.
+2. `review/names-jithost-suspend` findings 8, 9 and 10 (jit-host: an idle machine's modules never pruned, `gone` moving backwards on modules out of order, local compiles counted in `worker_installs`).
+3. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
+4. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
+5. #201 a guest suspend aborted after the devices' suspend.
 
 **Bugs, Low: devices, firmware, USB, clipboard, shares**
-5. `review/usbworker-locks-x11` findings 5 and 6 (`Locks.take` taking a held lock as granted whatever its mode, so a folder served writable under a shared lock; folders' `take` re-check matching by folder id, not run).
-6. `review/intro-close-errors` finding 5 (Add a USB device: a saved device whose attach failed, two headlines, and picking it again closing the dialog without attaching).
-7. `review/console-renew-save-mic` finding 3 (the live microphone handing the guest audio from the pause).
-8. `review/device-errors-suspend-start` finding 5 (the doorbell's served word using -1 as its failure marker).
-9. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
-10. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
-11. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
+6. `review/usbclose-x11-chromium` findings 1, 2, 3 and 7 (the device worker answering `closed` at `CLOSE_MS` before its USB close (`DETACH_WAIT`) ends, the lock let go while it holds the device; an old session's release or close reaching a re-opened device after `deviceTurns`' 3 s; a device unplugged while opening taken as a quiet attach; `UsbLocks.take` with a claim looping without Web Locks).
+7. #181 UEFI serial's keys (EDK2's terminal driver, the PL011's buffer, GRUB's timeout, the variable store; not #153's cause).
+8. `review/usbworker-locks-x11` findings 5 and 6 (`Locks.take` taking a held lock as granted whatever its mode, so a folder served writable under a shared lock; folders' `take` re-check matching by folder id, not run).
+9. `review/intro-close-errors` finding 5 (Add a USB device: a saved device whose attach failed, two headlines, and picking it again closing the dialog without attaching).
+10. `review/console-renew-save-mic` finding 3 (the live microphone handing the guest audio from the pause).
+11. `review/device-errors-suspend-start` finding 5 (the doorbell's served word using -1 as its failure marker).
+12. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
+13. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
+14. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
 
 **Bugs, Low: machines and disks** (ci-machines.sh)
-12. The agent's build differing from `images/SHA256SUMS` in `ci.sh` since loop 62 (a change to `agent/src/x11_test.rs` only): find why a test-only source moves the guest's binary, and record the hash or make the build not depend on it.
-13. `review/usb-lock-flush-spin` finding 6 (Suspend and open for a machine deleted meanwhile: the suspended machine shown off, its Resume lost; `saveSettings`' blind `off`).
-14. `review/apk-renew-save-ram` findings 2, 3 and 4 (the Alpine package store: an unresolvable pin leaving a new dated snapshot, an interrupted snapshot's `.tmp` directory read as stored, a package the ISO has fetched from the mirror) and 5 (a record holding one overlay's owed renewal: a second template restore overwriting the first's).
-15. #32 overlays identifying their base by path and size only.
-16. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
-17. #178 growing a disk's leftovers.
-18. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
-19. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
+15. The agent's build differing from `images/SHA256SUMS` in `ci.sh` since loop 62 (a change to `agent/src/x11_test.rs` only): find why a test-only source moves the guest's binary, and record the hash or make the build not depend on it.
+16. `review/usb-lock-flush-spin` finding 6 (Suspend and open for a machine deleted meanwhile: the suspended machine shown off, its Resume lost; `saveSettings`' blind `off`).
+17. `review/apk-renew-save-ram` findings 2, 3 and 4 (the Alpine package store: an unresolvable pin leaving a new dated snapshot, an interrupted snapshot's `.tmp` directory read as stored, a package the ISO has fetched from the mirror) and 5 (a record holding one overlay's owed renewal: a second template restore overwriting the first's).
+18. #32 overlays identifying their base by path and size only.
+19. #173 several file disks re-granted one prompt each, with #176 `?display=simple`'s orphaned snapshots.
+20. #178 growing a disk's leftovers.
+21. #189, #190 the disk surface: a ramdisk in another tab, a URL disk's stale validator.
+22. #159 the Alpine demo's command-not-found hook (an image change: rebuild, no deploy).
 
 **Bugs, Low: the network** (ci-net.sh)
-20. `review/usb-locks-suspend-clock` finding 6 (the names agent asking a due proof only once the wall clock reached it, so a lagging wall clock delays an ask by its pass timer's 30 s or more).
-21. `review/sound-renew-overlay-asks` findings 6 and 7 (a first lookup's queued share rounds sent after its reply or end; a sync run whose `get` answers were dropped for room counted good).
-22. #336 a names test failing on seed 13, with `review/names-pause-suspend` findings N3-N8 (names past the store's bound never resolving for the own guest, forged share replies, a failed run sending `have`, call backs outliving `gone`, a refused sync left unanswered, `stop()` keeping `synced`, `seal_bare`'s heads).
-23. #218 `isPrivateRoom` on a public ID shaped like a private one.
-24. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
-25. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
+23. `review/usb-locks-suspend-clock` finding 6 (the names agent asking a due proof only once the wall clock reached it, so a lagging wall clock delays an ask by its pass timer's 30 s or more).
+24. `review/sound-renew-overlay-asks` findings 6 and 7 (a first lookup's queued share rounds sent after its reply or end; a sync run whose `get` answers were dropped for room counted good).
+25. #336 a names test failing on seed 13, with `review/names-pause-suspend` findings N3-N8 (names past the store's bound never resolving for the own guest, forged share replies, a failed run sending `have`, call backs outliving `gone`, a refused sync left unanswered, `stop()` keeping `synced`, `seal_bare`'s heads).
+26. #218 `isPrivateRoom` on a public ID shaped like a private one.
+27. #225 with #235: several adapters' routes (IPv6 overlap, gone adapters' routes, two default routes).
+28. #239, #240, #241, #243 Tailscale's subnet routes, IPv6-only tailnet, IPv6 extension headers, exit-node DNS.
 
 **Bugs, Low: the page and graphics**
-26. `review/crash-videodelay-spin` findings 4 and 5, with `review/usb-lock-flush-spin` findings 3, 4 and 5 (`webCodecsDecoder` keeping an array per decoded frame for its life; `delayedDecoder` dropping the pictures before an error; a codec's later errors unreported after one picture's write threw; `delayedDecoder` passing an error ahead of held pictures, and long delays giving up every picture; `chromium-flicker.ts`'s untimed frame sorted first, warm-up frames leaking in, the page probe silent at another width).
-27. `review/intro-close-errors` findings 4, 6 and 7 (the introduction: `reboot` said powered off, the tour swallowing the first key or leaving a multibyte key's tail, IntroPath's button changing both label and `aria-pressed`).
-28. #340 errors still shown with a cause as their headline after #164's audit (untriaged; its list of places).
-29. #200 Back from a connection's page.
-30. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
+29. `review/crash-videodelay-spin` findings 4 and 5, with `review/usb-lock-flush-spin` findings 3, 4 and 5 (`webCodecsDecoder` keeping an array per decoded frame for its life; `delayedDecoder` dropping the pictures before an error; a codec's later errors unreported after one picture's write threw; `delayedDecoder` passing an error ahead of held pictures, and long delays giving up every picture; `chromium-flicker.ts`'s untimed frame sorted first, warm-up frames leaking in, the page probe silent at another width).
+30. `review/intro-close-errors` findings 4, 6 and 7 (the introduction: `reboot` said powered off, the tour swallowing the first key or leaving a multibyte key's tail, IntroPath's button changing both label and `aria-pressed`).
+31. #340 errors still shown with a cause as their headline after #164's audit (untriaged; its list of places).
+32. #200 Back from a connection's page.
+33. #39 llvmpipe compositors' stale frames; #61 H.264 from a non-IDR picture; #64 mpv's paused frames (ci-graphics.sh).
 
 **Not queued** (the kickoff's scope): the `vulkan` issues (VK4), `needs-human` and `upstream` ones (#35, #40, #42,
-#45, #47, #50, #172, #234, #303–#313, #321, #322, #341, #347), the cloud-only #36 and #280, Firefox's #168, and #320 (test-only machines: its follow-up is on the issue, for triage).
+#45, #47, #50, #172, #234, #303–#313, #321, #322, #341, #347, #348), the cloud-only #36 and #280, Firefox's #168, and #320 (test-only machines: its follow-up is on the issue, for triage).
