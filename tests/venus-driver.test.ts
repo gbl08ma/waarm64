@@ -250,6 +250,9 @@ for (const [scenario, what, want] of [
   ['clearQuery', 'occlusion queries count draws, not vkCmdClearAttachments', { topLeft: red, bottomLeft: red }],
   // VK4 T46: queries cut by many clears, past slot 4,096, and timestamps on the GPU, copied with their availability.
   ['manyQueries', 'occlusion queries cut by 4,200 clears (past the set\'s 4,096 slots) and past index 4,096 count, and timestamps come from the GPU', { topLeft: red, bottomLeft: red }],
+  // The review of loops 76-78 (finding 1): the occlusion set's cut keeps a DONT_CARE depth attachment for the pass's
+  // next part (the band behind the quad stays behind it).
+  ['queryCutDepth', 'a pass cut by its occlusion queries keeps the depth a later draw is tested against', { topLeft: red, bottomLeft: green, topRight: yellow, bottomRight: red }],
   // L6c (the review of L5-L6a: finding 7): a draw split by face only where its faces' stencil state conflicts.
   ['facesUnused', 'faces whose stencil references differ but go unused draw once', { topLeft: red, bottomLeft: green, topRight: blue, bottomRight: blue }],
   ['facesSplit', 'faces whose stencil references both compare draw as two, front faces passing', { topLeft: red, bottomLeft: green, topRight: blue, bottomRight: blue }],
@@ -309,6 +312,11 @@ for (const [scenario, what, want] of [
       const [clear, both, quad] = r.query as number[];
       assert.ok(quad > 0, `the quad's query: ${quad}`);
       assert.deepEqual([clear, both], [0, quad], 'a clear alone, and clears around the quad');
+    }
+    if (scenario === 'queryCutDepth') {
+      const [clears, band] = r.query as number[];
+      // The band's top three quarters (48 rows) less the quad's left half: 32 × 48 samples.
+      assert.deepEqual([clears, band], [0, 32 * 48], 'clears count nothing, and the band only where the quad isn\'t');
     }
     if (scenario === 'manyQueries') {
       const { wide, narrow } = r.query as { wide: string[]; narrow: number[] };

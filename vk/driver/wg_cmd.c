@@ -3708,9 +3708,11 @@ end_pass(struct replay *r)
    r->ts_part = UINT32_MAX;
 }
 
-/* Whether the render pass starting at `p` begins occlusion queries; `*timestamps`: it writes timestamps. */
+/* Whether the render pass starting at `p` begins occlusion queries; `*timestamps`: it writes timestamps; `*slots` adds
+ * the most slots of the device's occlusion set they can take without the cuts that keep (its query begins and its
+ * clears, each of which can carry a query on: `query_count`). */
 static bool
-pass_queries(const uint8_t *p, const uint8_t *end, bool *stop, bool *timestamps)
+pass_queries(const uint8_t *p, const uint8_t *end, bool *stop, bool *timestamps, uint32_t *slots)
 {
    bool any = false;
    while (p < end) {
@@ -3723,11 +3725,15 @@ pass_queries(const uint8_t *p, const uint8_t *end, bool *stop, bool *timestamps)
       }
       if (h->op == OP_QUERY) {
          const struct op_query *q = d;
-         any |= q->kind == 2 && q->pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION;
+         const bool occlusion = q->kind == 2 && q->pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION;
+         any |= occlusion;
+         *slots += occlusion;
          *timestamps |= q->kind == 1 && q->pool->buf;
+      } else if (h->op == OP_CLEAR_RECTS) {
+         ++*slots;
       } else if (h->op == OP_EXEC) {
          const struct wg_cmd_buffer *sec = *(struct wg_cmd_buffer *const *)d;
-         any |= pass_queries(sec->cmds.data, (const uint8_t *)sec->cmds.data + sec->cmds.size, stop, timestamps);
+         any |= pass_queries(sec->cmds.data, (const uint8_t *)sec->cmds.data + sec->cmds.size, stop, timestamps, slots);
          if (*stop)
             return any;
       }
@@ -3740,7 +3746,8 @@ static void begin_pass(struct replay *r, uint32_t keep);
 /* An occlusion query of `pool` begins counting (`add`: a part of it, added to what it counted before) in the next
  * slot of the device's set (in a render pass, no query counting). Past the set's 4,096 slots the WebGPU pass is cut
  * there: what its slots counted resolved into their pools (`resolve_queries`), and the rest of the pass counts from
- * slot 0 again, a query cut there carried on as an add (#108: it was reported as passing). */
+ * slot 0 again, a query cut there carried on as an add (#108: it was reported as passing). A pass that can get here
+ * began storing every attachment (OP_PASS's `qcut`), so the part after the cut loads what the part before drew. */
 static void
 query_count(struct replay *r, struct wg_query_pool *pool, uint32_t index, bool add)
 {
@@ -5829,8 +5836,9 @@ replay(struct replay *r, struct wg_cmd_buffer *cmd)
          /* Whether it counts occlusion queries (the device's set: WebGPU's pass takes one, at its start; a layered
           * pass's layers past the first count their draws too) and writes timestamps (each part's end write). */
          bool stop = false, timestamps = false;
+         uint32_t slots = r->qouter ? 1 : 0;
          const bool draws = !r->layered || !r->view_order;
-         const bool qpass = pass_queries(p, end, &stop, &timestamps) || r->qouter;
+         const bool qpass = pass_queries(p, end, &stop, &timestamps, &slots) || r->qouter;
          util_dynarray_clear(&r->dp_places);
          r->dp_next = 0;
          const struct wg_program *prog = r->program[0];
@@ -5852,10 +5860,15 @@ replay(struct replay *r, struct wg_cmd_buffer *cmd)
                    pass_has_barrier(p, end);
          const bool reads = pass_reads_dst(p, end) || pass_vs_stores(p, end, true) ||
                             pass_byte_count_cut(p, end, true, &(bool){ false });
+         /* Each cut of the pass (those above, and the occlusion set's running out: `query_count`) ends a WebGPU pass
+          * that the next part loads, so a pass that may be cut stores every attachment (DONT_CARE's discard would lose
+          * what the next part goes on from). The set's cut is predicted by the most slots the pass can take: past the
+          * cuts above (which keep anyway), its query begins, its clears and a query begun outside it. */
+         const bool qcut = qpass && slots > WG_QUERY_SET_MAX;
          r->xfb_counted = false;
          r->ts_tail = false;
          if (r->qpass || r->ts_pass || r->ts_before || r->atts.count || r->cuts || reads)
-            begin_pass(r, r->atts.count || r->cuts || reads ? 1 : 0);
+            begin_pass(r, r->atts.count || r->cuts || reads || qcut ? 1 : 0);
          else
             gpu_render_pass(json, strlen(json));
          r->pass = RENDER;

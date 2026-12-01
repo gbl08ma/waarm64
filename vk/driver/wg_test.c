@@ -2456,6 +2456,12 @@ wgt_xfb_done(void)
  *    timestamps before the pass, inside it and after it; copied to wgt_pass_query 64-bit with their availability, 16
  *    bytes apart (queries 1 and 2, 2 never begun: its value's bytes left 0xee; 4500 at 32, 4999 at 48, the timestamps
  *    at 64), and query 1 in 32 bits with its availability at 112.
+ * 9: the colour image loaded with a fresh D32 attachment cleared to 0 and stored DONT_CARE, drawn by the scene's
+ *    pipeline made for dynamic rendering with GREATER: wgt_run's quad (depth 0.5, the left half), an occlusion query
+ *    of a pool of two (0) around 4,100 vkCmdClearAttachments of the bottom right quarter (red), past the device set's
+ *    4,096 slots, then query 1 around the yellow band moved to depth 0.25 (behind the quad): the review of loops 76-78
+ *    (finding 1: the set's cut ended the WebGPU pass discarding the depth the band is tested against). Their 64-bit
+ *    values at wgt_pass_query.
  * All in one submit, the image then copied into wgt_pass_pixels (rows of 256 bytes); wgt_pass_done says when.
  */
 static struct {
@@ -2590,6 +2596,78 @@ wgt_pass(uint32_t scenario)
       CmdPushConstants(cmd, scene.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16, right);
       CmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
       CmdEndRendering(cmd);
+   } else if (scenario == 9) {
+      if (!scene.pipeline) {
+         snprintf(error, sizeof(error), "wgt_run first");
+         return 1;
+      }
+      static PFN_vkCmdBeginRendering CmdBeginRendering;
+      if (!CmdBeginRendering)
+         CmdBeginRendering = (PFN_vkCmdBeginRendering)GetDeviceProcAddr(dev, "vkCmdBeginRendering");
+      VkImage depth;
+      VkImageView dview;
+      if (image(VK_FORMAT_D32_SFLOAT, 64, 64, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
+                &depth, &dview))
+         return 1;
+      /* Reversed depth (GREATER, cleared to 0): a draw behind another is the one nearer 0. */
+      const VkFormat color = VK_FORMAT_R8G8B8A8_UNORM, df = VK_FORMAT_D32_SFLOAT;
+      const VkPipelineRenderingCreateInfo pr = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+                                                 .colorAttachmentCount = 1, .pColorAttachmentFormats = &color,
+                                                 .depthAttachmentFormat = df };
+      VkGraphicsPipelineCreateInfo gpi = scene.gpi;
+      gpi.pNext = &pr;
+      gpi.renderPass = VK_NULL_HANDLE;
+      gpi.pStages = scene.stages;
+      VkPipelineDepthStencilStateCreateInfo dss = *gpi.pDepthStencilState;
+      dss.depthCompareOp = VK_COMPARE_OP_GREATER;
+      gpi.pDepthStencilState = &dss;
+      VkPipeline gp;
+      CHECK(CreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpi, NULL, &gp));
+      VkQueryPool qp;
+      const VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                         .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 2 };
+      CHECK(CreateQueryPool(dev, &qi, NULL, &qp));
+      CmdResetQueryPool(cmd, qp, 0, 2);
+      const VkRenderingAttachmentInfo c = {
+         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = lo.view,
+         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+         .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+      const VkRenderingAttachmentInfo d = {
+         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dview,
+         .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+         .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, .clearValue = { .depthStencil = { 0.0f, 0 } } };
+      const VkRenderingInfo ri = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = full, .layerCount = 1,
+                                   .colorAttachmentCount = 1, .pColorAttachments = &c, .pDepthAttachment = &d };
+      CmdBeginRendering(cmd, &ri);
+      CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gp);
+      const VkViewport viewport = { 0, 0, 64, 64, 0, 1 };
+      CmdSetViewport(cmd, 0, 1, &viewport);
+      CmdSetScissor(cmd, 0, 1, &full);
+      const VkDeviceSize zero = 0;
+      CmdBindVertexBuffers(cmd, 0, 1, &scene.vertices, &zero);
+      CmdBindIndexBuffer(cmd, scene.indices, 0, VK_INDEX_TYPE_UINT16);
+      uint32_t offset = 0;
+      CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene.layout, 0, 1, &scene.set, 1, &offset);
+      const float right[4] = { 0.5f, 0, 0, 0 };
+      CmdPushConstants(cmd, scene.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16, right);
+      CmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
+      /* 4,101 slots: the device set's 4,096 run out among the clears, which cuts the WebGPU pass there. */
+      const VkClearAttachment ca = { VK_IMAGE_ASPECT_COLOR_BIT, 0, { .color = { .float32 = { 1, 0, 0, 1 } } } };
+      const VkClearRect rect = { { { 32, 48 }, { 32, 16 } }, 0, 1 };
+      CmdBeginQuery(cmd, qp, 0, 0);
+      for (int k = 0; k < 4100; k++)
+         CmdClearAttachments(cmd, 1, &ca, 1, &rect);
+      CmdEndQuery(cmd, qp, 0);
+      /* The yellow band behind the quad (depth 0.25 against its 0.5), after the cut. */
+      offset = 256;
+      CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene.layout, 0, 1, &scene.set, 1, &offset);
+      const float behind[4] = { 0, 0, -0.5f, 0 };
+      CmdPushConstants(cmd, scene.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16, behind);
+      CmdBeginQuery(cmd, qp, 1, 0);
+      CmdDraw(cmd, 6, 1, 4, 0);
+      CmdEndQuery(cmd, qp, 1);
+      CmdEndRendering(cmd);
+      CmdCopyQueryPoolResults(cmd, qp, 0, 2, lo.query, 0, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
    } else if (scenario == 4 || scenario == 5 || scenario == 8) {
       if (!scene.pipeline) {
          snprintf(error, sizeof(error), "wgt_run first");

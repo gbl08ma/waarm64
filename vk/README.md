@@ -555,7 +555,11 @@ a guest through Mesa 26.3's Venus on: 26.2's leaves it out). Two memory types, e
   buffer, each query's own count copied to its place (runs of consecutive slots to consecutive queries in one copy), and
   the later slots' counts added to their queries' by one dispatch a pool (`gpu_query_add`, in their order); at a count
   past the set's 4,096 slots the WebGPU pass is cut, what its slots counted resolved there the same way, and the rest
-  of the pass counts from slot 0 again (`query_count`; [#108](https://github.com/gbl08ma/waarm64/issues/108)). `vkCmdCopyQueryPoolResults` is one dispatch (VK4 T46,
+  of the pass counts from slot 0 again (`query_count`; [#108](https://github.com/gbl08ma/waarm64/issues/108)). Like the other cuts, that one is
+  predicted at the pass's start, so its first part stores every attachment (`begin_pass`'s `keep` 1) and a DONT_CARE
+  depth or multisampled attachment isn't discarded before the part that loads it: a pass whose query begins, clears and
+  query begun outside it add up past 4,096 (the most slots it can take without the other cuts, which keep anyway).
+  `vkCmdCopyQueryPoolResults` is one dispatch (VK4 T46,
   `gpu_copy_queries`): each query's values from its pool's buffer and its availability (the queue's order: what the
   replay has seen ended and not reset since, passed as bits) where Vulkan puts them, the bytes between results
   untouched and an unavailable query's values unwritten without `PARTIAL_BIT`; a submit reads the values its queries
