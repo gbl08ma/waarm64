@@ -1,8 +1,0 @@
-{
- "date": "2026-11-28",
- "note": "scripts/ci.sh under MemoryMax=11G at the loop's change (the shared dev server's review fixed), against loop 108's runs in bench/boot/results/perf108/ci.json (another session). peak = the scope cgroup memory.peak; jsStepS = the js tests step's start (72 s) to the next step's (717 s).",
- "runs": {
-  "after-110": { "wallS": 717, "jsStepS": 645, "peakMiB": 7596, "failedTests": 0, "tests": 2472, "passed": 2292, "jsDurationMs": 645675 }
- },
- "perf108": { "beforeWallS": [747, 738], "afterWallS": [706, 702, 697], "beforeJsStepS": [673, 666], "afterJsStepS": [633, 630, 625], "beforePeakMiB": [8856, 9075], "afterPeakMiB": [7712, 7638, 7564] }
-}
