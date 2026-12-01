@@ -388,6 +388,10 @@ impl Bus for Watch<'_> {
         self.atomic(c, va, len, access, kind)
     }
 
+    fn q_aligned(&mut self, c: &Cpu, va: u64, access: Access) -> Result<(), Fault> {
+        self.0.q_aligned(c, va, access)
+    }
+
     fn cas(&mut self, c: &Cpu, va: u64, size: u32, expected: u64, new: u64) -> Result<u64, Fault> {
         let p = self.atomic(c, va, size as u64, Access::Write, Kind::Rmw)?;
         // SAFETY: aligned RAM (host_aligned).

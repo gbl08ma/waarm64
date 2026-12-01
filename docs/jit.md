@@ -1334,7 +1334,8 @@ bytes emitted aren't browser memory:** every factor here is the renderer's, meas
   `(va >> 5) & 0x1fff80` (`TLB_ENTRIES`, 16,384, less one, shifted by 7) plus the array's `16 × (3·el + use)`: the six arrays are interleaved by
   index (`mmu::Tlb`), so every array's offset from the `Vcpu` stays under 0x800 and V8 folds it into
   the load (separate arrays at 0x30540 and up took a `mov`+`movk` for each tag and addend); with the
-  MMU off a bounds check against RAM, whose layout the block embeds.
+  MMU off a bounds check against RAM, whose layout the block embeds, and in a VM's vCPU (its memory Device there) an
+  alignment check beside it, whose misses, and `DC ZVA`, go to `jit_exec_mmu` ([cpu.md](cpu.md) "Alignment").
   Every addressing form of LDR/STR, LDP/STP/LDPSW/LDNP/STNP, LDR literal, PRFM, SIMD&FP single and
   pair, LD1/ST1 multiple and of one lane (a narrow load into the V register's lane, the others
   kept), LDTR/STTR (through EL0's TLB arrays). On a machine with spill memory, an entry for a page of spill

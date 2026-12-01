@@ -115,9 +115,10 @@ static int submit(struct disk *d, const char *name, int indirect) {
 // What every disk takes: its ID, reads and their failures. `seed` is what its first sectors hold.
 static void reads(struct disk *d, const char *p, u32 seed) {
   char name[48];
+  volatile char *vname = name; // byte stores: clang merges a literal's into a misaligned word (Device memory)
   const char *s;
   int k;
-#define NAME(x) (k = 0, ({ for (s = p; *s; s++) name[k++] = *s; for (s = x; *s; s++) name[k++] = *s; name[k] = 0; }), name)
+#define NAME(x) (k = 0, ({ for (s = p; *s; s++) vname[k++] = *s; for (s = x; *s; s++) vname[k++] = *s; vname[k] = 0; }), name)
 
   // GET_ID: 20 bytes (the serial, NUL-padded), the status after them.
   memset((void *)DATA, 0x55, 32);
@@ -239,9 +240,10 @@ static void reads(struct disk *d, const char *p, u32 seed) {
 // Writes and their failures on a writable disk; each failure checked to have left the disk as it was.
 static void writes(struct disk *d, const char *p) {
   char name[48];
+  volatile char *vname = name; // byte stores: clang merges a literal's into a misaligned word (Device memory)
   const char *s;
   int k;
-#define NAME(x) (k = 0, ({ for (s = p; *s; s++) name[k++] = *s; for (s = x; *s; s++) name[k++] = *s; name[k] = 0; }), name)
+#define NAME(x) (k = 0, ({ for (s = p; *s; s++) vname[k++] = *s; for (s = x; *s; s++) vname[k++] = *s; vname[k] = 0; }), name)
   u64 last = d->sectors - 1;
 
   fill(DATA, 1024, 5, 0);
@@ -312,9 +314,10 @@ static void writes(struct disk *d, const char *p) {
 // DISCARD and WRITE_ZEROES (one segment each: max_discard_seg and max_write_zeroes_seg are 1).
 static void unmaps(struct disk *d, const char *p) {
   char name[48];
+  volatile char *vname = name; // byte stores: clang merges a literal's into a misaligned word (Device memory)
   const char *s;
   int k;
-#define NAME(x) (k = 0, ({ for (s = p; *s; s++) name[k++] = *s; for (s = x; *s; s++) name[k++] = *s; name[k] = 0; }), name)
+#define NAME(x) (k = 0, ({ for (s = p; *s; s++) vname[k++] = *s; for (s = x; *s; s++) vname[k++] = *s; vname[k] = 0; }), name)
   u64 n = d->sectors;
 #define UNMAP(type, len) (nchain = 0, header(type, 0), RD(HDR, 16), RD(SEG, len), WR(STATUS_AT, 1), status_at = STATUS_AT)
 

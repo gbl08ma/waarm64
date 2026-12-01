@@ -222,7 +222,10 @@ match it step for step.
   returns take the Illegal Execution State exception).
 - EL0 → EL1 traps: `SCTLR_EL1` UCT/UMA/DZE/UCI/nTWI/nTWE, `CPACR_EL1.FPEN` (which also covers
   FP/SIMD loads and stores and FPCR/FPSR accesses). Trapped FP and WFx ISS use CV = 1, COND = AL,
-  as QEMU does.
+  as QEMU does. A reserved SIMD&FP encoding is UNDEFINED ahead of the FPEN trap, as on the M4 and in QEMU: the
+  handlers that check their own fields (scalar FP, the moves, AdvSIMD's) are run on a copy of the state when FPEN
+  traps, and the trap is taken only if the copy didn't find the word reserved (`interp::reserved_first`, cold;
+  `tests/baremetal/fpundef.c`). The JIT inlines no reserved word, so its helper decides.
 - **HVC at EL1 is a PSCI call** ([platform.md](platform.md)); `SMC`, `HLT`, `DCPS1-3`, `DRPS` are
   UNDEFINED (no EL3, no halting debug); `ERET` is UNDEFINED at EL0.
 - **Alignment:** `SCTLR_EL1.A` alignment faults; SP alignment faults (`SA`/`SA0`, EC 0x26) —
@@ -232,8 +235,16 @@ match it step for step.
   PRFUM) has none. A data access to **Device memory** (MAIR attribute 0000xxxx) must be aligned to its size, a
   page-crossing one never is (`Mmu::miss`, after the walk and its permission check; instruction fetches and cache
   maintenance aren't checked, though maintenance that fills a Device page's TLB entry fills it as Device, so the
-  accesses after it are). With the MMU off, where everything is Device, it isn't checked: the flat bus
-  exists to have no such test, and correct firmware doesn't notice ([#8](https://github.com/gbl08ma/waarm64/issues/8)). Exclusives,
+  accesses after it are). A Q register is one 16-byte element to that check, as to `SCTLR_EL1.A` (`Bus::q_aligned`),
+  and `DC ZVA` faults on Device memory at any alignment, RAM mapped Device included (`Mmu::host_aligned`). **With the
+  MMU off** everything is Device, and a VM's vCPU checks it all (`cpu::is_vm`; a user-mode vCPU has no MMU and keeps
+  the unchecked flat bus, and stays unchecked in the debug interpreter, which runs on the MMU copy): the interpreters run its MMU-off code through the MMU copy (`interp::steps`, the block
+  interpreter's dispatch, whose fast paths all miss there), and the JIT compiles it on the flat bus with
+  `Bus::Flat.device`: an access not aligned to its length (a pair's or a structure's: the largest power of two that
+  divides it) and `DC ZVA` take the MMU copy's helper, which decides. What it costs: the MMU-off phases are short
+  (EDK2 runs ~0.6M instructions before its MMU is on, Linux's head ~31K), and the JIT's MMU-on code is as it was.
+  `tests/baremetal/devalign.c` has the cases against QEMU's TCG and the M4 (hvf; TCG zeroes the block at a
+  `DC ZVA` with the MMU off and reports an external abort on RAM mapped Device, where the M4 faults). Exclusives,
   LDAR/STLR and LSE atomics need natural alignment (v8.0 rules; we don't advertise LSE2, which the
   M4 and QEMU implement: see [testing.md](testing.md) "Known oracle behavior").
 - `Cpu::default()` is a Linux user process at EL0; `Cpu::reset()` the EL1 boot state.
@@ -427,7 +438,7 @@ The table is `core/src/interp/sys.rs`.
   record marks the page for the host's upload ([devices.md](devices.md) "The host-visible window").
 - The TLB also holds the JIT's **transfer cache** (`Tlb::xc`, VA to compiled block), which every
   flush above drops its share of ([jit.md](jit.md) "Linking").
-- The interpreter has three copies of `exec` over a `Bus`: flat (MMU off), MMU, and `vm::Io`
+- The interpreter has three copies of `exec` over a `Bus`: flat (a user-mode vCPU: no MMU), MMU, and `vm::Io`
   for device MMIO, LDAR and STLR included ([platform.md](platform.md)); the choice is made outside the instruction
   loop.
 - **Device pages in the TLB:** their entries have tag bit 11 (`DEVICE`, above the inverted memory index) cleared,

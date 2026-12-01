@@ -1469,8 +1469,9 @@ fn id_aa64mmfr2_says_e0pd_with_the_feature() {
 }
 
 /// Loads, stores, exclusives, an LSE atomic, DC ZVA and instruction fetch on a
-/// spill memory (docs/spill-memories.md), with the MMU off, in the
-/// interpreter and in the block interpreter (the JIT's dispatcher).
+/// spill memory (docs/spill-memories.md), with the MMU on (identity, Normal:
+/// with it off memory is Device, where DC ZVA faults), in the interpreter and
+/// in the block interpreter (the JIT's dispatcher).
 #[test]
 fn spill_memory_end_to_end() {
     const SPILL: u64 = 0x8000_0000; // the GiB boundary past 1 MiB of RAM
@@ -1510,8 +1511,16 @@ fn spill_memory_end_to_end() {
         for k in 0..8 {
             vm.mem.write(SPILL + 0x40 + 8 * k, 8, !0).unwrap();
         }
+        // 1 GiB blocks of Normal memory at RAM and at the spill memory (T0SZ 25: one level).
+        let l1 = RAM_BASE + 0x8000;
+        for pa in [RAM_BASE, SPILL] {
+            vm.mem.write(l1 + 8 * (pa >> 30), 8, pa | 0x701).unwrap();
+        }
         let c = &mut vm.vcpus[0].cpu;
         (c.x[0], c.x[1], c.x[5], c.x[7]) = (SPILL + 8, 0x1234, SPILL + 0x100, SPILL + 0x40);
+        (c.mair_el1, c.tcr_el1, c.ttbr0_el1) = (0xff, 25 | 0x3500 | 1 << 23 | 2 << 32, l1);
+        c.sctlr_el1 |= crate::cpu::sctlr::M;
+        crate::interp::debug::arm(c);
         assert_eq!(vm.run(20), exit::BUDGET);
         let c = &vm.vcpus[0].cpu;
         assert_eq!(c.pc, SPILL + 0x104, "jit {jit}");

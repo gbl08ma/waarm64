@@ -1840,8 +1840,16 @@ pub struct Ctx {
 #[derive(Clone, Copy, Debug)]
 pub enum Bus {
     /// MMU and alignment checks off (VA = PA): `size` bytes of RAM at guest
-    /// PA `phys`, at `base` in the wasm memory.
-    Flat { base: u32, phys: u64, size: u64 },
+    /// PA `phys`, at `base` in the wasm memory. `device`: a VM's vCPU, whose
+    /// memory is Device-nGnRnE with the MMU off (`cpu::is_vm`): an access not
+    /// aligned to its size, and DC ZVA, are the helper's (`jit_exec_mmu`),
+    /// which faults them.
+    Flat {
+        base: u32,
+        phys: u64,
+        size: u64,
+        device: bool,
+    },
     /// MMU on, alignment checks off: the TLB's read array for the block's EL
     /// at this offset in the `Vcpu` (its write array follows).
     Tlb { read: u32 },
@@ -2915,6 +2923,8 @@ fn ldst(c: &mut Func, cx: &Ctx, i: u32, op: Op, k: usize) -> bool {
         }
         // Zeroes the aligned 64 bytes (DCZID_EL0's block) at Xt; from EL0 only
         // while SCTLR_EL1.DZE allows it (else the helper traps).
+        // Device memory refuses it (a VM's MMU off): the helper's alignment fault.
+        DC_ZVA if matches!(cx.bus, Bus::Flat { device: true, .. }) => return false,
         DC_ZVA => {
             get(c, true, rt);
             c.i64_const(!63).i64_and().local_set(ADDR);
@@ -3640,7 +3650,12 @@ fn access(
     c.chain_open(written);
     c.vzx = 0;
     let off = match cx.bus {
-        Bus::Flat { base, phys, size } => {
+        Bus::Flat {
+            base,
+            phys,
+            size,
+            device,
+        } => {
             c.local_get(ADDR);
             if phys != 0 {
                 c.i64_const(phys as i64).op(SUB + W);
@@ -3648,6 +3663,17 @@ fn access(
             c.local_tee(OFF);
             c.i64_const(size.saturating_sub(len as u64) as i64)
                 .op(LE_U + WC);
+            // Device memory: aligned to the access, or for one of several
+            // elements (a pair, a structure) to the largest power of two that
+            // divides its length; the helper finds out what the elements allow.
+            let align = len.isolate_lowest_one() as i64 - 1;
+            if device && align != 0 {
+                c.local_get(ADDR)
+                    .i64_const(align)
+                    .i64_and()
+                    .op(EQZ + WC)
+                    .op(AND);
+            }
             base
         }
         Bus::Tlb { read } => {
@@ -5398,6 +5424,7 @@ mod tests {
             base: 0x10000,
             phys: 0,
             size: 0x1000,
+            device: false,
         },
         el1: false,
         crypto: true,

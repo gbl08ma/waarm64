@@ -69,6 +69,8 @@ use crate::cpu::{Cpu, sctlr};
 use crate::mem::{Access, Fault, FaultKind, Host, MEM_SHIFT, Mem};
 
 pub const TLB_ENTRIES: usize = 16384;
+/// DC ZVA's block in bytes (DCZID_EL0.BS is its log2 in words).
+pub const ZVA_BLOCK: u64 = 4 << crate::interp::sys::DCZID_BS;
 /// In a TLB entry's tag, bit 11 cleared (above the inverted memory index, bits
 /// 10:3): a Device page's entry, which every fast path misses, so that
 /// [`Mmu::miss`] checks the alignment of each access to it.
@@ -748,9 +750,9 @@ pub fn at(c: &Cpu, mem: &Mem, va: u64, el: u64, u: Use) -> u64 {
 }
 
 /// Guest virtual memory as the interpreter sees it. Two implementations, and
-/// the interpreter is compiled once for each: [`Flat`] while the MMU and
-/// alignment checks are off, [`Mmu`] otherwise. The run loop picks one per
-/// instruction from `SCTLR_EL1`. Keeping the flat copy free of any MMU code
+/// the interpreter is compiled once for each: [`Flat`] for a user-mode vCPU
+/// (the MMU and alignment checks off), [`Mmu`] otherwise. The run loop picks
+/// one per instruction from `SCTLR_EL1` and the vCPU's kind. Keeping the flat copy free of any MMU code
 /// is worth ~15% in V8 (bench/interp/REPORT.md, M3).
 pub trait Bus {
     fn mem(&self) -> &Mem;
@@ -766,8 +768,15 @@ pub trait Bus {
     /// What's at the address doesn't matter: a device or nothing is no fault.
     /// Returns the PA if it's RAM (for `IC IVAU`, which invalidates JIT blocks).
     fn maint(&mut self, c: &Cpu, va: u64, write: bool) -> Result<Option<u64>, Fault>;
-    /// Host address for an access by the atomics, which must be aligned to `len`.
+    /// Host address for an access by the atomics, which must be aligned to `len`; or for DC ZVA's block
+    /// ([`ZVA_BLOCK`] bytes), which Device memory refuses at any alignment.
     fn host_aligned(&mut self, c: &Cpu, va: u64, len: u64, access: Access) -> Result<Host, Fault>;
+    /// A Q register's access at `va` (made as two of 8 bytes): one 16-byte element to the alignment
+    /// checks (`SCTLR_EL1.A`, Device memory), so not 16-aligned there it faults first.
+    #[inline(always)]
+    fn q_aligned(&mut self, _c: &Cpu, _va: u64, _access: Access) -> Result<(), Fault> {
+        Ok(())
+    }
     /// The host pointer for `size` bytes at `va` with the current EL's `u`
     /// permission if it's at hand in memory 0 (the TLB's entry, or RAM with the MMU off),
     /// without a walk or a fault: the block interpreter's fast path, which
@@ -879,6 +888,14 @@ pub trait Bus {
     }
 }
 
+/// With the MMU off or `SCTLR_EL1.A` on (the caller has seen one of them), whether every access must be aligned:
+/// `SCTLR_EL1.A`, or the MMU off in a VM's vCPU (all of memory Device). A user-mode vCPU has no MMU and Normal
+/// memory: it reaches the MMU copy only through the debug interpreter, unchecked as on [`Flat`].
+#[cold]
+fn checks_all(c: &Cpu) -> bool {
+    c.sctlr_el1 & sctlr::A != 0 || crate::cpu::is_vm(c.features)
+}
+
 fn misaligned(va: u64, access: Access) -> Fault {
     Fault {
         addr: va,
@@ -903,7 +920,8 @@ fn flat_fault(f: Fault) -> Fault {
     }
 }
 
-/// MMU and `SCTLR_EL1.A` off: VA = PA, no permissions, no page splits.
+/// A user-mode vCPU's memory (the MMU and `SCTLR_EL1.A` off; a VM's MMU-off
+/// code goes through [`Mmu`]): VA = PA, Normal, no permissions, no page splits.
 pub struct Flat<'a>(pub &'a Mem);
 
 impl Bus for Flat<'_> {
@@ -956,7 +974,10 @@ impl Bus for Flat<'_> {
 type Span = (Host, Option<(Host, u64)>);
 
 /// Stage 1 translation through the vCPU's TLB. Without a TLB (unit tests)
-/// every access walks. With the MMU off but `SCTLR_EL1.A` on, VA = PA.
+/// every access walks. With the MMU off, VA = PA, and in a VM's vCPU all of
+/// memory is Device-nGnRnE: every data access must be aligned, as with
+/// `SCTLR_EL1.A` (a user-mode vCPU runs on [`Flat`] but in the debug
+/// interpreter, which leaves its accesses unchecked here too).
 pub struct Mmu<'a> {
     pub mem: &'a Mem,
     pub tlb: Option<&'a mut Tlb>,
@@ -1180,7 +1201,8 @@ impl<'a> Mmu<'a> {
     /// Host pointers for the two pages of a page-crossing access, both
     /// translated before either is touched, and the byte count in the first;
     /// a page of the watched window keeps its record until the store.
-    /// `SCTLR_EL1.A` makes every misaligned access fault first.
+    /// `SCTLR_EL1.A`, or the MMU off (Device memory), makes every misaligned
+    /// access fault first.
     #[inline(always)]
     pub(crate) fn span(
         &mut self,
@@ -1191,7 +1213,10 @@ impl<'a> Mmu<'a> {
         u: Use,
         el: u64,
     ) -> Result<Span, Fault> {
-        if c.sctlr_el1 & sctlr::A != 0 && !va.is_multiple_of(size as u64) {
+        if c.sctlr_el1 & (sctlr::M | sctlr::A) != sctlr::M
+            && !va.is_multiple_of(size as u64)
+            && checks_all(c)
+        {
             return Err(misaligned(va, access));
         }
         let first = 0x1000 - (va & 0xfff);
@@ -1303,7 +1328,37 @@ impl Bus for Mmu<'_> {
         } else {
             Use::Write
         };
-        self.host(c, va, len, access, u, c.el())
+        // DC ZVA's block (no other access is that long) is for Normal memory: Device memory refuses
+        // it as a misaligned access (`split`), and with the MMU off all of memory is Device.
+        let zva = len == ZVA_BLOCK;
+        if zva && c.sctlr_el1 & sctlr::M == 0 && crate::cpu::is_vm(c.features) {
+            return Err(misaligned(va, access));
+        }
+        self.host_in(c, va, len, zva, access, u, c.el())
+    }
+
+    fn q_aligned(&mut self, c: &Cpu, va: u64, access: Access) -> Result<(), Fault> {
+        if va & 15 == 0 {
+            return Ok(());
+        }
+        if c.sctlr_el1 & (sctlr::M | sctlr::A) != sctlr::M {
+            return if checks_all(c) {
+                Err(misaligned(va, access))
+            } else {
+                Ok(())
+            };
+        }
+        // The 16 bytes' translation checks Device memory's alignment (`miss`): only its alignment
+        // fault counts here, the halves' accesses take any other.
+        let u = if access == Access::Read {
+            Use::Read
+        } else {
+            Use::Write
+        };
+        match self.span(c, va, 16, access, u, c.el()) {
+            Err(f) if f.kind == FaultKind::Align => Err(f),
+            _ => Ok(()),
+        }
     }
 
     fn flush_all(&mut self) {

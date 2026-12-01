@@ -2177,6 +2177,10 @@ impl Bus for Io<'_> {
         self.mmu.host_aligned(c, va, len, access)
     }
 
+    fn q_aligned(&mut self, c: &Cpu, va: u64, access: Access) -> Result<(), Fault> {
+        self.mmu.q_aligned(c, va, access)
+    }
+
     fn flush_all(&mut self) {
         self.mmu.flush_all();
     }

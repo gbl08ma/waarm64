@@ -204,8 +204,17 @@ test('whole VM boots a bare-metal test through the vm_* exports (ABI 8)', () => 
   assert.match(String(e.stack), /core panic: .*vm_run_cpu in round-robin mode/s);
 });
 
+// The MMU on (`mmuOn`'s words, with x9-x12 from `mmuRegs`): 1 GiB blocks of Normal memory at RAM and the spill
+// memories (one level, T0SZ 25; the table at `l1`). With it off, a VM's memory is Device, where DC ZVA faults.
+const MMU_ON = [0xd518a209, 0xd518204a, 0xd518200b, 0xd5033fdf, 0xd518100c, 0xd5033fdf]; // msr mair, tcr, ttbr0; isb; msr sctlr; isb
+const mmuOn = (mem: WebAssembly.Memory, ram: number, l1: number, x: BigUint64Array) => {
+  const table = new BigUint64Array(mem.buffer, ram + l1, 4);
+  for (const pa of [0x4000_0000n, 0x8000_0000n]) table[Number(pa >> 30n)] = pa | 0x701n;
+  [x[9], x[10], x[11], x[12]] = [0xffn, 25n | 0x3500n | (1n << 23n) | (2n << 32n), 0x4000_0000n + BigInt(l1), 0x30d0_1805n];
+};
+
 // Spill memories (ABI 39, docs/spill-memories.md): RAM past memory 0 in another memory, which
-// the core reaches through web/spill.ts. The program in memory 0 stores, loads, takes an exclusive
+// the core reaches through web/spill.ts. The program in memory 0 turns the MMU on, stores, loads, takes an exclusive
 // pair, an LSE add and a DC ZVA in the spill memory, then branches to code there; under the
 // interpreter, the block interpreter and JIT-stress (whose inline accesses miss on spill pages).
 for (const jit of [0, 4, 2]) {
@@ -219,7 +228,7 @@ for (const jit of [0, 4, 2]) {
     const RAM = 1 << 20;
     const SPILL = 0x8000_0000n; // the GiB boundary past memory 0's RAM
     const ram = mem.grow(RAM / 65536) * 65536;
-    const prog = [0xf9000001, 0xf9400002, 0xc85f7c03, 0xc8047c01, 0xf8210008, 0xd50b7427, 0xd61f00a0];
+    const prog = [...MMU_ON, 0xf9000001, 0xf9400002, 0xc85f7c03, 0xc8047c01, 0xf8210008, 0xd50b7427, 0xd61f00a0];
     new Uint32Array(mem.buffer, ram, prog.length).set(prog);
     const s32 = new Uint32Array(spill.buffer);
     s32.set([0x910004c6, 0x14000000], 0x100 / 4); // add x6, x6, #1; b .
@@ -238,7 +247,8 @@ for (const jit of [0, 4, 2]) {
     assert.notEqual(vm, 0);
     const x = new BigUint64Array(mem.buffer, ex.vm_cpu(vm, 0), 32);
     [x[0], x[1], x[5], x[7]] = [SPILL + 8n, 0x1234n, SPILL + 0x100n, SPILL + 0x40n];
-    assert.equal(ex.vm_run(vm, 20n), 0);
+    mmuOn(mem, ram, 0x8000, x);
+    assert.equal(ex.vm_run(vm, 26n), 0);
     const pc = new BigUint64Array(mem.buffer, ex.vm_cpu(vm, 0) + 256, 1)[0];
     assert.equal(pc, SPILL + 0x104n);
     assert.deepEqual([x[2], x[3], x[4], x[6], x[8]], [0x1234n, 0x1234n, 0n, 1n, 0x1234n]);
@@ -279,9 +289,9 @@ for (const jit of [0, 4, 1]) {
 
 // DC ZVA doesn't store over a block that is zero already (docs/devices.md "balloon"): the guest's allocator zeroes every
 // page it hands out with it, and a store of zeros to RAM the guest never touched would make the host commit it (the
-// balloon's free page hints take all of the guest's free memory that way). A loop zeroes 256 MiB of fresh RAM: the
-// process grows by far less; a word planted in it is zeroed, with its block. Under the interpreter, the block
-// interpreter, the JIT and JIT-stress (the slow path's TLB misses, the inline path's hits).
+// balloon's free page hints take all of the guest's free memory that way). With the MMU on, a loop zeroes 256 MiB of
+// fresh RAM: the process grows by far less; a word planted in it is zeroed, with its block. Under the interpreter, the
+// block interpreter, the JIT and JIT-stress (the slow path's TLB misses, the inline path's hits).
 for (const jit of [0, 4, 1, 2]) {
   test(`DC ZVA leaves zero blocks unwritten (jit ${jit})`, () => {
     const mem = new WebAssembly.Memory({ initial: 32, maximum: 65536, shared: true });
@@ -292,8 +302,8 @@ for (const jit of [0, 4, 1, 2]) {
     const [CODE, SPAN] = [1 << 20, 256 << 20];
     const RAM = CODE + SPAN;
     const ram = mem.grow(RAM / 65536) * 65536;
-    // loop: dc zva, x7; add x7, x7, #64; subs x8, x8, #1; b.ne loop; b .
-    new Uint32Array(mem.buffer, ram, 5).set([0xd50b7427, 0x910100e7, 0xf1000508, 0x54ffffa1, 0x14000000]);
+    // The MMU on; loop: dc zva, x7; add x7, x7, #64; subs x8, x8, #1; b.ne loop; b .
+    new Uint32Array(mem.buffer, ram, 11).set([...MMU_ON, 0xd50b7427, 0x910100e7, 0xf1000508, 0x54ffffa1, 0x14000000]);
     const planted = ram + CODE + (100 << 20) + 0x48;
     new BigUint64Array(mem.buffer, planted, 1)[0] = 0x5a5an;
     const cfg = mem.grow(1) * 65536;
@@ -303,6 +313,7 @@ for (const jit of [0, 4, 1, 2]) {
     const x = new BigUint64Array(mem.buffer, ex.vm_cpu(vm, 0), 32);
     const blocks = SPAN / 64;
     [x[7], x[8]] = [0x4000_0000n + BigInt(CODE), BigInt(blocks)];
+    mmuOn(mem, ram, 0x8000, x);
     const before = process.memoryUsage().rss;
     ex.vm_run(vm, BigInt(4 * blocks + 16));
     const grew = process.memoryUsage().rss - before;

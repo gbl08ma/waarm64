@@ -2737,7 +2737,8 @@ pub unsafe fn steps(v: *mut Vcpu, mem: &Mem, n: u64) -> (u64, Option<Exit>) {
             // without one (no key, or no instructions there), one instruction
             // at a time.
             let r = match key {
-                Some(k) if k & block::KEY_MMU != 0 => interpret(
+                // A VM's MMU-off code too: its memory is Device (`interp::steps`).
+                Some(k) if k & block::KEY_MMU != 0 || crate::cpu::is_vm(cpu.features) => interpret(
                     cpu,
                     &mut Mmu::new(mem, Some(&mut *tlb)),
                     t,
@@ -2787,6 +2788,10 @@ impl Regime for Mmu<'_> {
         // A tagged PC is the dispatcher's to strip.
         if pc & 3 != 0 || c.branch_addr(pc) != pc {
             return None;
+        }
+        // A VM's MMU-off code, keyed as flat code ([`key`]).
+        if c.sctlr_el1 & sctlr::M == 0 {
+            return Some(pc | c.el() & 1);
         }
         let p = self.fetch_ptr(c, pc).ok()?;
         Some(self.mem.pa(p) | c.el() & 1 | block::KEY_MMU)

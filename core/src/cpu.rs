@@ -217,6 +217,13 @@ pub fn has_fhm(features: u64) -> bool {
 /// = 1). Not a `VmConfig.features` bit: a VM sets it from `VmConfig.gic`; a
 /// user-mode vCPU doesn't have it.
 pub const FEATURE_GICV3: u64 = 1 << 32;
+/// Whether a vCPU with `features` is a VM's (every VM has [`FEATURE_GICV3`]), not a user-mode one. With the MMU off
+/// a VM's data accesses are to Device-nGnRnE memory, which faults a misaligned access and DC ZVA; a user-mode vCPU
+/// has no MMU and sees Normal memory (`mmu::Flat`).
+#[inline]
+pub fn is_vm(features: u64) -> bool {
+    features & FEATURE_GICV3 != 0
+}
 /// More than one vCPU (internal, like `FEATURE_GICV3`: a VM sets it when
 /// `VmConfig.ncpus` > 1): WFE, SEV and SEVL leave the interpreter for the run
 /// loop, and the TLBI IS forms are broadcast to the other vCPUs. Without it

@@ -101,7 +101,8 @@ pub fn step(cpu: &mut Cpu, mem: &Mem) -> R {
 }
 
 /// Runs up to `n` instructions through the interpreter copy for the current
-/// regime (`Flat` with the MMU and alignment checks off, else `Mmu`), until
+/// regime (`Flat` with the MMU and alignment checks off in a user-mode vCPU,
+/// else `Mmu`: a VM's MMU-off accesses are to Device memory), until
 /// one doesn't retire or changes the regime (`Exit::Resync`, which retired).
 /// Returns how many retired before that one. Choosing the copy here rather
 /// than per instruction is worth ~3% (bench/interp/REPORT.md, M3).
@@ -120,7 +121,7 @@ pub(crate) fn steps(
         }
         (n, None)
     }
-    if cpu.sctlr_el1 & (sctlr::M | sctlr::A) == 0 {
+    if cpu.sctlr_el1 & (sctlr::M | sctlr::A) == 0 && !crate::cpu::is_vm(cpu.features) {
         go(cpu, &mut Flat(mem), n)
     } else {
         go(cpu, &mut Mmu::new(mem, tlb), n)
@@ -259,6 +260,31 @@ fn fp_enabled(c: &Cpu) -> R {
         3 => Ok(()),
         1 if c.el() == 1 => Ok(()),
         _ => Err(Exit::Trap(0x07 << 26 | sys::ISS_COND_AL)),
+    }
+}
+
+/// [`fp_enabled`] for an instruction whose handler `run` checks its own
+/// fields: a reserved encoding is UNDEFINED ahead of the FPEN trap, as on the
+/// M4 (tests/baremetal/fpundef.c).
+#[inline(always)]
+fn fp_enabled_or_reserved(c: &Cpu, run: impl FnOnce(&mut Cpu) -> R) -> R {
+    match fp_enabled(c) {
+        Ok(()) => Ok(()),
+        Err(trap) => Err(reserved_first(c, run, trap)),
+    }
+}
+
+/// The trap's cold half: whether `run` finds the encoding reserved, found by
+/// running it on a copy of the state with FP enabled (the trap leaves the
+/// state as it was either way).
+#[cold]
+#[inline(never)]
+fn reserved_first(c: &Cpu, run: impl FnOnce(&mut Cpu) -> R, trap: Exit) -> Exit {
+    let mut t = c.clone();
+    t.cpacr_el1 |= 3 << 20;
+    match run(&mut t) {
+        Err(Exit::Undefined) => Exit::Undefined,
+        _ => trap,
     }
 }
 
@@ -884,14 +910,14 @@ fn exec_op(c: &mut Cpu, m: &mut impl Bus, i: u32, pc: u64, op: Op) -> R {
         | FRINTI_float | FMUL_float | FNMUL_float | FDIV_float | FADD_float | FSUB_float
         | FMAX_float | FMIN_float | FMAXNM_float | FMINNM_float | FMADD_float | FMSUB_float
         | FNMADD_float | FNMSUB_float => {
-            fp_enabled(c)?;
+            fp_enabled_or_reserved(c, |t| float::exec(t, i, op))?;
             float::exec(c, i, op)?
         }
 
         // AdvSIMD and FP moves.
         DUP_elt_1 | DUP_elt_2 | DUP_gen | SMOV | UMOV | INS_gen | INS_elt | MOVI | FMOV_2
         | FMOV_float_gen | FMOV_float | FMOV_float_imm => {
-            fp_enabled(c)?;
+            fp_enabled_or_reserved(c, |t| simd::exec(t, i, op))?;
             simd::exec(c, i, op)?
         }
 
@@ -1090,7 +1116,7 @@ fn exec_op(c: &mut Cpu, m: &mut impl Bus, i: u32, pc: u64, op: Op) -> R {
             let Some(f) = f else {
                 return Err(Exit::Unimplemented(op));
             };
-            fp_enabled(c)?;
+            fp_enabled_or_reserved(c, |t| f(t, i))?;
             f(c, i)?
         }
     }

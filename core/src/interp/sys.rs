@@ -312,7 +312,8 @@ pub(super) fn exec(c: &mut Cpu, m: &mut impl Bus, i: u32, op: Op) -> R {
             if el0 && c.sctlr_el1 & sctlr::DZE == 0 {
                 return Err(trap_sys(i));
             }
-            // Normal memory only: on what isn't RAM, an alignment fault, as on
+            // Normal memory only: on Device memory (the MMU off included,
+            // `Bus::host_aligned`) and on what isn't RAM, an alignment fault, as on
             // hardware (never the run loop's `io`, which would store to a device).
             // A block that is zero already isn't stored to (the permission is still
             // a write's): nothing changes, and RAM the guest never touched stays
@@ -320,9 +321,9 @@ pub(super) fn exec(c: &mut Cpu, m: &mut impl Bus, i: u32, op: Op) -> R {
             // can't give pages back). The guest's allocator zeroes every page it
             // hands out with DC ZVA (Linux's `init_on_alloc`), the balloon's hints
             // all of its free memory (docs/devices.md "balloon").
-            let a = c.reg(rt) & !63;
+            let a = c.reg(rt) & !(crate::mmu::ZVA_BLOCK - 1);
             let h = m
-                .host_aligned(c, a, 64, Access::Write)
+                .host_aligned(c, a, crate::mmu::ZVA_BLOCK, Access::Write)
                 .map_err(|f| match f.kind {
                     FaultKind::Bus => Fault {
                         kind: FaultKind::Align,

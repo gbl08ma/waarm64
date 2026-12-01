@@ -1947,6 +1947,45 @@ fn pmull_ghash() {
 }
 
 #[test]
+fn reserved_fp_encodings_ahead_of_the_fpen_trap() {
+    use crate::cpu::{FEATURE_FP16, FEATURES};
+    // Reserved forms each handler finds (tests/baremetal/fpundef.c has them against the M4): UNDEFINED
+    // with FP enabled and still with it trapped, where an allocated word takes the trap.
+    let trap = Err(Exit::Trap(0x07 << 26 | sys::ISS_COND_AL));
+    for (insn, features) in [
+        (0x0ee0_8400u32, FEATURES),              // add v0.1d (three same)
+        (0x5ea0_8400, FEATURES),                 // add s0, s0, s0 (scalar three same)
+        (0x0ee0_0000, FEATURES),                 // saddl, size 3 (three different)
+        (0x0eb1_b800, FEATURES),                 // addv s0, v0.2s (across lanes)
+        (0x0f40_0400, FEATURES),                 // sshr v0.1d (shift by immediate)
+        (0x4fc0_8000, FEATURES),                 // mul by element, size 3
+        (0x4fe0_1000, FEATURES),                 // fmla v0.2d by element with L = 1
+        (0x4e00_0400, FEATURES),                 // dup with imm5 0
+        (0x0e00_3c00, FEATURES),                 // umov with imm5 0
+        (0x1ea0_2800, FEATURES),                 // fadd, ftype 2
+        (0x1e22_4000, FEATURES),                 // fcvt s0, s0
+        (0x1e66_0000, FEATURES),                 // fmov w0, d0
+        (0x7dc0_0000, FEATURES),                 // ldr (SIMD&FP), size 1 with opc 3
+        (0x1ee0_2800, FEATURES & !FEATURE_FP16), // fadd h0, h0, h0 (ftype 3) without FEAT_FP16
+    ] {
+        for cpacr in [3 << 20, 0] {
+            let mut t = T::new(&[insn]);
+            (t.c.features, t.c.cpacr_el1) = (features, cpacr);
+            assert_eq!(t.step(), Err(Exit::Undefined), "{insn:#x} {cpacr:#x}");
+        }
+    }
+    // Allocated: the trap, and the state as it was (the copy that found it allocated ran it).
+    for insn in [0x1e20_2800u32, 0x4ee0_8400, 0x1ee0_2800, 0x4e08_0400] {
+        let mut t = T::new(&[insn]);
+        t.c.cpacr_el1 = 0;
+        t.c.v[0] = 0x3f80_0000;
+        let before = t.c.clone();
+        assert_eq!(t.step(), trap, "{insn:#x}");
+        assert_eq!(t.c, before, "{insn:#x}");
+    }
+}
+
+#[test]
 fn crypto_feature_gate() {
     // Without FEATURE_CRYPTO the crypto instructions are UNDEFINED, ahead of the
     // FPEN trap; with it (every user-mode vCPU) they run.

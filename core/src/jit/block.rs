@@ -979,9 +979,16 @@ pub fn module(
             }
         } else {
             let (base, size) = (base as usize as u32, mem.size());
+            // A VM's MMU-off code: Device memory, through the MMU copy's helper.
+            let device = crate::cpu::is_vm(features);
             emit::Ctx {
-                helper: flat,
-                bus: emit::Bus::Flat { base, phys, size },
+                helper: if device { mmu } else { flat },
+                bus: emit::Bus::Flat {
+                    base,
+                    phys,
+                    size,
+                    device,
+                },
                 el1: head.key & KEY_EL1 != 0,
                 crypto,
                 sha3,
