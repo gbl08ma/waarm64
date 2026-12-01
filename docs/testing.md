@@ -559,10 +559,14 @@ in 1 of 60 JIT-check runs the first four shapes were still interpreted a few ms 
 (a window of 0 steps passed `0 ≥ 0.8 × 0` before FIX loop 52, and every shape must end with some), for 1 s at most. A
 failure on the host's side clears host word 3 (the host is gone): the guest powers off at once with its code for that
 (or, in the stop phase, is released) and the test reports the host's error, not the guest's 30 s wait for an answer.
-spin.c's exit codes are distinct: a shape's failure is its kind × 16 + the shape's form (`E_SHAPE`), apart from the run's
-own steps' (2-6) and an exception's (16 + its vector), and the test's message says the code in words (`exitWhy`):
-with the kinds 10 apart and twelve forms, 80 meant both "the host failed at shape 0" and "no host answer at shape 10"
-(FIX loop 57). One share over the
+spin.c's exit codes are distinct: a shape's failure is its kind × 64 + its env (EL1 MMU off, EL1 MMU on, EL0) × 16 +
+the shape's form (`E_SHAPE`), apart from the run's own steps' (2-6) and an exception's (16 + its vector), and the test's
+message says the code in words with the mode it failed in (`exitWhy`: "exit 419: the ping's answer never came (el0-on
+shape 3, miss)"): with the kinds 10 apart and twelve forms, 80 meant both "the host failed at shape 0" and "no host
+answer at shape 10" (FIX loop 57). The test reads x1 as that code only once the run ended in PSCI SYSTEM_OFF; any other
+end (a core's `UNIMPLEMENTED`, another PSCI call) fails as itself, with x0, x1 and the PC: a planted SYSTEM_RESET with
+x1 = 0x25 read as "exit 37: CPU 1 never spun in the shape (shape 5, alias)", and with x1 = 0 passed the exit's check
+and failed later on an empty console (FIX loop 60). One share over the
 whole run, which the test asked for before (FIX loop 16), couldn't tell: the stop phase and the timer's pass spin
 compiled code and an interpreted shape runs fewer steps, so with the alias, calls and xpage shapes kept from compiling
 (a planted change) CPU 1 still ran 90% of its steps compiled and the test passed; per shape those ran 0-0.9%, the others

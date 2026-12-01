@@ -33,15 +33,16 @@
 #define ENVS 3
 
 // The exit codes (tests/spin.test.ts `exitWhy` says them in words): a failure of the run's own steps, an exception's
-// vector past E_VECTOR, or a shape's failure: its kind times 16 plus the shape's form, so no two say the same.
+// vector past E_VECTOR, or a shape's failure: its kind, its env (EL1 MMU off, EL1 MMU on, EL0) and its form in bits
+// 6 up, 4-5 and 0-3, so no two say the same and a shape's says which of its three runs failed.
 #define E_CPU_ON 2     // CPU 1 didn't start (PSCI CPU_ON)
 #define E_STOP_IN 3    // the stop phase: CPU 1 never spun in it
 #define E_STOP_OUT 4   // the stop phase: CPU 1 never left it
 #define E_END 5        // CPU 1 never ended
 #define E_IRQ 6        // an IRQ nothing sent
 #define E_VECTOR 16    // + the vector: an exception nothing caused
-#define E_SHAPE(kind, form) ((kind) * 16 + (form))
-_Static_assert(FORMS <= 16, "a shape's exit codes are 16 apart");
+#define E_SHAPE(kind, env, form) ((kind) << 6 | (env) << 4 | (form))
+_Static_assert(FORMS <= 16 && ENVS <= 4, "a shape's form and env fit its exit code's low 6 bits");
 enum {
   K_START = 2,  // CPU 1 never spun in the shape
   K_LAPS,       // its laps never reached their count
@@ -519,11 +520,11 @@ static void stop(u64 cmd, u64 code) {
 static void run(u64 env, u64 form) {
   u64 cmd = (env << 8 | form) + 1, gap = sysreg(CNTFRQ_EL0) / 20000; // 50 µs
   g.laps = 0;
-  start(cmd, E_SHAPE(K_START, form));
+  start(cmd, E_SHAPE(K_START, env, form));
   // Shapes 5 and 6 run their copies' and f1's blocks 16 times a lap: compiled after ~1000-2000 dispatches each (the
   // loop calling f1 may stay interpreted: the dispatcher's looks at the stop word land there too, at the lap's end).
   // Interpreted, they'd be stopped at the dispatcher's next look, at the lap's end too: more laps than that, cheap ones.
-  if (form == 5 || form == 6 || form >= 9) WAIT(__atomic_load_n(&g.laps, __ATOMIC_SEQ_CST) >= (form == 6 ? 400 : 200), E_SHAPE(K_LAPS, form));
+  if (form == 5 || form == 6 || form >= 9) WAIT(__atomic_load_n(&g.laps, __ATOMIC_SEQ_CST) >= (form == 6 ? 400 : 200), E_SHAPE(K_LAPS, env, form));
   // A host (`host[3]`) measures the shape's own code now, CPU 1 in it with nothing else going on, before CPU 0 pings
   // it: it says so in host[4], and the host pauses the machine at a window's ends to read CPU 1's counters (a window
   // more while the shape is still interpreted, its modules on their way: tests/spin.test.ts), then answers in host[5].
@@ -533,8 +534,8 @@ static void run(u64 env, u64 form) {
     u64 t = now(), f = sysreg(CNTFRQ_EL0);
     __atomic_store_n(&host[4], cmd, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&host[5], __ATOMIC_SEQ_CST) != cmd) {
-      if (!__atomic_load_n(&host[3], __ATOMIC_SEQ_CST)) power_off(E_SHAPE(K_HOST_GONE, form));
-      if (now() - t > 30 * f) power_off(E_SHAPE(K_HOST_LATE, form));
+      if (!__atomic_load_n(&host[3], __ATOMIC_SEQ_CST)) power_off(E_SHAPE(K_HOST_GONE, env, form));
+      if (now() - t > 30 * f) power_off(E_SHAPE(K_HOST_LATE, env, form));
     }
   }
   u64 r[ROUNDS], p[ROUNDS], in = 0;
@@ -543,7 +544,7 @@ static void run(u64 env, u64 form) {
     g.back = 0;
     u64 t0 = now();
     sgi(1, 1);
-    WAIT(__atomic_load_n(&g.back, __ATOMIC_SEQ_CST), E_SHAPE(K_PING, form));
+    WAIT(__atomic_load_n(&g.back, __ATOMIC_SEQ_CST), E_SHAPE(K_PING, env, form));
     r[i] = g.t1 - t0;
     p[i] = g.tping - t0;
     in += g.elr >= g.inside[form][0] && g.elr < g.inside[form][1];
@@ -561,20 +562,20 @@ static void run(u64 env, u64 form) {
     r[i] = now() - t0;
   }
   g.tlbi[env][form] = us(median(r));
-  stop(cmd, E_SHAPE(K_STOP, form));
-  start(cmd | TIMED, E_SHAPE(K_START, form));
+  stop(cmd, E_SHAPE(K_STOP, env, form));
+  start(cmd | TIMED, E_SHAPE(K_START, env, form));
   // Nothing ends a chunk for the timer but its steps (P2's ticker will): with a host's long chunks, a ping after
   // 50 ms makes CPU 1 look (a slow run's latency, still bounded).
   u64 t = now(), n = 0;
   while (!__atomic_load_n(&g.timer, __ATOMIC_SEQ_CST)) {
-    if (n++ > 400000000UL) power_off(E_SHAPE(K_TIMER, form));
+    if (n++ > 400000000UL) power_off(E_SHAPE(K_TIMER, env, form));
     if (t && now() - t > sysreg(CNTFRQ_EL0) / 20) {
       t = 0;
       sgi(1, 1);
     }
   }
   g.timer_late[env][form] = us(g.late);
-  stop(cmd | TIMED, E_SHAPE(K_STOP, form));
+  stop(cmd | TIMED, E_SHAPE(K_STOP, env, form));
 }
 
 static const char *const ENV[ENVS] = {"el1-off", "el1-on", "el0-on"};
