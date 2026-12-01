@@ -818,8 +818,8 @@ controller** (045e:028e), which Linux's `xpad` drives. The guest's rumble goes b
 ## The page
 
 Files: `web/app/usb-ports.ts` (DOM-free: identities, lock names, connectors, matching, the definition entries),
-`web/app/usb-problems.ts` (DOM-free: the problems' words and remedies, an attach's error), `web/app/usb-live.ts` (the browser's devices and grants, the device locks, the running machine's
-ports), `UsbTab.svelte` (the Home page's USB tab: the controller's switch over `Usb.svelte`, the devices), `AddUsb.svelte` (the Add a device wizard), `UsbMenu.svelte` (the
+`web/app/usb-problems.ts` (DOM-free: the problems' words and remedies, an attach's error), `web/app/usb-live.ts` (the browser's devices and grants, the device locks), `web/app/usb-run-ports.ts` (the running
+machine's ports: "The ports' states"), `UsbTab.svelte` (the Home page's USB tab: the controller's switch over `Usb.svelte`, the devices), `AddUsb.svelte` (the Add a device wizard), `UsbMenu.svelte` (the
 toolbar's USB menu, with the host's game pads: "The game pad"), `gamepads.ts` (the Gamepad API's pads and their feed), `UsbProblems.svelte` (a device's problems, with their remedies folded), and `web/app/areas/usb-*.ts`.
 
 ### The controller and the shape
@@ -874,9 +874,43 @@ the store's `BroadcastChannel`, with notes (`Store.tell`, `onNote`):
 - `usb-release` asks the holder to detach the device.
 
 Attaching a device that another machine holds names that machine and offers **[Detach it there](ui:usb:usb-attach.held.ok)**. The holder's page
-then detaches it and says so. An attach refused before its connector has the device (`UsbPorts.attach`: the ports
-emptied for a save, or the connector taken, while the question was open) lets the lock go again, so the device isn't
-left held by a machine that doesn't have it.
+then detaches it and says so. The other tab is asked only by the attach itself (`UsbPorts.attach` with `from`), once
+nothing here refuses it: when the ports were emptied for a save, closed with their run, or the connector was taken
+while the question was open, the attach fails as it would have and the other machine keeps the device. An attach
+refused after the lock's wait lets its claim go (below), so the device isn't left held by a machine that doesn't have it.
+
+### The ports' states
+
+Four things move while a machine runs, each with one owner (`web/app/usb-run-ports.ts`, `web/app/usb-live.ts`
+`UsbLocks`, `web/app/locks.ts`). Every step that waits (a lock's grant, the other tab's release, the device worker's
+answer, a question) is followed by the checks again, because anything below can change during it.
+- **The ports** (`UsbPorts`, one per run): open, or *emptied* by a save (`detachAll`) until it gives them back
+  (`refill`, with its returning devices' connectors *reserved* until each is back or `unreserve`d), or *closed* with
+  the run (`close`, for good). An attach on closed ports fails with [The machine stopped.](ui:usb:usb-run-ports.stopped);
+  on emptied ones with `UsbEmptiedError`.
+- **A connector**: free, *attaching*, *attached* or *detaching*. Its record (`Connector`) is placed only once the
+  device's lock is had and the checks passed again, and it goes (`free`) on the device worker's answer, a timeout, a
+  detach's end or the ports' close. An attach of the device already on the connector (two of the page's paths at
+  once: a save's device coming back and the user's Attach) ends at once without a second record.
+- **A request** to the device worker: one at a time per connector, each with an id (`req`) that its `usb-state`
+  answer carries back. Only the request still waiting takes an answer, so an attach's answer that crossed a detach
+  (the worker had attached a virtual device before the detach reached it) neither ends the detach nor marks the
+  connector attached. A detach while the attach is still opening ends the attach at once (the worker lets the device
+  go when it opens and answers nothing for it). A `usb-state` without an id is the device's own change (unplugged):
+  it frees the connector and goes to `onGone`, unless a detach is already waiting for its answer.
+- **A device's lock** (`UsbLocks`): held while it has *claims*. Each attach claims it with its connector record
+  (`take(lock, { by })`, `takeFrom` likewise) and lets go of its own claim only (`drop(lock, by)`): a refused attach,
+  a timed-out answer or a closed run's late attach can't let go of a lock another attach of the device holds. Two
+  takes of one lock at once share the browser's answer (the page doesn't refuse itself), and a lock let go here is asked
+  for again only once the browser has released it: an immediate request for it is refused while the release is on its
+  way (in Chromium, every second take of 1000 drop-and-take pairs), so a save's device coming back would otherwise be
+  said "left attached in another tab". A drop without a claim (another tab took it, the page closes) lets go of the
+  lock and its claims.
+
+A save holds the ports in turn: it asks (naming the devices), runs its `before` step (Snapshot to a file's picker),
+asks again only for devices attached meanwhile, empties the ports, saves, and gives them back (`plugBack`); a save
+that gives up before emptying them leaves them as they were. One save prepares at a time (`SnapshotActions` `#alone`),
+and the next waits for the last one's devices to be back (`UsbRun` `#back`).
 
 ### Attach and detach
 
@@ -908,7 +942,7 @@ They work while the machine runs on this page, from the USB tab or the toolbar's
 ### Snapshot and Suspend
 
 With devices attached, Snapshot (kept or to a file) and Suspend ask once, naming the devices: the guest sees them
-unplugged. The page detaches them, saves, and attaches them again. Suspend instead leaves the *attach at start*
+unplugged. Snapshot to a file asks before its picker, so a No picks no file. The page detaches them, saves, and attaches them again. Suspend instead leaves the *attach at start*
 entries to the next start, as with a restore. A save the machine moved on from while the ports were being emptied (a
 stop, another save) attaches them again at once, the built-in keyboard too (web/app/areas/snapshot-actions.ts
 `#emptied`; tests/snapshot-ports.test.ts).
@@ -925,12 +959,12 @@ meanwhile is refused (`UsbEmptiedError`). The page's own attaches wait instead: 
 (which can still be running when Snapshot is pressed) and a plugged-in entry's. They are made when the ports come back.
 The built-in keyboard is synced last. After a Suspend they are dropped without a word, because the next start attaches
 them. A user's attach meanwhile fails with [The machine is being saved. Try again when the save is
-done.](ui:usb:usb-live.saving)
+done.](ui:usb:usb-run-ports.saving)
 
 The devices come back one at a time, each waiting for the device worker. Until each is back, its connector is kept for
 it (`refill`'s reservations, `UsbPorts.isFree`): a game pad or Gadget Zero switched on meanwhile takes another free
 connector, and another device's attach there fails with [Connector {{connector}} is in
-use.](ui:usb:usb-live.connectorInUse) A device the user attached again first, from the USB tab, is left as it is.
+use.](ui:usb:usb-run-ports.connectorInUse) A device the user attached again first, from the USB tab, is left as it is.
 
 ### Gadget Zero on the page
 
@@ -945,8 +979,14 @@ hardware. It takes no lock and is no entry.
   - the ports against a fake device worker on a `MessageChannel`, including attach, refusal, detach all and attach
     again, and unplug;
   - the locks between two Stores on one channel: who holds a lock, and Detach there;
+  - the state model's edges: a closed run's ports refusing an attach (and the next run's lock staying held), an
+    attach's answer that crossed a detach, two takes of one lock at once;
   - the record: new machines with the controller, a settings save keeping the entries, definitions round trip and
     validation.
+- `tests/snapshot-ports.test.ts` (Chromium, the real `UsbRun`, ports and `SnapshotActions` over a fake device worker)
+  covers USB across saves: the start's attaches during a save, a second save, a device attached during the question
+  or taken by another tab during the save, the devices coming back on their connectors, Detach there answered once
+  the ports are emptied or closed, Snapshot to a file's question before its picker, a lock let go of and taken again.
 - `tests/page-usb.test.ts` (Chromium, with WebUSB and WebHID faked per profile) covers:
   - the USB tab and the wizard, twins, and an entry held by another tab's machine;
   - a definition on a second profile: no permission, Allow, Forget revoking;

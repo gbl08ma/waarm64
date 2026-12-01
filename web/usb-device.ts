@@ -104,8 +104,9 @@ export type UsbVirtual =
 
 /** Root connectors are numbered 0–3; each has a USB 2 and a USB 3 port behind it (docs/usb.md). */
 export type UsbToWorker =
-  | { type: 'usb-attach'; connector: number; device: UsbIdentity | UsbVirtual }
-  | { type: 'usb-detach'; connector: number }
+  /** `req`: the request's id, carried back by its answer (`usb-state`): the page matches each answer to its request. */
+  | { type: 'usb-attach'; connector: number; device: UsbIdentity | UsbVirtual; req?: number }
+  | { type: 'usb-detach'; connector: number; req?: number }
   /** A key of the page's (`KeyboardEvent.code`) for the device on `connector` (the built-in keyboard); no answer. `code` '' releases every key. */
   | { type: 'usb-key'; connector: number; code: string; down: boolean }
   /** The state of the page's game pad for the game pad of ours on `connector` (web/usb-gamepad.ts), on a change; no answer. */
@@ -119,10 +120,20 @@ export type UsbFromWorker =
       device: UsbIdentity | UsbVirtual;
       speed: UsbSpeed;
       problems?: UsbProblem[];
+      /** The request this answers (its `req`); none: a change by itself (the device unplugged). */
+      req?: number;
     }
-  | { type: 'usb-state'; connector: number; state: 'detached'; reason?: 'unplugged' | 'guest' | 'page' }
+  | { type: 'usb-state'; connector: number; state: 'detached'; reason?: 'unplugged' | 'guest' | 'page'; req?: number }
   /** `message`: the error's text, a developer's; `error`: the error itself, for the page's words (web/msg.ts `toWire`). */
-  | { type: 'usb-state'; connector: number; state: 'error'; message: string; error?: WireError; detail?: UsbProblem[] }
+  | {
+      type: 'usb-state';
+      connector: number;
+      state: 'error';
+      message: string;
+      error?: WireError;
+      detail?: UsbProblem[];
+      req?: number;
+    }
   /** The LEDs the guest set on the built-in keyboard (its output report: bit 0 Num, 1 Caps, 2 Scroll Lock), on a change. */
   | { type: 'usb-leds'; connector: number; leds: number }
   /** The guest's rumble on the game pad of ours (web/usb-gamepad.ts), on a change: each motor 0–1 (strong: the left, low-frequency one). */

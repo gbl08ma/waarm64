@@ -1,6 +1,6 @@
 // A machine's USB on the page, without a browser (docs/usb.md "The page"): web/app/usb-ports.ts
 // (identities, the lock names, connectors, matching the browser's devices to entries), web/app/usb-problems.ts (the
-// messages' words), web/app/usb-live.ts's ports against a fake device worker on a MessageChannel and its locks between two "tabs" (two
+// messages' words), web/app/usb-run-ports.ts's ports against a fake device worker on a MessageChannel, web/app/usb-live.ts's locks between two "tabs" (two
 // Stores on one BroadcastChannel), and the record: new machines with the controller on, definitions carrying it and the
 // entries' identities, a settings save that doesn't drop them. The shape's hash is pinned in tests/store.test.ts.
 import assert from 'node:assert/strict';
@@ -15,7 +15,9 @@ import { errorText, t } from '../web/i18n.ts';
 import { msg, msgOf, MsgError, toWire } from '../web/msg.ts';
 import { deviceName, freeConnector, hasTwins, identityAt, identityKey, matchDevices, newEntry, usbLock, validDefinitionUsb } from '../web/app/usb-ports.ts';
 import { errorLines, errorView, problemText, wordsText, type HostOs } from '../web/app/usb-problems.ts';
-import { filterFor, UsbEmptiedError, UsbError, UsbLocks, UsbPorts } from '../web/app/usb-live.ts';
+import { filterFor, UsbLocks } from '../web/app/usb-live.ts';
+import { UsbEmptiedError, UsbError, UsbPorts } from '../web/app/usb-run-ports.ts';
+import { until } from './until.ts';
 
 const entry = (over: Partial<UsbEntry>): UsbEntry => ({ id: 'e00000000001', api: 'usb', vendorId: 0x2e8a, productId: 0x000a, connector: 0, atStart: true, ...over });
 
@@ -102,10 +104,10 @@ function fakeWorker(port: MessagePort, seen: UsbToWorker[]) {
     seen.push(m);
     const say = (s: UsbFromWorker) => port.postMessage(s);
     if (m.type === 'usb-attach') {
-      if ('vendorId' in m.device && m.device.vendorId === 0xdead) say({ type: 'usb-state', connector: m.connector, state: 'error', message: "Couldn't attach it.", detail: [{ kind: 'claim-failed', interface: 0, message: 'busy' }] });
+      if ('vendorId' in m.device && m.device.vendorId === 0xdead) say({ type: 'usb-state', connector: m.connector, state: 'error', message: "Couldn't attach it.", detail: [{ kind: 'claim-failed', interface: 0, message: 'busy' }], req: m.req });
       // A Pico's HID interface is left out (WebUSB refuses the class): the attach says so.
-      else say({ type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high', ...('vendorId' in m.device && m.device.vendorId === 0x2e8a ? { problems: [{ kind: 'protected-interface', interface: 2, class: 3 }] } : {}) });
-    } else say({ type: 'usb-state', connector: m.connector, state: 'detached', reason: 'page' });
+      else say({ type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high', ...('vendorId' in m.device && m.device.vendorId === 0x2e8a ? { problems: [{ kind: 'protected-interface', interface: 2, class: 3 }] } : {}), req: m.req });
+    } else if (m.type === 'usb-detach') say({ type: 'usb-state', connector: m.connector, state: 'detached', reason: 'page', req: m.req });
   };
 }
 
@@ -127,7 +129,7 @@ test('the ports: attach, refuse, detach all and attach again, a device unplugged
     assert.equal(ports.connectors[1]?.state, 'attached');
     assert.deepEqual(ports.connectors[1]?.problems, [{ kind: 'protected-interface', interface: 2, class: 3 }], 'what was left out, for the page');
     assert.deepEqual([...ports.attachedEntries()], ['e1']);
-    await assert.rejects(ports.attach(1, { api: 'virtual', kind: 'gadget-zero' }), (e) => msgOf(e)?.key === 'usb:usb-live.connectorTaken' && errorText(e) === t('usb:usb-live.connectorTaken', { connector: 2, name: 'Pico' }));
+    await assert.rejects(ports.attach(1, { api: 'virtual', kind: 'gadget-zero' }), (e) => msgOf(e)?.key === 'usb:usb-run-ports.connectorTaken' && errorText(e) === t('usb:usb-run-ports.connectorTaken', { connector: 2, name: 'Pico' }));
     // Another tab can't have it; it learns who has it, and asks for it.
     assert.equal(await locksB.take(usbLock(pico)), false);
     assert.equal(await locksB.holder(usbLock(pico)), 'Machine A');
@@ -139,7 +141,7 @@ test('the ports: attach, refuse, detach all and attach again, a device unplugged
     assert.equal(await locksB.take(usbLock(pico)), true, 'detached: its lock is free');
     locksB.drop(usbLock(pico));
     // Held empty until the save gives them back: an attach meanwhile is refused, nothing goes on.
-    await assert.rejects(ports.attach(2, { api: 'virtual', kind: 'gadget-zero' }), (e) => e instanceof UsbEmptiedError && errorText(e) === t('usb:usb-live.saving'));
+    await assert.rejects(ports.attach(2, { api: 'virtual', kind: 'gadget-zero' }), (e) => e instanceof UsbEmptiedError && errorText(e) === t('usb:usb-run-ports.saving'));
     assert.equal(ports.attached().length, 0);
     ports.refill();
     for (const c of was) await ports.attach(c.connector, c.device, c.entry);
@@ -147,10 +149,10 @@ test('the ports: attach, refuse, detach all and attach again, a device unplugged
     // A refusal says why, with the remedy, and frees the connector and the lock.
     const bad = { api: 'usb' as const, vendorId: 0xdead, productId: 1 };
     const err = await ports.attach(2, bad).catch((e: unknown) => e);
-    assert.ok(err instanceof UsbError && msgOf(err)?.key === 'usb:usb-live.notAttached', String(err));
-    assert.equal(errorLines(err), [t('usb:usb-live.notAttached', { name: deviceName(bad) }), problemText({ kind: 'claim-failed', interface: 0, message: 'busy' }, bad).text].join('\n'));
-    const headline = t('usb:usb-live.notAttached', { name: deviceName(bad) });
-    assert.deepEqual(errorView(err), { text: headline, words: err.words, said: { headline, details: [], from: [msg('usb:usb-live.notAttached', { name: deviceName(bad) })] } }, 'the page shows the words, with their remedies');
+    assert.ok(err instanceof UsbError && msgOf(err)?.key === 'usb:usb-run-ports.notAttached', String(err));
+    assert.equal(errorLines(err), [t('usb:usb-run-ports.notAttached', { name: deviceName(bad) }), problemText({ kind: 'claim-failed', interface: 0, message: 'busy' }, bad).text].join('\n'));
+    const headline = t('usb:usb-run-ports.notAttached', { name: deviceName(bad) });
+    assert.deepEqual(errorView(err), { text: headline, words: err.words, said: { headline, details: [], from: [msg('usb:usb-run-ports.notAttached', { name: deviceName(bad) })] } }, 'the page shows the words, with their remedies');
     assert.equal(ports.connectors[2], undefined);
     assert.equal(await locksA.take(usbLock(bad)), true);
     locksA.drop(usbLock(bad));
@@ -218,8 +220,8 @@ test("the ports: a detach while the attach is still opening settles it; the atta
     const say = (s: UsbFromWorker) => mc.port2.postMessage(s);
     if (m.type === 'usb-attach') {
       if (held) held = false;
-      else say({ type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high' });
-    } else if (m.type === 'usb-detach') say({ type: 'usb-state', connector: m.connector, state: 'detached', reason: 'page' });
+      else say({ type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high', req: m.req });
+    } else if (m.type === 'usb-detach') say({ type: 'usb-state', connector: m.connector, state: 'detached', reason: 'page', req: m.req });
   };
   const ports = new UsbPorts(mc.port1, locks);
   try {
@@ -252,18 +254,108 @@ test("the ports: an attach the worker refused without the problems' words says s
   mc.port2.onmessage = (e: MessageEvent<UsbToWorker>) => {
     const m = e.data;
     if (m.type === 'usb-attach')
-      mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state: 'error', message: 'open failed', error: toWire(new MsgError('usb:usb.openFailed')) } satisfies UsbFromWorker);
+      mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state: 'error', message: 'open failed', error: toWire(new MsgError('usb:usb.openFailed')), req: m.req } satisfies UsbFromWorker);
   };
   const ports = new UsbPorts(mc.port1, locks);
   try {
     const dev = { api: 'usb' as const, vendorId: 1, productId: 2, serialNumber: 'R1' };
     const err = await ports.attach(0, dev, 'r1').catch((e: unknown) => e);
-    assert.deepEqual([msgOf(err)?.key, msgOf(err)?.params?.name, msgOf((err as Error).cause)?.key], ['usb:usb-live.notAttached', deviceName(dev), 'usb:usb.openFailed']);
+    assert.deepEqual([msgOf(err)?.key, msgOf(err)?.params?.name, msgOf((err as Error).cause)?.key], ['usb:usb-run-ports.notAttached', deviceName(dev), 'usb:usb.openFailed']);
     assert.equal(ports.connectors[0], undefined, 'the connector is free');
   } finally {
     ports.close();
     locks.close();
     store.close();
     mc.port2.close();
+  }
+});
+
+// review/usb-locks-suspend-clock finding 1: a run's ports, once closed (the machine stopped), take no attach: one asked
+// meanwhile (an answer to "Detach it there?" after the stop) neither posts to the gone worker nor, when its answer's
+// timer runs out, lets go of the lock the next run's ports hold for the same device.
+test("the ports: a closed run's ports refuse an attach, and the next run's lock on the device stays held", async () => {
+  const channel = `waarm64-usb-test-closed-${process.pid}`;
+  const [a, b] = [new Store(memoryRecords(), memoryFiles(), { channel }), new Store(memoryRecords(), memoryFiles(), { channel })];
+  const locksA = new UsbLocks(a, () => 'Machine A', () => {});
+  const locksB = new UsbLocks(b, () => 'Machine B', () => {});
+  const old = new MessageChannel();
+  const next = new MessageChannel();
+  fakeWorker(next.port2, []);
+  const stopped = new UsbPorts(old.port1, locksA);
+  const ports = new UsbPorts(next.port1, locksA);
+  const pico = { api: 'usb' as const, vendorId: 0x2e8a, productId: 0xa, serialNumber: 'C1', productName: 'Pico' };
+  try {
+    stopped.close();
+    const late = stopped.attach(0, pico, 'e', 200).then(() => 'attached', (e: unknown) => msgOf(e)?.key ?? String(e));
+    await Promise.race([late, until(() => locksA.mine(usbLock(pico)), 'the late attach taking the lock')]);
+    await ports.attach(0, pico, 'e');
+    assert.equal(await late, 'usb:usb-run-ports.stopped', "the stopped run's ports refuse it");
+    await new Promise((r) => setTimeout(r, 300)); // past the late attach's 200 ms answer time: nothing may let go
+    assert.equal(ports.connectors[0]?.state, 'attached');
+    assert.equal(await locksB.take(usbLock(pico)), false, "the running machine's lock on the device is still held");
+  } finally {
+    ports.close();
+    locksA.close();
+    locksB.close();
+    a.close();
+    b.close();
+    old.port2.close();
+    next.port2.close();
+  }
+});
+
+// review/usb-locks-suspend-clock finding 3: the device worker's answer to an attach that a detach overtook (the worker
+// had attached it before the detach reached it) doesn't settle the detach: the detach ends on its own answer.
+test("the ports: an attach's answer that crossed the detach doesn't settle the detach", async () => {
+  const channel = `waarm64-usb-test-crossed-${process.pid}`;
+  const store = new Store(memoryRecords(), memoryFiles(), { channel });
+  const locks = new UsbLocks(store, () => 'Machine A', () => {});
+  const mc = new MessageChannel();
+  let finish: (() => void) | undefined;
+  mc.port2.onmessage = (e: MessageEvent<UsbToWorker>) => {
+    const m = e.data;
+    const say = (s: UsbFromWorker) => mc.port2.postMessage(s);
+    if (m.type === 'usb-attach') {
+      // The attach's answer is sent once the detach has come: it crossed the detach on the way.
+      const answer: UsbFromWorker = { type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high', req: m.req };
+      mc.port2.onmessage = (d: MessageEvent<UsbToWorker>) => {
+        say(answer);
+        finish = () => say({ type: 'usb-state', connector: d.data.connector, state: 'detached', reason: 'page', req: 'req' in d.data ? d.data.req : undefined });
+      };
+    }
+  };
+  const ports = new UsbPorts(mc.port1, locks);
+  try {
+    const zero = { api: 'virtual' as const, kind: 'gadget-zero' as const };
+    const attach = ports.attach(0, zero).catch(() => undefined);
+    let detached = false;
+    const detach = ports.detach(0).then(() => (detached = true));
+    await until(() => finish, 'the detach reaching the worker');
+    await new Promise((r) => setTimeout(r, 50)); // the crossed answer delivered: nothing may settle on it
+    assert.equal(detached, false, 'the detach waits for its own answer');
+    assert.equal(ports.connectors[0]?.state, 'detaching', 'the connector is still being detached');
+    finish?.();
+    await detach;
+    await attach;
+    assert.equal(ports.connectors[0], undefined);
+  } finally {
+    ports.close();
+    locks.close();
+    store.close();
+    mc.port2.close();
+  }
+});
+
+// review/usb-locks-suspend-clock finding 4: two takes of one lock in one page at once (a save's device coming back and
+// the user's Attach of it) both have it: the page doesn't contend with itself.
+test('the locks: two takes of one lock in one page at once both have it', async () => {
+  const store = new Store(memoryRecords(), memoryFiles(), { channel: `waarm64-usb-test-twice-${process.pid}` });
+  const locks = new UsbLocks(store, () => 'Machine A', () => {});
+  try {
+    const l = usbLock({ api: 'usb', vendorId: 1, productId: 2, serialNumber: 'T1' });
+    assert.deepEqual(await Promise.all([locks.take(l), locks.take(l)]), [true, true]);
+  } finally {
+    locks.close();
+    store.close();
   }
 });

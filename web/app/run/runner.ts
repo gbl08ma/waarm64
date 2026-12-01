@@ -21,7 +21,7 @@ import { resolveKeyboard } from '../keyboard.ts';
 import type { PageNetwork } from '../net-live.ts';
 import type { FromWorker, MachineConfig, Problem, Status, ToWorker } from '../protocol.ts';
 import { onReady } from '../../vsock-device.ts';
-import type { UsbPorts } from '../usb-live.ts';
+import type { UsbPorts } from '../usb-run-ports.ts';
 import { checkDisks, isGone } from '../demo-open.ts';
 import { gpuInitKnobs } from './knobs.ts';
 import { MachineLock } from './machine-lock.ts';

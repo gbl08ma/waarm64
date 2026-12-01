@@ -247,27 +247,27 @@
     "message": "This browser doesn't support WebHID. Chromium and Google Chrome do.",
     "note": "Error (message bar, Add a USB device) when a HID device is to be picked in a browser without WebHID."
   },
-  "usb-live.notAttached": {
+  "usb-run-ports.notAttached": {
     "message": "Couldn't attach <name>{{name}}</name>",
     "note": "Headline of an attach's error (USB menu, Add a USB device, Home page's USB tab, message bar): the problems the device worker named and their remedies follow under it, or its error. {{name}} is the device's name."
   },
-  "usb-live.noAnswer": {
+  "usb-run-ports.noAnswer": {
     "message": "The machine's USB controller didn't answer. Check that the machine is still running.",
     "note": "Error when an attach or a detach got no answer from the running machine in time (USB menu, Home page's USB tab, message bar)."
   },
-  "usb-live.connectorTaken": {
+  "usb-run-ports.connectorTaken": {
     "message": "<name>{{name}}</name> is on connector {{connector}}. Detach it first.",
     "note": "Error when a device is attached on a connector another device is on (USB menu, Home page's USB tab). {{connector}} is the connector's number (from 1); {{name}} the device on it."
   },
-  "usb-live.connectorInUse": {
+  "usb-run-ports.connectorInUse": {
     "message": "Connector {{connector}} is in use.",
     "note": "Error when another device took the connector while this one waited for its lock, or when the connector is kept for a device a snapshot is attaching again (USB menu, Home page's USB tab). {{connector}} is the connector's number (from 1)."
   },
-  "usb-live.stopped": {
+  "usb-run-ports.stopped": {
     "message": "The machine stopped.",
-    "note": "Error of an attach or a detach still waiting when the machine stopped (USB menu, Home page's USB tab, message bar)."
+    "note": "Error of an attach or a detach still waiting when the machine stopped, or of an attach asked once it had (an answer to Detach it there after the stop) (USB menu, Home page's USB tab, message bar)."
   },
-  "usb-live.saving": {
+  "usb-run-ports.saving": {
     "message": "The machine is being saved. Try again when the save is done.",
     "note": "Why an attach failed (USB menu, Home page's USB tab, message bar, under the attach's headline) when it was asked while a snapshot or a Suspend is being saved: the page empties the USB ports for the save and attaches nothing until it ends."
   },

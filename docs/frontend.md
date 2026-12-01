@@ -1457,7 +1457,9 @@ stored machine's is kept: below, "A stored machine's snapshots"): the picker fir
 the machine isn't stopped. One exception, asked before the picker (its OK is the click the picker needs): a machine
 whose 3D state would add 64 MiB or more (the GPU worker's count of its resources' bytes, before compression:
 `VirglRenderer.snapshotBytes`) says how much, and that the machine pauses while it is read (graphics.md "Snapshots with 3D in use"); the
-same for a stored machine's kept snapshot. **Before anything touches the machine** (that question, the picker, the USB
+same for a stored machine's kept snapshot. The question that its USB devices will be unplugged comes before the picker
+too (usb.md "Snapshot and Suspend"): Chromium creates or empties the picked file as the picker closes, so a No after
+it would leave an empty file. **Before anything touches the machine** (that question, the picker, the USB
 ports emptied, the guest's input held), Snapshot, a kept snapshot and Suspend ask the worker whether a device
 would refuse it now (`snapshot-check`: Vulkan in use, a video decoding), and say the failure at once if so. Then, with
 the guest's input held, the guest's free memory is handed over so the file leaves it out (the state line: [Freeing the

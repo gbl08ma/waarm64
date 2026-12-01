@@ -15,9 +15,8 @@ import {
   ungranted,
   type Api,
   type HostDevice,
-  type UsbPorts,
-  UsbError,
 } from '../usb-live.ts';
+import { type UsbPorts, UsbError } from '../usb-run-ports.ts';
 import { deviceName, entryOf, identityKey, newEntry } from '../usb-ports.ts';
 import type { UsbVirtual } from '../../usb-device.ts';
 import type { Messages } from '../run/messages.ts';
@@ -183,7 +182,9 @@ export class UsbActions {
       const free = p.connectors.findIndex((_, i) => p.isFree(i) && i !== KEYBOARD_CONNECTOR);
       if (free < 0) throw new MsgError(full);
       await p.attach(free, typeof device === 'function' ? device() : device).catch((err: unknown) => {
-        throw msgOf(err)?.key === 'usb:usb-live.notAttached' && !(err instanceof UsbError) ? (err as Error).cause : err;
+        throw msgOf(err)?.key === 'usb:usb-run-ports.notAttached' && !(err instanceof UsbError)
+          ? (err as Error).cause
+          : err;
       });
     });
   }

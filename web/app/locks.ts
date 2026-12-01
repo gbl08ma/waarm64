@@ -35,11 +35,28 @@ export class Locks {
     return this.held.has(lock);
   }
 
-  /** Takes `lock` if no one holds it (`shared`: or others only read): false if another machine does. */
-  async take(lock: string, o: { shared?: boolean } = {}): Promise<boolean> {
-    if (this.held.has(lock)) return true;
+  /** The takes on their way (the browser's answer): a second take of the same lock meanwhile shares the first's. */
+  private taking = new Map<string, Promise<boolean>>();
+
+  /**
+   * Takes `lock` if no one holds it (`shared`: or others only read): false if another machine does. Two takes at once
+   * share one request (the page doesn't contend with itself), and a lock let go here is asked for again only once the
+   * browser has released it (until then it would refuse the page its own lock).
+   */
+  take(lock: string, o: { shared?: boolean } = {}): Promise<boolean> {
+    if (this.held.has(lock)) return Promise.resolve(true);
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a probe: no Web Locks in Node's tests
-    if (!globalThis.navigator?.locks) return true;
+    if (!globalThis.navigator?.locks) return Promise.resolve(true);
+    const key = `${o.shared ? 'shared' : 'exclusive'}:${lock}`;
+    const was = this.taking.get(key);
+    if (was) return was;
+    const asked = this.request(lock, o).finally(() => this.taking.delete(key));
+    this.taking.set(key, asked);
+    return asked;
+  }
+  private async request(lock: string, o: { shared?: boolean }) {
+    await this.releasing.get(lock);
+    if (this.held.has(lock)) return true;
     let release!: () => void;
     const kept = new Promise<void>((resolve) => {
       release = resolve;

@@ -11,7 +11,10 @@
 // another tab took during the save (review/usb-lock-flush-spin findings 1, 9 and 2); a device taken from another tab
 // while a save empties the ports lets its lock go, and the devices coming back keep their connectors
 // (review/usb-saves-spin-waits findings 1 and 2); a Suspend asked while a save prepares or runs (Home's Suspend and
-// open) says why it can't and reports it didn't start (finding 3). In Chromium over a made-up run, no guest. ~13 s.
+// open) says why it can't and reports it didn't start (finding 3); Detach there answered once the ports are emptied or
+// closed leaves the other tab its device (review/usb-locks-suspend-clock finding 2); Snapshot to a file asks about its
+// devices before the picker (review/usb-saves-spin-waits finding 5); a lock let go of and taken again at once is had
+// (finding 10). In Chromium over a made-up run, no guest. ~15 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -316,7 +319,7 @@ for (const what of ['kept', 'suspend'] as const) {
     const r = await page.evaluate(async (what) => {
       const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
       const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
-      const { UsbPorts } = await import('/web/app/usb-live.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
       const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
       const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
       const { keys } = await import('/web/app/areas/keys.svelte.ts' as string);
@@ -330,11 +333,11 @@ for (const what of ['kept', 'suspend'] as const) {
       // The device worker: the first attach on connector 0 stays opening (a slow device); the rest answer at once.
       const mc = new MessageChannel();
       let held = true;
-      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number }>) => {
+      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number; req?: number }>) => {
         const m = e.data;
         if (m.type === 'usb-attach' && m.connector === 0 && held) return void (held = false);
         const state = m.type === 'usb-attach' ? 'attached' : 'detached';
-        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page' }), 2);
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), 2);
       };
       const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
       const ports = new UsbPorts(mc.port1, locks);
@@ -487,7 +490,7 @@ for (const what of ['second save', 'question', 'held'] as const) {
     const r = await page.evaluate(async (what) => {
       const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
       const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
-      const { UsbPorts } = await import('/web/app/usb-live.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
       const { usbLock } = await import('/web/app/usb-ports.ts' as string);
       const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
       const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
@@ -501,11 +504,11 @@ for (const what of ['second save', 'question', 'held'] as const) {
       // The device worker: an attach on a connector answers after `slow[connector]` ms.
       const slow = [2, 2];
       const mc = new MessageChannel();
-      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number }>) => {
+      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number; req?: number }>) => {
         const m = e.data;
         const state = m.type === 'usb-attach' ? 'attached' : 'detached';
         const ms = m.type === 'usb-attach' ? slow[m.connector] : 2;
-        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page' }), ms);
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), ms);
       };
       const elsewhere = new Set<string>(); // the locks another tab's machine took
       const locks = { take: async (l: string) => !elsewhere.has(l), drop: noop, holder: async (l: string) => (elsewhere.has(l) ? 'Machine B' : undefined), takeFrom: async () => false };
@@ -609,7 +612,7 @@ for (const what of ['emptied', 'taken'] as const) {
     await page.goto(`${base}/tests/browser/core.html`);
     const r = await page.evaluate(async (what) => {
       const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
-      const { UsbPorts } = await import('/web/app/usb-live.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
       const { usbLock } = await import('/web/app/usb-ports.ts' as string);
       const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
       const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
@@ -618,10 +621,10 @@ for (const what of ['emptied', 'taken'] as const) {
       const entry = (id: string, connector: number) => ({ id, api: 'usb', vendorId: 0x2e8a, productId: 0xa, productName: `Stick ${id}`, serialNumber: id, connector, atStart: false });
       const entries = [entry('e1', 0), entry('e2', 0)];
       const mc = new MessageChannel();
-      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number }>) => {
+      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number; req?: number }>) => {
         const m = e.data;
         const state = m.type === 'usb-attach' ? 'attached' : 'detached';
-        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page' }), 2);
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), 2);
       };
       const elsewhere = new Set([usbLock(entries[0])]); // another tab's machine has e1
       const mine = new Set<string>();
@@ -668,7 +671,7 @@ for (const what of ['zero', 'attach'] as const) {
       const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
       const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
       const { UsbActions } = await import('/web/app/areas/usb-actions.ts' as string);
-      const { UsbPorts } = await import('/web/app/usb-live.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
       const { deviceName } = await import('/web/app/usb-ports.ts' as string);
       const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
       const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
@@ -681,11 +684,11 @@ for (const what of ['zero', 'attach'] as const) {
       const entries = [entry('e1', 0), entry('e2', 1)];
       const slow = [2, 2];
       const mc = new MessageChannel();
-      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number }>) => {
+      mc.port2.onmessage = (e: MessageEvent<{ type: string; connector: number; req?: number }>) => {
         const m = e.data;
         const state = m.type === 'usb-attach' ? 'attached' : 'detached';
         const ms = m.type === 'usb-attach' ? slow[m.connector] : 2;
-        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page' }), ms);
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), ms);
       };
       const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
       const ports = new UsbPorts(mc.port1, locks);
@@ -825,5 +828,162 @@ test('a Suspend asked while a save prepares or runs says why it can\'t and repor
   assert.deepEqual(r.twice, { started: false, notes: r.suspending }, 'while another Suspend prepares');
   assert.equal(r.firstStarted, true, 'the first Suspend started its save');
   assert.deepEqual(r.saves, ['snapshot', 'suspend'], 'one save each');
+  await page.close();
+});
+
+// review/usb-locks-suspend-clock finding 2: "Detach it there" answered after this machine can no longer take the device
+// (a save emptied its ports, or it stopped, while the question was open): the other tab keeps it, asked for nothing.
+// The real UsbRun, ports and device locks, two tabs as two Stores on one channel.
+for (const what of ['emptied', 'stopped'] as const) {
+  test(`"Detach it there" answered once the ports are ${what}: the other tab keeps the device`, { timeout: 30_000 }, async () => {
+    const page = await browser.newPage();
+    await page.goto(`${base}/tests/browser/core.html`);
+    const r = await page.evaluate(async (what) => {
+      const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
+      const { UsbLocks } = await import('/web/app/usb-live.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
+      const { usbLock } = await import('/web/app/usb-ports.ts' as string);
+      const { Store } = await import('/web/app/store.ts' as string);
+      const { memoryFiles, memoryRecords } = await import('/web/app/store-backends.ts' as string);
+      const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
+      const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
+      const { ask } = await import('/web/app/ask.svelte.ts' as string);
+      const noop = () => undefined;
+      const e1 = { id: 'e1', api: 'usb', vendorId: 0x2e8a, productId: 0xa, productName: 'Stick e1', serialNumber: `D-${what}`, connector: 0, atStart: false };
+      const channel = `waarm64-detach-there-${what}-${crypto.randomUUID()}`;
+      const [a, b] = [new Store(memoryRecords(), memoryFiles(), { channel }), new Store(memoryRecords(), memoryFiles(), { channel })];
+      const released: string[] = [];
+      const locksB = new UsbLocks(b, () => 'Machine B', (l: string) => {
+        released.push(l); // B's machine detaches it and lets go
+        locksB.drop(l);
+      });
+      const locksA = new UsbLocks(a, () => 'Machine A', noop);
+      await locksB.take(usbLock(e1));
+      const mc = new MessageChannel();
+      mc.port2.onmessage = (ev: MessageEvent<{ type: string; connector: number; req?: number }>) => {
+        const m = ev.data;
+        const state = m.type === 'usb-attach' ? 'attached' : 'detached';
+        setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), 2);
+      };
+      const ports = new UsbPorts(mc.port1, locksA);
+      const machine = { run: { live: () => true, usb: ports } };
+      const usbRun = new UsbRun({ machine, messages: { notify: noop }, view: { refresh: noop, pads: { rumble: noop } }, entries: { list: () => [e1], locks: locksA } });
+      power.state = 'running';
+      usb.follow({ on: () => true, running: () => !!machine.run.usb && isLive(power.state) });
+      ask.confirm = async () => {
+        if (what === 'emptied') await ports.detachAll();
+        else ports.close(); // the machine stopped while the question was open
+        return true;
+      };
+      const err = await usbRun.attach(e1).then(() => 'none', (x: Error) => x.name);
+      await new Promise((r) => setTimeout(r, 300)); // a release asked would have reached B by now
+      const out = { err, released: released.length, bHolds: locksB.mine(usbLock(e1)), on: ports.attached().length };
+      if (what === 'emptied') ports.close();
+      locksA.close();
+      locksB.close();
+      a.close();
+      b.close();
+      mc.port2.close();
+      return out;
+    }, what);
+    assert.deepEqual(r, { err: what === 'emptied' ? 'UsbEmptiedError' : 'UsbError', released: 0, bHolds: true, on: 0 });
+    await page.close();
+  });
+}
+
+// review/usb-saves-spin-waits finding 5: Snapshot to a file asks its USB question before the save picker: a No leaves no
+// file picked (Chromium creates or empties the picked file as the picker closes). The real UsbRun, ports and
+// SnapshotActions, the picker stubbed.
+test('Snapshot to a file asks about its USB devices before the save picker: a No picks no file', { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`);
+  const r = await page.evaluate(async () => {
+    const picked: string[] = [];
+    (window as unknown as { showSaveFilePicker: unknown }).showSaveFilePicker = async (o: { suggestedName: string }) => {
+      picked.push(o.suggestedName);
+      throw new DOMException('cancelled', 'AbortError');
+    };
+    const { SnapshotActions } = await import('/web/app/areas/snapshot-actions.ts' as string);
+    const { UsbRun } = await import('/web/app/areas/usb-attach.ts' as string);
+    const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
+    const { power, isLive } = await import('/web/app/areas/power.svelte.ts' as string);
+    const { usb } = await import('/web/app/areas/usb.svelte.ts' as string);
+    const { keys } = await import('/web/app/areas/keys.svelte.ts' as string);
+    const { ask } = await import('/web/app/ask.svelte.ts' as string);
+    const noop = () => undefined;
+    const e1 = { id: 'e1', api: 'usb', vendorId: 0x2e8a, productId: 0xa, productName: 'Stick e1', serialNumber: 'P1', connector: 0, atStart: false };
+    const mc = new MessageChannel();
+    mc.port2.onmessage = (ev: MessageEvent<{ type: string; connector: number; req?: number }>) => {
+      const m = ev.data;
+      const state = m.type === 'usb-attach' ? 'attached' : 'detached';
+      setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), 2);
+    };
+    const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
+    const ports = new UsbPorts(mc.port1, locks);
+    const run = { live: () => true, usb: ports, input: { hold: noop }, save: noop };
+    const machine = { run, name: 'm' };
+    const messages = { stateText: noop, notify: noop, setState: noop };
+    const usbRun = new UsbRun({ machine, messages, view: { refresh: noop, pads: { rumble: noop } }, entries: { list: () => [e1], locks } });
+    usb.follow({ on: () => true, running: () => !!machine.run.usb && isLive(power.state) });
+    const actions = new SnapshotActions({
+      machine,
+      messages,
+      agent: { syncClock: noop, dropCaches: async () => undefined, owesRenew: () => false },
+      refusal: async () => undefined,
+      askBytes: async () => 0,
+      emptyPorts: (r: unknown, w: 'snapshot' | 'suspend', before?: () => Promise<boolean>) => usbRun.emptyPorts(r, w, before),
+      plugBack: (r: unknown, was: unknown) => usbRun.plugBack(r, was),
+    });
+    power.state = 'running';
+    power.switching = power.saving = power.paused = false;
+    keys.live = true; // no built-in keyboard
+    await usbRun.attach(e1);
+    const asked: number[] = [];
+    ask.confirm = async () => {
+      asked.push(picked.length); // how many pickers had opened when the question came
+      return false; // No: the devices stay, nothing is saved
+    };
+    await actions.save({ toFile: true });
+    const no = { asked: [...asked], picked: picked.length, on: ports.attached().map((c: { name: string }) => c.name) };
+    // Yes, then the picker cancelled: nothing was unplugged.
+    asked.length = 0;
+    ask.confirm = async () => {
+      asked.push(picked.length);
+      return true;
+    };
+    await actions.save({ toFile: true });
+    const yes = { asked, picked: picked.length, on: ports.attached().map((c: { name: string }) => c.name) };
+    const out = { no, yes };
+    ports.close();
+    mc.port2.close();
+    return out;
+  });
+  assert.deepEqual(r.no, { asked: [0], picked: 0, on: ['Stick e1'] }, 'asked before any picker, and no picker after a No');
+  assert.deepEqual(r.yes, { asked: [0], picked: 1, on: ['Stick e1'] }, 'after a Yes, the picker; cancelled, nothing unplugged');
+  await page.close();
+});
+
+// review/usb-saves-spin-waits finding 10: a lock this page lets go of and takes again at once (a save's device coming
+// back right after the ports were emptied) is had: the page's own release, still on its way, doesn't refuse it.
+test('a device lock let go of and taken again at once is had', { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/tests/browser/core.html`);
+  const r = await page.evaluate(async () => {
+    const { UsbLocks } = await import('/web/app/usb-live.ts' as string);
+    const { Store } = await import('/web/app/store.ts' as string);
+    const { memoryFiles, memoryRecords } = await import('/web/app/store-backends.ts' as string);
+    const store = new Store(memoryRecords(), memoryFiles(), { channel: false });
+    const locks = new UsbLocks(store, () => 'Machine A', () => undefined);
+    const lock = `waarm64-usb:test-${crypto.randomUUID()}`;
+    let refused = 0;
+    for (let i = 0; i < 1000; i++) {
+      if (!(await locks.take(lock))) refused++;
+      locks.drop(lock);
+    }
+    locks.close();
+    store.close();
+    return { refused };
+  });
+  assert.deepEqual(r, { refused: 0 });
   await page.close();
 });

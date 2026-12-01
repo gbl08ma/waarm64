@@ -7,7 +7,8 @@ import type { UsbIdentity, UsbVirtual } from '../../usb-device.ts';
 import { ask } from '../ask.svelte.ts';
 import { listPads } from '../gamepads.ts';
 import { KEYBOARD_CONNECTOR, type UsbEntry } from '../shape.ts';
-import { findDevices, isGranted, UsbEmptiedError, UsbError, UsbHeldError, UsbPorts, type Api } from '../usb-live.ts';
+import { findDevices, isGranted, type Api } from '../usb-live.ts';
+import { UsbEmptiedError, UsbError, UsbHeldError, UsbPorts } from '../usb-run-ports.ts';
 import { deviceName, identityKey, identityOf as usbIdentity, usbLock } from '../usb-ports.ts';
 import type { Messages } from '../run/messages.ts';
 import { usbDetails } from '../run/messages.ts';
@@ -27,7 +28,7 @@ export type Unplugged = { connector: number; device: UsbIdentity | UsbVirtual; e
  * say the same.
  */
 const whyNotAttached = (err: unknown) =>
-  (msgOf(err)?.key === 'usb:usb-live.notAttached' || msgOf(err)?.key === 'usb:usb-attach.attachFailed') &&
+  (msgOf(err)?.key === 'usb:usb-run-ports.notAttached' || msgOf(err)?.key === 'usb:usb-attach.attachFailed') &&
   !(err instanceof UsbError)
     ? (err as Error).cause
     : err;
@@ -120,7 +121,7 @@ export class UsbRun {
     if (!p || !this.running())
       throw new MsgError('usb:usb-attach.attachFailed', { name }, { cause: new MsgError('usb:usb-actions.stopped') });
     if (p.connectorOf(e.id) >= 0) return;
-    const attach = () => p.attach(e.connector, usbIdentity(e), e.id);
+    const attach = (from = false) => p.attach(e.connector, usbIdentity(e), e.id, undefined, { from });
     const locks = this.#entries.locks;
     let who: string | undefined;
     const confirm = async () => {
@@ -136,13 +137,16 @@ export class UsbRun {
         : msg('usb:usb-attach.held.confirm.unknown', { name });
       return ask.confirm(question, { title: t('usb:usb-attach.held.title'), ok: t('usb:usb-attach.held.ok') });
     };
-    await takeHeld(attach, UsbHeldError, confirm, async () => {
-      if (!(await locks.takeFrom(usbLock(e))))
+    // The other tab is asked to let it go only by the attach, once nothing here refuses it (the ports emptied for a
+    // save or closed with their run, the connector taken meanwhile): its machine doesn't lose the device for nothing.
+    await takeHeld(attach, UsbHeldError, confirm, () =>
+      attach(true).catch((err: unknown) => {
+        if (!(err instanceof UsbHeldError)) throw err;
         throw who
           ? new MsgError('usb:usb-attach.held.kept', { name, who })
           : new MsgError('usb:usb-attach.held.kept.unknown', { name });
-      await attach();
-    });
+      }),
+    );
   }
 
   /** Another tab wants the device of `lock`: it is detached here. */
@@ -209,18 +213,30 @@ export class UsbRun {
   /**
    * Snapshot and Suspend need the ports empty (docs/usb.md "Snapshot and Suspend"): once the last save's devices are
    * back (`#back`), with devices attached it asks, naming them, and detaches them (asked again if more were attached
-   * during the question). Returns what was attached (to attach again after), or undefined when the user says no.
+   * during the question). `before`: a step of the save's between the question and the detach (Snapshot to a file's
+   * picker: after a No, none is picked), false to give up. Returns what was attached (to attach again after), or
+   * undefined when the user says no or `before` gives up.
    */
-  async emptyPorts(r: Run, what: 'snapshot' | 'suspend'): Promise<Unplugged | undefined> {
+  async emptyPorts(
+    r: Run,
+    what: 'snapshot' | 'suspend',
+    before?: () => Promise<boolean>,
+  ): Promise<Unplugged | undefined> {
     await this.#back;
     const p = r.usb;
-    if (!p) return [];
+    if (!p) return (await (before?.() ?? true)) ? [] : undefined;
     // The built-in keyboard goes out and back in without a question (the firmware's keyboard; Linux has its own).
     const key = (c: { connector: number; name: string }) => `${c.connector}:${c.name}`;
     let named = new Set<string>();
+    let step = before;
     for (;;) {
       const on = p.attached().filter((c) => !isKeyboard(c));
-      if (on.every((c) => named.has(key(c)))) return p.detachAll();
+      if (on.every((c) => named.has(key(c)))) {
+        if (!step) return p.detachAll();
+        if (!(await step())) return undefined;
+        step = undefined; // asked again only if more were attached during it
+        continue;
+      }
       if (!(await this.#askEmpty(on, what))) return undefined;
       named = new Set(on.map(key));
     }

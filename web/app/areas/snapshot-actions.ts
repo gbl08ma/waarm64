@@ -21,7 +21,7 @@ import { isLive, power } from './power.svelte.ts';
 export type Unplugged = Awaited<ReturnType<NonNullable<Run['usb']>['detachAll']>>;
 export type SnapshotDeps = Core & {
   /** Snapshot and Suspend need the USB ports empty (web/app/areas/usb-actions.ts). */
-  emptyPorts(r: Run, what: 'snapshot' | 'suspend'): Promise<Unplugged | undefined>;
+  emptyPorts(r: Run, what: 'snapshot' | 'suspend', before?: () => Promise<boolean>): Promise<Unplugged | undefined>;
   plugBack(r: Run, was: Unplugged | undefined): Promise<void>;
   /** The bytes a snapshot would hold for the 3D resources (the GPU worker's count; web/app/areas/snapshot-asks.ts). */
   askBytes(r: Run): Promise<number>;
@@ -80,12 +80,13 @@ export class SnapshotActions {
     return r.live() && !power.busy && isLive(power.state);
   }
   /**
-   * The USB ports emptied for a save (`emptyPorts`), if the run is still `#ready` after: what was detached. Undefined
-   * when the user said no, or the machine moved on during the question (a stop, another save): then what was detached
-   * is attached again at once, the built-in keyboard too.
+   * The USB ports emptied for a save (`emptyPorts`, with the save's `before` step between its question and the detach),
+   * if the run is still `#ready` after: what was detached. Undefined when the user said no, `before` gave up, or the
+   * machine moved on during the question (a stop, another save): then what was detached is attached again at once, the
+   * built-in keyboard too.
    */
-  async #emptied(r: Run, what: 'snapshot' | 'suspend') {
-    const unplugged = await this.#d.emptyPorts(r, what);
+  async #emptied(r: Run, what: 'snapshot' | 'suspend', before?: () => Promise<boolean>) {
+    const unplugged = await this.#d.emptyPorts(r, what, before);
     if (!unplugged || this.#ready(r)) return unplugged;
     await this.#d.plugBack(r, unplugged);
     return undefined;
@@ -220,19 +221,23 @@ export class SnapshotActions {
     });
   }
 
-  /** Asked first, a large 3D state; then the picker (a cancel: none); then the USB ports emptied. */
+  /**
+   * Asked first, a large 3D state and the USB devices to unplug (a No: no file picked, as Chromium creates or empties the
+   * picked file when the picker closes); then the picker (a cancel: none); then the USB ports emptied.
+   */
   async #toFile(r: Run, suggestedName: string) {
-    // A large 3D state is asked about first (its OK is a click: the picker after it has its user activation).
+    // The questions' OK is a click: the picker after them has its user activation.
     if (!(await this.#graphicsOk(r)) || !this.#ready(r)) return undefined;
     // The picker next, as a disk's Export does. The machine isn't stopped, so nothing is asked.
     const type = {
       description: t('snapshots:snapshot-actions.fileType'),
       accept: { 'application/octet-stream': [SNAPSHOT_SUFFIX] },
     };
-    const handle = await savePicker(suggestedName, type);
-    if (handle === false || !this.#ready(r)) return undefined; // cancelled, or the machine moved on while the picker was open
-    const unplugged = await this.#emptied(r, 'snapshot');
-    return unplugged && { handle, unplugged };
+    // Cancelled (false), or the machine moved on while the picker was open: given up.
+    let handle: FileSystemFileHandle | undefined | false;
+    const picked = async () => (handle = await savePicker(suggestedName, type)) !== false && this.#ready(r);
+    const unplugged = await this.#emptied(r, 'snapshot', picked);
+    return unplugged && handle !== false && { handle, unplugged };
   }
 
   async #saveFile(

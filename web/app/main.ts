@@ -243,7 +243,7 @@ const problems = new Problems({
 const diskExport = new DiskExport(core, (dialog) => trimActions.beforeExport(dialog), files);
 const snapshots = new SnapshotActions({
   ...core,
-  emptyPorts: (r, what) => usbRun.emptyPorts(r, what),
+  emptyPorts: (r, what, before) => usbRun.emptyPorts(r, what, before),
   plugBack: (r, was) => usbRun.plugBack(r, was),
   agent: agentActions,
   askBytes: gpuBytes(replies.bytes),

@@ -137,8 +137,8 @@ export class Usb {
   }
 
   private message(m: UsbToWorker) {
-    if (m?.type === 'usb-attach') void this.attach(m.connector, m.device);
-    else if (m?.type === 'usb-detach') this.detach(m.connector, 'page');
+    if (m?.type === 'usb-attach') void this.attach(m.connector, m.device, true, m.req);
+    else if (m?.type === 'usb-detach') this.detach(m.connector, 'page', m.req);
     else if (m?.type === 'usb-key') {
       const dev = this.plugged[m.connector]?.dev;
       if (dev instanceof UsbKeyboard) {
@@ -154,9 +154,11 @@ export class Usb {
   /**
    * Plugs `device` into `connector`: opened (a virtual device at once, so in deterministic mode the
    * plug lands before the vCPU runs on), then posted to the core, then `usb-state` attached (or error),
-   * the one answer to the page's `usb-attach` (none with `reply` false: the devices plugged in at start).
+   * the one answer to the page's `usb-attach` (none with `reply` false: the devices plugged in at start), carrying its
+   * `req`.
    */
-  async attach(connector: number, device: UsbIdentity | UsbVirtual, reply = true): Promise<UsbState> {
+  async attach(connector: number, device: UsbIdentity | UsbVirtual, reply = true, req?: number): Promise<UsbState> {
+    const id = req === undefined ? {} : { req };
     const fail = (e: unknown, detail?: UsbProblem[]): UsbState => {
       const m: UsbState = {
         type: 'usb-state',
@@ -165,6 +167,7 @@ export class Usb {
         message: String((e as Error)?.message ?? e),
         error: toWire(e),
         ...(detail?.length ? { detail } : {}),
+        ...id,
       };
       if (reply) this.post(m);
       return m;
@@ -229,6 +232,7 @@ export class Usb {
       device,
       speed: dev.speed,
       ...(dev.problems?.length ? { problems: dev.problems } : {}),
+      ...id,
     };
     if (reply) this.post(m);
     return m;
@@ -239,8 +243,8 @@ export class Usb {
     if (this.gens[connector] === gen) this.detach(connector, 'unplugged');
   }
 
-  /** Unplugs `connector`: the device is released, the core fails its TDs, the guest sees a disconnect. */
-  detach(connector: number, reason: 'unplugged' | 'guest' | 'page' = 'page'): UsbState {
+  /** Unplugs `connector`: the device is released, the core fails its TDs, the guest sees a disconnect (`req`: the page's request this answers). */
+  detach(connector: number, reason: 'unplugged' | 'guest' | 'page' = 'page', req?: number): UsbState {
     const p = this.plugged[connector];
     const opening = this.opening.get(connector);
     if (opening) opening.cancelled = true; // its device is let go of when it opens (the page has heard `detached`)
@@ -251,7 +255,13 @@ export class Usb {
       p.dev.detach();
       this.completion([connector, CPL_DETACH, 0]);
     }
-    const m: UsbState = { type: 'usb-state', connector, state: 'detached', reason };
+    const m: UsbState = {
+      type: 'usb-state',
+      connector,
+      state: 'detached',
+      reason,
+      ...(req === undefined ? {} : { req }),
+    };
     this.post(m);
     return m;
   }
