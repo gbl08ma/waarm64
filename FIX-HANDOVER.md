@@ -73,7 +73,7 @@ quoted exactly).
 Loops 1-59 done (closed: #290, #284, #285, #138, #327, #328, #286, #329, #202, #55, #287, #289, #332, #273, #154, #268, #337, #338, #299, #339, #145, #146, #147, #150, #164, #41, #342, #343, #344, #345;
 loops 8, 11, 14, 16-23, 25, 26, 28-33, 36, 37, 39, 41, 45-49, 51, 52, 55, 56, 57 and 59 fixed review findings): each loop's commit and its issue's comment hold the detail. Review
 branches with rows left below (deleted when their rows are done): `review/resume-snapcopy-x11`,
-`review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`, `review/intro-close-errors`, `review/crash-videodelay-spin`, `review/usb-lock-flush-spin`, `review/usb-saves-spin-waits`, `review/usb-locks-suspend-clock`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
+`review/names-jithost-suspend`, `review/device-errors-suspend-start`, `review/names-pause-suspend`, `review/sound-renew-overlay-asks`, `review/console-renew-save-mic`, `review/apk-renew-save-ram`, `review/intro-close-errors`, `review/crash-videodelay-spin`, `review/usb-lock-flush-spin`, `review/usb-locks-suspend-clock`. #334 and #335 (JIT-stress's spin variants barely run compiled code;
 ci-jit.sh at ~711 s) are Measurements, outside the track's scope. Next review after loop 61. Next: loop 60, row 1.
 
 ## The queue (the first is next)
