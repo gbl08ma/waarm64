@@ -415,7 +415,7 @@ test("a machine that stops by itself keeps its lock and folders until its worker
   await page.clock.install();
   await page.goto(`${base}/tests/browser/core.html`);
   const TAIL_MS = 2000;
-  type Seen = { running: boolean; foldersEnded: number };
+  type Seen = { running: boolean; foldersEnded: number; usb: boolean; stops: number };
   type Case = {
     runner: { lock: { drop: () => void } };
     stopped: () => void;
@@ -453,8 +453,11 @@ test("a machine that stops by itself keeps its lock and folders until its worker
       const usbHeld = async () => (await navigator.locks.query()).held?.some((l) => l.name === usbLock(stick)) ?? false;
       const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
       const id = `m-${how}-${crypto.randomUUID()}`;
-      // A machine worker that says `stopped` only when told (its stop shutting a panicked VM down).
-      const worker = Object.assign(new EventTarget(), { postMessage: noop, terminate: noop });
+      // A machine worker that says `stopped` only when told (its stop shutting a panicked VM down). It counts the
+      // `stop`s it's told: a panic's comes after the tail, for the rest of its trace to reach the terminal.
+      let stops = 0;
+      const postMessage = (m: { type: string }) => void (m.type === 'stop' && stops++);
+      const worker = Object.assign(new EventTarget(), { postMessage, terminate: noop });
       const stopped = () => worker.dispatchEvent(new MessageEvent('message', { data: { type: 'stopped' } }));
       const machine: Record<string, unknown> = { name: 'm', stored: { record: { id, name: 'm', attachments: [] }, disks: new Map() } };
       const ch = { serial: new MessageChannel(), display: new MessageChannel(), netLinks: [] };
@@ -471,7 +474,7 @@ test("a machine that stops by itself keeps its lock and folders until its worker
         folders: { end: () => void ended.push(Date.now()) },
         later: { problems: () => ({ table: {}, retry: {} }) },
       });
-      const state = async () => ({ running: await isRunning(id), foldersEnded: ended.length, usb: await usbHeld() });
+      const state = async () => ({ running: await isRunning(id), foldersEnded: ended.length, usb: await usbHeld(), stops });
       (window as unknown as { __case: unknown }).__case = { runner, stopped, state, tick, ch };
       const seen: Record<string, unknown> = { owned: await runner.own() };
       runner.ended(run, how === 'off' ? {} : { problem: 'panic' });
@@ -500,12 +503,19 @@ test("a machine that stops by itself keeps its lock and folders until its worker
     await step(async (c) => (c.ch.serial.port1.close(), c.ch.display.port1.close()));
     out[how] = seen;
   }
+  // `stops`: the worker told to stop at once on an `off`, after the tail on a panic (a stop during it: by the stop).
   const held = { running: true, foldersEnded: 0, usb: true };
-  const gone = { running: false, foldersEnded: 1, usb: false };
+  const gone = { running: false, foldersEnded: 1, usb: false, stops: 1 };
   assert.deepEqual(out, {
-    panic: { owned: true, justAfter: held, tail: held, closed: gone },
-    off: { owned: true, justAfter: held, closed: gone },
-    'panic-then-start': { owned: true, justAfter: held, restarted: true, restartedUsb: false, afterTail: { running: true, foldersEnded: 1, usb: false } },
+    panic: { owned: true, justAfter: { ...held, stops: 0 }, tail: { ...held, stops: 1 }, closed: gone },
+    off: { owned: true, justAfter: { ...held, stops: 1 }, closed: gone },
+    'panic-then-start': {
+      owned: true,
+      justAfter: { ...held, stops: 0 },
+      restarted: true,
+      restartedUsb: false,
+      afterTail: { running: true, foldersEnded: 1, usb: false, stops: 1 },
+    },
   });
   await page.close();
 });

@@ -1089,6 +1089,9 @@ pub fn boot(b: &Boot) -> Run {
         let mut input = input;
         // After a budget cut short by a snapshot: the rest of the unbroken run's budget, which ends at its boundary.
         let mut rest: Option<u64> = None;
+        // Whether the continuation of a cut budget skips its first pump: the unbroken run pumps at the cut's step
+        // only after a DEVICE exit there (a cut that ends on one, its last instruction a device's, keeps the pump).
+        let mut skip_pump = false;
         loop {
             // As web/vm.ts `run`: DEVICE exits are handled within one budget,
             // which stops at the input's step (and at a snapshot's).
@@ -1097,7 +1100,7 @@ pub fn boot(b: &Boot) -> Run {
                 _ => 100_000_000,
             };
             // The input's step and the USB events' were within it when it was taken.
-            let cut = rest.is_some();
+            let cut = core::mem::take(&mut skip_pump);
             let budget = rest.take().unwrap_or(budget);
             // USB plugs at their steps (web/vm.ts `runToPowerOff`), exactly there.
             while let Some(&(at, c, o)) = usb_events.peek()
@@ -1123,6 +1126,7 @@ pub fn boot(b: &Boot) -> Run {
             };
             let mut ran = 0;
             let mut first = true;
+            let mut device_end = false; // the budget ended on a DEVICE exit
             let kind = loop {
                 if !(core::mem::take(&mut first) && cut) && pump(&vm, &mut queued) {
                     deliveries.push(steps + ran);
@@ -1143,6 +1147,7 @@ pub fn boot(b: &Boot) -> Run {
                 }
                 backends.poll(&vm);
                 if ran == budget {
+                    device_end = true;
                     break exit::BUDGET;
                 }
             };
@@ -1173,6 +1178,7 @@ pub fn boot(b: &Boot) -> Run {
                     flush_only,
                 ));
                 rest = (budget < whole).then_some(whole - budget);
+                skip_pump = rest.is_some() && !device_end;
             }
             match kind {
                 exit::BUDGET | exit::TX_FULL if steps < max_steps => {}

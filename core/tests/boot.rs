@@ -437,6 +437,24 @@ fn console_input_past_a_budget_survives_snapshots() {
     assert_eq!(cut.snapshots.len(), at.len());
     assert_eq!(cut.deliveries, whole.deliveries);
     assert_eq!(cut.steps, whole.steps);
+    // Cuts at deliveries within a budget: the unbroken run pumped there after a DEVICE exit, which the cut run's budget
+    // ends at, so its continuation pumps there too (review/usbworker-locks-x11 finding 9).
+    let mid: Vec<u64> = whole
+        .deliveries
+        .iter()
+        .copied()
+        .filter(|&d| d > s && !(d - s).is_multiple_of(100_000_000))
+        .collect();
+    assert!(mid.len() >= 3, "no deliveries within a budget: {mid:?}");
+    let at = [mid[0], mid[mid.len() / 2], mid[mid.len() - 1]];
+    let cut = boot(&at);
+    eprintln!(
+        "[{}] at {at:?} deliveries {:?}",
+        cut.summary, cut.deliveries
+    );
+    assert_eq!(cut.snapshots.len(), at.len());
+    assert_eq!(cut.deliveries, whole.deliveries);
+    assert_eq!(cut.steps, whole.steps);
 }
 
 /// Parallel SMP through snapshots (M8 phase C loop 2): each stretch runs a
