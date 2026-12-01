@@ -181,8 +181,12 @@ self.onmessage = (e: MessageEvent<ToDeviceWorker>) => {
     );
   } else if (m.type === 'release') devices?.release();
   else {
-    // `close`. What the backends hold back (a shared folder's write sessions) lands first, bounded: a host that doesn't answer doesn't keep the page.
-    void Promise.race([devices?.drain().catch(() => {}), new Promise((r) => setTimeout(r, CLOSE_MS))]).then(() => {
+    // `close`. What the backends hold back (a shared folder's write sessions) lands first, and the USB devices are closed
+    // meanwhile (the page lets go of their locks once this answers: web/app/usb-run-ports.ts `close`), bounded: a host
+    // that doesn't answer doesn't keep the page (the workers' end closes the devices then).
+    const usb = devices?.closeUsb();
+    const drained = Promise.all([devices?.drain().catch(() => {}), usb]);
+    void Promise.race([drained, new Promise((r) => setTimeout(r, CLOSE_MS))]).then(() => {
       const stats = devices?.stats(); // the blk devices' timers (spec `stats`), before close
       devices?.close();
       // No `self.close()`: a nested worker's own close goes through its owner, and Chromium strands it as it does a

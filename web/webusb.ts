@@ -306,6 +306,11 @@ export type WebUsbOptions = {
   gone?: () => void;
   /** Called once when it's detached, with its release and close (the opener waits for them before opening it again). */
   detached?: (closed: Promise<void>) => void;
+  /**
+   * Whether the device is still this session's (`deviceTurns`): one a later open took over (it waited past this one's
+   * open or close) is neither released nor closed by it.
+   */
+  mine?: () => boolean;
 };
 
 /** An open failed, or left nothing the guest could use; `problems` says why, for the page. */
@@ -353,7 +358,7 @@ export async function openWebUsb(dev: WebUsbDeviceLike, opts: WebUsbOptions = {}
   try {
     await p.init();
   } catch (e) {
-    await dev.close().catch(() => {});
+    if (opts.mine?.() !== false) await dev.close().catch(() => {});
     if (e instanceof UsbOpenError) throw e;
     throw new UsbOpenError(
       'usb:webusb.readFailed',
@@ -686,6 +691,7 @@ export class WebUsbPassthrough implements UsbDevice {
     const dev = this.dev;
     const held = [...this.claimed];
     const closed = this.serial(async () => {
+      if (this.opts.mine?.() === false) return; // a later open has the device now: it isn't closed under it
       for (const n of held) await dev.releaseInterface(n).catch(() => {});
       await dev.close().catch(() => {});
     });
@@ -882,8 +888,48 @@ export function pickDevice<D extends { vendorId: number; productId: number; seri
   return same[id.serialNumber ? 0 : (id.index ?? 0)];
 }
 
-/** How long a re-open waits for the device's last close before it goes ahead (ms). */
-const CLOSE_WAIT = 3000;
+/** How long a re-open waits for the device's last close (or open) before it goes ahead (ms). */
+export const CLOSE_WAIT = 3000;
+
+/** A session's turn with a host device (`deviceTurns`). */
+export type DeviceTurn = {
+  /** Whether the device is still this session's: no later open has taken it over. */
+  mine: () => boolean;
+  /** The session is over: its open failed, or its detach's release and close (`closed`) ended. */
+  end: (closed?: Promise<unknown>) => void;
+};
+
+/**
+ * One session of a host device at a time in this worker (docs/usb.md "The WebUSB passthrough"): an open waits for the
+ * device's last session to end (its open failing, or its detach's release and close), for at most `wait` ms, since a
+ * wedged device's open or close may never end; then the device is its session's. A session a later open waited past
+ * (its open still running after a detach gave up on it, or its close) leaves the device alone (`mine`): the new
+ * session's device isn't released or closed under it. WebHID's opener takes its turns the same way.
+ */
+export function deviceTurns(wait: number) {
+  const last = new WeakMap<object, Promise<unknown>>();
+  const holder = new WeakMap<object, object>();
+  return async (dev: object): Promise<DeviceTurn> => {
+    const before = last.get(dev);
+    const { promise: over, resolve } = Promise.withResolvers<undefined>();
+    last.set(dev, over);
+    if (before) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([before, new Promise<void>((r) => (timer = setTimeout(r, wait)))]);
+      clearTimeout(timer);
+    }
+    const me = {};
+    holder.set(dev, me);
+    return {
+      mine: () => holder.get(dev) === me,
+      end: (closed = Promise.resolve()) =>
+        void closed.then(
+          () => resolve(undefined),
+          () => resolve(undefined),
+        ),
+    };
+  };
+}
 
 /**
  * The device worker's opener for `api: 'usb'` identities: finds the granted device, opens it, and
@@ -891,19 +937,13 @@ const CLOSE_WAIT = 3000;
  * `closeWait`: the longest an open waits for the device's last close (ms).
  */
 export function webUsbOpener(usb: WebUsbLike, closeWait = CLOSE_WAIT) {
-  /** A detached device's release and close, still running: an open of it waits (an `opened` device would be closed under it). */
-  const closing = new WeakMap<WebUsbDeviceLike, Promise<void>>();
+  // An open waits for the device's last session (an `opened` device would be closed under it), within the bound: a
+  // close queued behind a transfer that never settles (WebUSB's have no deadline) would hold every later open of it.
+  const turns = deviceTurns(closeWait);
   return async (id: UsbIdentity, ctx: { gone?: () => void } = {}): Promise<WebUsbPassthrough> => {
     const dev = pickDevice(await usb.getDevices(), id);
     if (!dev) throw notFound();
-    const closed = closing.get(dev);
-    if (closed) {
-      // A close queued behind a transfer that never settles (a wedged device: WebUSB's have no deadline) would hold
-      // every later open of the device: past the bound the open goes ahead.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([closed, new Promise<void>((r) => (timer = setTimeout(r, closeWait)))]);
-      clearTimeout(timer);
-    }
+    const turn = await turns(dev);
     let p: WebUsbPassthrough | null = null;
     const onDisconnect = (e: { device: WebUsbDeviceLike }) => {
       if (e.device !== dev) return;
@@ -922,13 +962,15 @@ export function webUsbOpener(usb: WebUsbLike, closeWait = CLOSE_WAIT) {
     try {
       p = await openWebUsb(dev, {
         gone,
+        mine: turn.mine,
         detached: (closed) => {
           usb.removeEventListener('disconnect', onDisconnect);
-          closing.set(dev, closed);
+          turn.end(closed);
         },
       });
     } catch (e) {
       usb.removeEventListener('disconnect', onDisconnect);
+      turn.end();
       throw e;
     }
     return p;

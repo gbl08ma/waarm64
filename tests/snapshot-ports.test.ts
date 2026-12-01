@@ -340,7 +340,7 @@ for (const what of ['kept', 'suspend'] as const) {
         const state = m.type === 'usb-attach' ? 'attached' : 'detached';
         setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), 2);
       };
-      const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
+      const locks = { take: async () => true, drop: noop, dropAfter: noop, holder: async () => undefined, takeFrom: async () => true };
       const ports = new UsbPorts(mc.port1, locks);
       const onPorts = () => ports.attached().map((c: { connector: number }) => c.connector).sort();
       const notes: string[][] = [];
@@ -357,7 +357,7 @@ for (const what of ['kept', 'suspend'] as const) {
               // `suspended`: the machine stopped (web/app/run/worker-messages.ts `state`, web/app/run/runner.ts `ended`).
               power.saving = power.paused = false;
               power.state = 'suspended';
-              ports.close();
+              ports.close(Promise.resolve());
             } else o.done({ type: 'snapshot-done', pins: [], bytes: 1, pausedMs: 1 });
           })();
         },
@@ -393,7 +393,7 @@ for (const what of ['kept', 'suspend'] as const) {
       await start;
       for (let i = 0; i < 20; i++) await tick();
       const after = onPorts();
-      if (what === 'kept') ports.close();
+      if (what === 'kept') ports.close(Promise.resolve());
       mc.port2.close();
       return { during: [...new Set(seen.map((s) => s.join()))], after, notes, saving: power.saving };
     }, what);
@@ -431,7 +431,26 @@ test("a machine that stops by itself keeps its lock and folders until its worker
       const { Runner } = await import('/web/app/run/runner.ts' as string);
       const { Run } = await import('/web/app/run/run.ts' as string);
       const { isRunning } = await import('/web/app/machines.ts' as string);
+      const { UsbLocks } = await import('/web/app/usb-live.ts' as string);
+      const { UsbPorts } = await import('/web/app/usb-run-ports.ts' as string);
+      const { usbLock } = await import('/web/app/usb-ports.ts' as string);
+      const { Store } = await import('/web/app/store.ts' as string);
+      const { memoryFiles, memoryRecords } = await import('/web/app/store-backends.ts' as string);
       const noop = () => undefined;
+      // review/usbworker-locks-x11 finding 1: a WebUSB device attached on the run's ports (a device worker that
+      // attaches what it's asked): its lock is held until the worker closed the run, as the machine's.
+      const store = new Store(memoryRecords(), memoryFiles(), { channel: false });
+      const locks = new UsbLocks(store, () => 'm', noop);
+      const usbCh = new MessageChannel();
+      usbCh.port2.onmessage = (e: MessageEvent<{ type: string; connector: number; device: unknown; req?: number }>) => {
+        const m = e.data;
+        if (m.type === 'usb-attach')
+          usbCh.port2.postMessage({ type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high', req: m.req });
+      };
+      const ports = new UsbPorts(usbCh.port1, locks);
+      const stick = { api: 'usb', vendorId: 0x2e8a, productId: 0xa, serialNumber: `F1-${how}-${crypto.randomUUID()}` };
+      await ports.attach(0, stick);
+      const usbHeld = async () => (await navigator.locks.query()).held?.some((l) => l.name === usbLock(stick)) ?? false;
       const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
       const id = `m-${how}-${crypto.randomUUID()}`;
       // A machine worker that says `stopped` only when told (its stop shutting a panicked VM down).
@@ -440,7 +459,7 @@ test("a machine that stops by itself keeps its lock and folders until its worker
       const machine: Record<string, unknown> = { name: 'm', stored: { record: { id, name: 'm', attachments: [] }, disks: new Map() } };
       const ch = { serial: new MessageChannel(), display: new MessageChannel(), netLinks: [] };
       const input = { hold: noop, detach: noop, mouseLock: noop, held: () => false };
-      const run = new Run(machine, { worker, input, ch, usb: { close: noop } });
+      const run = new Run(machine, { worker, input, ch, usb: ports });
       machine.run = run;
       const ended: number[] = [];
       const runner = new Runner({
@@ -452,7 +471,7 @@ test("a machine that stops by itself keeps its lock and folders until its worker
         folders: { end: () => void ended.push(Date.now()) },
         later: { problems: () => ({ table: {}, retry: {} }) },
       });
-      const state = async () => ({ running: await isRunning(id), foldersEnded: ended.length });
+      const state = async () => ({ running: await isRunning(id), foldersEnded: ended.length, usb: await usbHeld() });
       (window as unknown as { __case: unknown }).__case = { runner, stopped, state, tick, ch };
       const seen: Record<string, unknown> = { owned: await runner.own() };
       runner.ended(run, how === 'off' ? {} : { problem: 'panic' });
@@ -464,6 +483,7 @@ test("a machine that stops by itself keeps its lock and folders until its worker
         stopped();
         await stop;
         seen.restarted = await runner.own();
+        seen.restartedUsb = await usbHeld(); // the stop's close let go of the device: not the tail's end
       }
       return seen;
     }, how);
@@ -480,12 +500,12 @@ test("a machine that stops by itself keeps its lock and folders until its worker
     await step(async (c) => (c.ch.serial.port1.close(), c.ch.display.port1.close()));
     out[how] = seen;
   }
-  const held = { running: true, foldersEnded: 0 };
-  const gone = { running: false, foldersEnded: 1 };
+  const held = { running: true, foldersEnded: 0, usb: true };
+  const gone = { running: false, foldersEnded: 1, usb: false };
   assert.deepEqual(out, {
     panic: { owned: true, justAfter: held, tail: held, closed: gone },
     off: { owned: true, justAfter: held, closed: gone },
-    'panic-then-start': { owned: true, justAfter: held, restarted: true, afterTail: { running: true, foldersEnded: 1 } },
+    'panic-then-start': { owned: true, justAfter: held, restarted: true, restartedUsb: false, afterTail: { running: true, foldersEnded: 1, usb: false } },
   });
   await page.close();
 });
@@ -525,7 +545,7 @@ for (const what of ['second save', 'question', 'held'] as const) {
         setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), ms);
       };
       const elsewhere = new Set<string>(); // the locks another tab's machine took
-      const locks = { take: async (l: string) => !elsewhere.has(l), drop: noop, holder: async (l: string) => (elsewhere.has(l) ? 'Machine B' : undefined), takeFrom: async () => false };
+      const locks = { take: async (l: string) => !elsewhere.has(l), drop: noop, dropAfter: noop, holder: async (l: string) => (elsewhere.has(l) ? 'Machine B' : undefined), takeFrom: async () => false };
       const ports = new UsbPorts(mc.port1, locks);
       const onPorts = () => ports.attached().filter((c: { state: string }) => c.state === 'attached').map((c: { connector: number }) => c.connector).sort();
       const notes: string[][] = [];
@@ -596,7 +616,7 @@ for (const what of ['second save', 'question', 'held'] as const) {
       for (let i = 0; i < 200 && ports.attached().some((c: { state: string }) => c.state !== 'attached'); i++) await tick();
       await tick(400);
       const after = onPorts();
-      ports.close();
+      ports.close(Promise.resolve());
       mc.port2.close();
       const left = text(msg('usb:usb-attach.held.left', { name: names[0], who: 'Machine B' }));
       return { after, notes, asked: asked.map((q) => names.filter((n) => q.includes(n))), left, saving: power.saving };
@@ -645,6 +665,7 @@ for (const what of ['emptied', 'taken'] as const) {
       const locks = {
         take: async (l: string) => !elsewhere.has(l) && !!mine.add(l),
         drop: (l: string) => void mine.delete(l),
+        dropAfter: (l: string, _by: unknown, closed: Promise<unknown>) => void closed.then(() => mine.delete(l)),
         holder: async (l: string) => (elsewhere.has(l) ? 'Machine B' : undefined),
         takeFrom: async (l: string) => (elsewhere.delete(l), mine.add(l), true), // B lets it go
       };
@@ -662,7 +683,7 @@ for (const what of ['emptied', 'taken'] as const) {
       };
       const err = await usbRun.attach(entries[0]).then(() => 'none', (e: Error) => e.name);
       const out = { err, held: [...mine].filter((l) => l === usbLock(entries[0])).length, on: ports.attached().map((c: { name: string }) => c.name) };
-      ports.close();
+      ports.close(Promise.resolve());
       mc.port2.close();
       return out;
     }, what);
@@ -704,7 +725,7 @@ for (const what of ['zero', 'attach'] as const) {
         const ms = m.type === 'usb-attach' ? slow[m.connector] : 2;
         setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), ms);
       };
-      const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
+      const locks = { take: async () => true, drop: noop, dropAfter: noop, holder: async () => undefined, takeFrom: async () => true };
       const ports = new UsbPorts(mc.port1, locks);
       const notes: string[][] = [];
       const messages = { stateText: noop, notify: (m: unknown) => notes.push([words(m).headline, ...words(m).details]), setState: noop };
@@ -750,7 +771,7 @@ for (const what of ['zero', 'attach'] as const) {
       for (let i = 0; i < 200 && ports.attached().some((c: { state: string }) => c.state !== 'attached'); i++) await tick();
       await tick(100);
       const on = ports.attached().map((c: { connector: number; name: string }) => `${c.connector}:${c.name}`);
-      ports.close();
+      ports.close(Promise.resolve());
       mc.port2.close();
       const zero = deviceName({ api: 'virtual', kind: 'gadget-zero' });
       return { during, on, zero, notes: notes.filter((n) => n.length > 1 || n[0].includes('Stick')) };
@@ -886,13 +907,13 @@ for (const what of ['emptied', 'stopped'] as const) {
       usb.follow({ on: () => true, running: () => !!machine.run.usb && isLive(power.state) });
       ask.confirm = async () => {
         if (what === 'emptied') await ports.detachAll();
-        else ports.close(); // the machine stopped while the question was open
+        else ports.close(Promise.resolve()); // the machine stopped while the question was open
         return true;
       };
       const err = await usbRun.attach(e1).then(() => 'none', (x: Error) => x.name);
       await new Promise((r) => setTimeout(r, 300)); // a release asked would have reached B by now
       const out = { err, released: released.length, bHolds: locksB.mine(usbLock(e1)), on: ports.attached().length };
-      if (what === 'emptied') ports.close();
+      if (what === 'emptied') ports.close(Promise.resolve());
       locksA.close();
       locksB.close();
       a.close();
@@ -932,7 +953,7 @@ test('Snapshot to a file asks about its USB devices before the save picker: a No
       const state = m.type === 'usb-attach' ? 'attached' : 'detached';
       setTimeout(() => mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state, reason: 'page', req: m.req }), 2);
     };
-    const locks = { take: async () => true, drop: noop, holder: async () => undefined, takeFrom: async () => true };
+    const locks = { take: async () => true, drop: noop, dropAfter: noop, holder: async () => undefined, takeFrom: async () => true };
     const ports = new UsbPorts(mc.port1, locks);
     const run = { live: () => true, usb: ports, input: { hold: noop }, save: noop };
     const machine = { run, name: 'm' };
@@ -968,7 +989,7 @@ test('Snapshot to a file asks about its USB devices before the save picker: a No
     await actions.save({ toFile: true });
     const yes = { asked, picked: picked.length, on: ports.attached().map((c: { name: string }) => c.name) };
     const out = { no, yes };
-    ports.close();
+    ports.close(Promise.resolve());
     mc.port2.close();
     return out;
   });

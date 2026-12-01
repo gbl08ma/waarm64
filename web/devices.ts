@@ -930,12 +930,20 @@ export class Devices {
     );
   }
 
+  /**
+   * Lets go of the USB devices at once (the machine stops); resolves once they are closed, each within
+   * web/usb.ts's `DETACH_WAIT`. `close` does it too: the device worker's close starts it beside the backends' drain.
+   */
+  closeUsb(): Promise<void> {
+    return this.usb?.close() ?? Promise.resolve();
+  }
+
   /** Releases the backends' files (an overlay's handles lock them). */
   close() {
     for (const b of this.backends) b.close?.();
     this.inflate?.close(); // after the disks that read through it (host-code.md: a pool ends with its thread)
     this.sources.forEach(releaseRam); // a blk device's close leaves its ramdisk (a source that takes writes) alone
-    this.usb?.close();
+    void this.closeUsb();
     // End `serve`: its pending Atomics.waitAsync would otherwise keep the VM's memory alive for
     // good (Node's parallel runs, where the backends share the VM's thread: ~10 MB a boot).
     this.closed = true;

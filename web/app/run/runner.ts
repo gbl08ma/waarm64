@@ -340,14 +340,15 @@ export class Runner {
    * closed the machine (`Run.close`); a panicked guest's after `PANIC_TAIL_MS`, for the rest of its panic's trace to
    * reach the terminal: it can't come back by itself (it hangs, or its reset is ignored: the worker keeps the crash on
    * show). The run stays the page's until the next stop, but a stopped machine's tab runs nothing and keeps none of its
-   * memory (its RAM, the framebuffer's animation frames, the status timer). Its lock and folders go once the worker
-   * closed it, as at a stop (`#stopRun`, which takes over a run it stops meanwhile): its disks are open until then.
+   * memory (its RAM, the framebuffer's animation frames, the status timer). Its lock, folders and USB devices' locks
+   * go once the worker closed it, as at a stop (`#stopRun`, which takes over a run it stops meanwhile): its disks and
+   * devices are open until then.
    */
   ended(r: Run, m: { problem?: Problem }) {
     const tail = m.problem === 'panic' && new Promise((go) => setTimeout(go, PANIC_TAIL_MS));
     const closed = tail ? tail.then(() => r.close()) : r.close();
     this.d.alive.clear();
-    r.usb?.close();
+    r.usb?.close(closed); // its devices' locks go once the worker closed them
     // The screen lets go of the mouse (a stopped machine has nothing to give it to) and a click doesn't take it again; the next start's input takes the setting.
     r.input.mouseLock(false);
     this.d.agent.end();
@@ -390,7 +391,7 @@ export class Runner {
     this.d.alive.clear();
     r.input.detach();
     this.d.audio.detach();
-    r.usb?.close();
+    r.usb?.close(r.close()); // its devices' locks go once the worker closed them
     await r.close();
     this.d.agent.end();
     await this.#letGo();

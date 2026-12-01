@@ -120,10 +120,13 @@ export async function entryStates(entries: UsbEntry[], attached: Set<string>, lo
  * attached here. A lock is held for its claims (`by`): each attach on the ports claims it with its connector's record,
  * and lets go of only its own claim (`drop(lock, by)`), so an attach that ends late (a stopped run's, a refused one)
  * can't let go of a lock another attach of the same device has. Without `by`, a take is a bare probe and a drop lets
- * go of the lock and every claim (another tab took it, the page closes).
+ * go of the lock and every claim (another tab took it, the page closes). A stopped run's claims go once its device
+ * worker has closed the devices (`dropAfter`), and another tab's ask for such a lock waits for that (`closing`).
  */
 export class UsbLocks extends Locks {
   readonly #claims = new Map<string, Set<object>>();
+  /** The claims of stopped runs still waiting for their devices' close (`dropAfter`), by lock: let go of once they are. */
+  readonly #closing = new Map<string, Promise<unknown>>();
   /** `me`: the name of this page's machine; `release`: detaches the device whose lock another tab asks for. */
   constructor(store: Store, me: () => string, release: (lock: string) => void) {
     super(store, 'usb', me, release);
@@ -142,6 +145,25 @@ export class UsbLocks extends Locks {
   /** Asks the tab that holds `lock` to let it go, then takes it (for the claim `by`). */
   override takeFrom(lock: string, o: { shared?: boolean; ms?: number; by?: object } = {}): Promise<boolean> {
     return super.takeFrom(lock, o); // its takes are this class's, with `o.by`
+  }
+  /**
+   * Lets go of claim `by` once `closed` settles: a stopped run's device, the lock kept until its worker has closed the
+   * device (web/app/usb-run-ports.ts `close`), so another tab's open can't find it still claimed.
+   */
+  dropAfter(lock: string, by: object, closed: Promise<unknown>) {
+    const gone = closed.then(
+      () => this.drop(lock, by),
+      () => this.drop(lock, by),
+    );
+    const all = Promise.all([this.#closing.get(lock), gone]);
+    this.#closing.set(lock, all);
+    void all.then(() => {
+      if (this.#closing.get(lock) === all) this.#closing.delete(lock);
+    });
+  }
+  /** Resolves once `lock`'s claims of stopped runs are let go of (`dropAfter`): at once without any. */
+  async closing(lock: string): Promise<void> {
+    await this.#closing.get(lock);
   }
   override drop(lock: string, by?: object) {
     const claims = this.#claims.get(lock);

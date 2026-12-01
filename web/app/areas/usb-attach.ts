@@ -149,12 +149,19 @@ export class UsbRun {
     );
   }
 
-  /** Another tab wants the device of `lock`: it is detached here. */
-  async letGo(lock: string) {
+  /**
+   * Another tab wants the device of `lock`: it is detached here; one a stopped run still holds goes once its worker has
+   * closed it (`UsbLocks.closing`), then as the ports are then (a start since may have attached it again).
+   */
+  async letGo(lock: string, waited = false): Promise<void> {
     const p = this.#m.run?.usb;
     const at = p?.connectors.findIndex((c) => c && c.device.api !== 'virtual' && usbLock(c.device) === lock) ?? -1;
     const c = p?.connectors[at];
-    if (!p || !c) return this.#entries.locks.drop(lock);
+    if (!p || !c) {
+      if (waited) return this.#entries.locks.drop(lock);
+      await this.#entries.locks.closing(lock);
+      return this.letGo(lock, true);
+    }
     await p.detach(at).catch(() => undefined); // it goes either way: the other tab takes it
     this.#messages.notify(msg('usb:usb-attach.taken', { name: c.name }));
   }

@@ -167,7 +167,7 @@ test('the ports: attach, refuse, detach all and attach again, a device unplugged
     assert.deepEqual(released, [usbLock(pico)]);
     assert.deepEqual(seen.map((m) => m.type), ['usb-attach', 'usb-attach', 'usb-detach', 'usb-detach', 'usb-attach', 'usb-attach', 'usb-attach', 'usb-attach']);
   } finally {
-    ports.close();
+    ports.close(Promise.resolve());
     locksA.close();
     locksB.close();
     a.close();
@@ -240,7 +240,7 @@ test("the ports: a detach while the attach is still opening settles it; the atta
     await new Promise((r) => setTimeout(r, 300)); // past the first attach's 200 ms
     assert.equal(ports.connectors[0]?.state, 'attached');
   } finally {
-    ports.close();
+    ports.close(Promise.resolve());
     locks.close();
     store.close();
     mc.port2.close();
@@ -270,7 +270,7 @@ test('the ports: an attach that timed out is detached, its lock kept until the w
     assert.equal(await locksB.take(usbLock(dev)), true, 'the lock let go of once the worker let go of the device');
     locksB.drop(usbLock(dev));
   } finally {
-    ports.close();
+    ports.close(Promise.resolve());
     locksA.close();
     locksB.close();
     a.close();
@@ -296,7 +296,7 @@ test("the ports: an attach the worker refused without the problems' words says s
     assert.deepEqual([msgOf(err)?.key, msgOf(err)?.params?.name, msgOf((err as Error).cause)?.key], ['usb:usb-run-ports.notAttached', deviceName(dev), 'usb:usb.openFailed']);
     assert.equal(ports.connectors[0], undefined, 'the connector is free');
   } finally {
-    ports.close();
+    ports.close(Promise.resolve());
     locks.close();
     store.close();
     mc.port2.close();
@@ -318,7 +318,7 @@ test("the ports: a closed run's ports refuse an attach, and the next run's lock 
   const ports = new UsbPorts(next.port1, locksA);
   const pico = { api: 'usb' as const, vendorId: 0x2e8a, productId: 0xa, serialNumber: 'C1', productName: 'Pico' };
   try {
-    stopped.close();
+    stopped.close(Promise.resolve());
     const late = stopped.attach(0, pico, 'e', 200).then(() => 'attached', (e: unknown) => msgOf(e)?.key ?? String(e));
     await Promise.race([late, until(() => locksA.mine(usbLock(pico)), 'the late attach taking the lock')]);
     await ports.attach(0, pico, 'e');
@@ -327,7 +327,7 @@ test("the ports: a closed run's ports refuse an attach, and the next run's lock 
     assert.equal(ports.connectors[0]?.state, 'attached');
     assert.equal(await locksB.take(usbLock(pico)), false, "the running machine's lock on the device is still held");
   } finally {
-    ports.close();
+    ports.close(Promise.resolve());
     locksA.close();
     locksB.close();
     a.close();
@@ -372,9 +372,90 @@ test("the ports: an attach's answer that crossed the detach doesn't settle the d
     await attach;
     assert.equal(ports.connectors[0], undefined);
   } finally {
-    ports.close();
+    ports.close(Promise.resolve());
     locks.close();
     store.close();
+    mc.port2.close();
+  }
+});
+
+// review/usbworker-locks-x11 finding 2: a second detach of a connector already detaching (a save's `detachAll`, another
+// tab's "Detach it there", a second click) is the first one: it neither ends the first's wait for the worker's answer
+// nor frees the connector and lets go of the device's lock before the worker has closed the device.
+test('the ports: a second detach of a detaching connector waits for the first one\'s answer', async () => {
+  const channel = `waarm64-usb-test-redetach-${process.pid}`;
+  const [a, b] = [new Store(memoryRecords(), memoryFiles(), { channel }), new Store(memoryRecords(), memoryFiles(), { channel })];
+  const locksA = new UsbLocks(a, () => 'Machine A', () => {});
+  const locksB = new UsbLocks(b, () => 'Machine B', () => {});
+  const mc = new MessageChannel();
+  const detaches: Extract<UsbToWorker, { type: 'usb-detach' }>[] = [];
+  mc.port2.onmessage = (e: MessageEvent<UsbToWorker>) => {
+    const m = e.data;
+    if (m.type === 'usb-attach') mc.port2.postMessage({ type: 'usb-state', connector: m.connector, state: 'attached', device: m.device, speed: 'high', req: m.req } satisfies UsbFromWorker);
+    else if (m.type === 'usb-detach') detaches.push(m); // the device still closing: answered when told
+  };
+  const ports = new UsbPorts(mc.port1, locksA);
+  const dev = { api: 'usb' as const, vendorId: 1, productId: 2, serialNumber: 'RD1' };
+  try {
+    await ports.attach(0, dev, 'rd');
+    let first = false;
+    const d1 = ports.detach(0).then(() => (first = true));
+    await until(() => detaches.length === 1, 'the first detach reaching the worker');
+    const all = ports.detachAll();
+    const again = ports.detach(0);
+    await new Promise((r) => setTimeout(r, 50)); // a second request would have ended the first by now
+    assert.equal(first, false, "the first detach still waits for the worker's answer");
+    assert.equal(ports.connectors[0]?.state, 'detaching', 'the connector is kept');
+    assert.ok(locksA.mine(usbLock(dev)), "and so is the device's lock");
+    assert.equal(detaches.length, 1, 'one request to the worker');
+    mc.port2.postMessage({ type: 'usb-state', connector: 0, state: 'detached', reason: 'page', req: detaches[0].req } satisfies UsbFromWorker);
+    await Promise.all([d1, all, again]);
+    assert.equal(ports.connectors[0], undefined, 'freed on the answer');
+    await until(async () => await locksB.take(usbLock(dev)), 'the lock let go of once the worker answered');
+    locksB.drop(usbLock(dev));
+  } finally {
+    ports.close(Promise.resolve());
+    locksA.close();
+    locksB.close();
+    a.close();
+    b.close();
+    mc.port2.close();
+  }
+});
+
+// review/usbworker-locks-x11 finding 1: the run's stop closes its ports at once (nothing more is attached), but the
+// devices' locks go only once the run's close says the worker has closed the devices.
+test("the ports: a closed run's device locks are kept until its worker has closed the devices", async () => {
+  const channel = `waarm64-usb-test-closing-${process.pid}`;
+  const [a, b] = [new Store(memoryRecords(), memoryFiles(), { channel }), new Store(memoryRecords(), memoryFiles(), { channel })];
+  const locksA = new UsbLocks(a, () => 'Machine A', () => {});
+  const locksB = new UsbLocks(b, () => 'Machine B', () => {});
+  const mc = new MessageChannel();
+  fakeWorker(mc.port2, []);
+  const ports = new UsbPorts(mc.port1, locksA);
+  const dev = { api: 'usb' as const, vendorId: 1, productId: 2, serialNumber: 'CL1' };
+  try {
+    await ports.attach(0, dev, 'cl');
+    const { promise: closed, resolve } = Promise.withResolvers<void>();
+    ports.close(closed);
+    assert.equal(ports.connectors[0], undefined, 'nothing is on the closed ports');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(locksA.mine(usbLock(dev)), "the device's lock is kept while the worker closes");
+    assert.equal(await locksB.take(usbLock(dev)), false, 'another tab can\'t take it meanwhile');
+    let waited = false;
+    const asked = locksA.closing(usbLock(dev)).then(() => (waited = true));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(waited, false, "another tab's ask waits for the close");
+    resolve();
+    await asked;
+    assert.equal(locksA.mine(usbLock(dev)), false, 'let go of once the worker closed the run');
+    await until(async () => await locksB.take(usbLock(dev)), 'the other tab taking it');
+    locksB.drop(usbLock(dev));
+  } finally {
+    locksA.close();
+    locksB.close();
+    a.close();
+    b.close();
     mc.port2.close();
   }
 });

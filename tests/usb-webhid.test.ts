@@ -231,6 +231,21 @@ test("the opener: a detach removes its disconnect listener, and an attach right 
   assert.ok(dev.opened, `the new session's device is open (${dev.log.join(', ')})`);
 });
 
+// review/usbworker-locks-x11 finding 8: WebHID's opener waits for a device's last close within a bound, as WebUSB's: a
+// close that never settles (a wedged device or browser) doesn't hold every later attach of the device for good.
+test('the opener: an attach after a detach whose close never settles goes ahead after a bound', async () => {
+  const dev = new FakeHid(pad);
+  const hid = { getDevices: async () => [dev], addEventListener() {}, removeEventListener() {} };
+  const open = webHidOpener(hid, 20);
+  const id = { api: 'hid' as const, vendorId: 0x054c, productId: 0x0ce6 };
+  const d = await open(id);
+  dev.close = () => new Promise<void>(() => {}); // never settles
+  d.detach();
+  const again = await Promise.race([open(id), new Promise<null>((r) => setTimeout(() => r(null), 2000))]);
+  assert.ok(again, 'the open went ahead');
+  again.detach();
+});
+
 test('a protected collection\'s input and output reports are left out; a device with nothing else fails to open', async () => {
   const kb = (usage: number, o: Partial<HidCollectionInfo>) => col(1, usage, o);
   const leds = { reportId: 1, items: [bytesItem(u(8, 1), 1)] };

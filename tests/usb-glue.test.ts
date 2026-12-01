@@ -366,3 +366,33 @@ test("a detach is answered once the host device is closed: another worker's open
   void b.usb.detach(1, 'page');
   await turns();
 });
+
+// review/usbworker-locks-x11 finding 1: the machine's stop lets go of every device, and the device worker's close (which
+// the page's lock drop waits for, through the run's close) resolves once each is closed, the device opening then too.
+test("the glue's close resolves once its devices are closed: a plugged one's and one still opening", async (t) => {
+  const opens: ((d: UsbDevice) => void)[] = [];
+  registerUsbOpener('usb', () => new Promise<UsbDevice>((resolve) => opens.push(resolve)));
+  const { usb } = paged(t);
+  const closes: (() => void)[] = [];
+  const closing = (): UsbDevice => {
+    const d: { closing?: Promise<void> } & UsbDevice = { ...stub(), detach: () => void (d.closing = new Promise<void>((r) => closes.push(r))) };
+    return d;
+  };
+  const a = usb.attach(0, { api: 'usb', vendorId: 1, productId: 2 }, true, 1);
+  opens[0](closing());
+  assert.equal((await a).state, 'attached');
+  void usb.attach(1, { api: 'usb', vendorId: 3, productId: 4 }, true, 2); // still opening at the close
+  await turns();
+  let closed = false;
+  const done = Promise.resolve(usb.close()).then(() => (closed = true));
+  await turns();
+  assert.equal(closes.length, 1, 'the plugged device let go of');
+  opens[1](closing());
+  await turns();
+  assert.equal(closes.length, 2, 'the one that was opening let go of as it opened');
+  closes[0]();
+  await turns();
+  assert.equal(closed, false, 'not closed while a device still is closing');
+  closes[1]();
+  await done;
+});

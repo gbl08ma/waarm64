@@ -485,6 +485,36 @@ test('the opener: an attach after a detach whose close never settles (a wedged d
   q.detach();
 });
 
+// review/usbworker-locks-x11 finding 7: an open that hangs past the detach's bound (the page let go of the device's
+// lock), then an attach of the same device in this worker: when the hung open ends, its session (cancelled) leaves the
+// device alone, so the new session's isn't released or closed under it.
+test("the opener: a session's open that ends after a later open waited past it doesn't close the later session's device", async () => {
+  const dev = new FakeUsb(fx('FTDI'));
+  const usb = { getDevices: async () => [dev], addEventListener() {}, removeEventListener() {} };
+  const open = webUsbOpener(usb, 20);
+  const id = { api: 'usb' as const, vendorId: 0x0403, productId: 0x6001 };
+  const realOpen = dev.open.bind(dev);
+  let release = () => {};
+  dev.open = () => new Promise<void>((r) => (release = r)).then(realOpen); // the first open hangs
+  const hung = open(id);
+  await settle();
+  dev.open = realOpen;
+  const later = await open(id);
+  assert.ok(dev.opened && later.claimed.size > 0, `the later session has the device (${dev.log.join(', ')})`);
+  const mark = dev.log.length;
+  release(); // the hung open ends: its attach was cancelled, so the glue lets it go at once
+  const p = await hung.catch(() => null);
+  p?.detach();
+  await p?.closing;
+  await settle();
+  const after = dev.log.slice(mark);
+  assert.ok(!after.includes('close') && !after.some((l) => l.startsWith('release')), `nothing released or closed under it (${after.join(', ')})`);
+  assert.ok(dev.opened && dev.claimedSet.size === later.claimed.size, "the later session's interfaces still claimed");
+  later.detach();
+  await later.closing;
+  assert.equal(dev.opened, false, 'its own detach closes it');
+});
+
 test('strings outside the cache pass through (a Microsoft OS string, an index only a class descriptor names)', async () => {
   const { dev, p } = await open(fx('FTDI'));
   const r = await control(p, getDesc(3, 0xee, 18, 0));

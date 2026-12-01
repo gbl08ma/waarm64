@@ -18,7 +18,7 @@ import {
   type HidCollectionLike,
   type ReportKind,
 } from './hid-descriptor.ts';
-import { UsbOpenError, notFound, openFailed, pickDevice } from './webusb.ts';
+import { CLOSE_WAIT, UsbOpenError, deviceTurns, notFound, openFailed, pickDevice } from './webusb.ts';
 
 export type WebHidInputReport = { reportId: number; data: DataView };
 
@@ -123,6 +123,8 @@ export type WebHidOptions = {
   serial?: string;
   /** Called once when it's detached, with its close (the opener waits for it before opening the device again). */
   detached?: (closed: Promise<void>) => void;
+  /** Whether the device is still this session's (web/webusb.ts `deviceTurns`): one a later open took over isn't closed by it. */
+  mine?: () => boolean;
 };
 
 export class WebHidDevice extends VirtualDevice {
@@ -281,7 +283,8 @@ export class WebHidDevice extends VirtualDevice {
     this.tds = [];
     this.reports = [];
     this.dev.removeEventListener('inputreport', this.onInput);
-    const closed = this.dev.close().catch(() => {});
+    // A later open has the device now (it waited past this session): it isn't closed under it.
+    const closed = this.opts.mine?.() === false ? Promise.resolve() : this.dev.close().catch(() => {});
     this.closing = closed;
     this.opts.detached?.(closed);
   }
@@ -315,14 +318,15 @@ export async function openWebHid(dev: WebHidDeviceLike, opts: WebHidOptions = {}
  * (`index` among identical ones; WebHID gives no serial number), opened, with `gone` called when
  * WebHID reports it disconnected.
  */
-export function webHidOpener(hid: WebHidLike) {
-  /** A detached device's close, still running: an open of it waits (an `opened` device would be closed under it). */
-  const closing = new WeakMap<WebHidDeviceLike, Promise<void>>();
+export function webHidOpener(hid: WebHidLike, closeWait = CLOSE_WAIT) {
+  // An open waits for the device's last session (an `opened` device would be closed under it), within the bound: a
+  // close that never settles (a wedged device or browser) would hold every later open of it (web/webusb.ts `deviceTurns`).
+  const turns = deviceTurns(closeWait);
   return async (id: UsbIdentity, ctx: { gone?: () => void; connector?: number } = {}): Promise<WebHidDevice> => {
     const devs = (await hid.getDevices()).map((d) => ({ d, vendorId: d.vendorId, productId: d.productId }));
     const dev = pickDevice(devs, { ...id, serialNumber: undefined })?.d;
     if (!dev) throw notFound();
-    await closing.get(dev);
+    const turn = await turns(dev);
     let fired = false;
     const onDisconnect = (e: { device: WebHidDeviceLike }) => {
       if (e.device !== dev || fired) return;
@@ -334,13 +338,15 @@ export function webHidOpener(hid: WebHidLike) {
     try {
       return await openWebHid(dev, {
         serial: `waarm64-hid-${ctx.connector ?? 0}`,
+        mine: turn.mine,
         detached: (closed) => {
           hid.removeEventListener('disconnect', onDisconnect);
-          closing.set(dev, closed);
+          turn.end(closed);
         },
       });
     } catch (e) {
       hid.removeEventListener('disconnect', onDisconnect);
+      turn.end();
       throw e;
     }
   };

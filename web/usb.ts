@@ -141,6 +141,8 @@ export class Usb {
    */
   private attaching = new Map<number, Attaching>();
   private closed = false;
+  /** `close`'s: its devices let go of. */
+  private closing?: Promise<void>;
   /** Views of memory 0 and of guest RAM, made again when a memory grows (a new buffer). */
   private u32View?: Uint32Array;
   private ramView: Ram = [];
@@ -572,13 +574,25 @@ export class Usb {
     await Promise.all(Array.from(this.attaching.values(), (a) => a.done));
   }
 
-  close() {
+  /**
+   * The machine stops: every device is let go of, and nothing more is plugged in (an attach under way lets its device go
+   * as it opens). Resolves once they are, each within `DETACH_WAIT`: the page keeps the devices' locks until the run's
+   * close (web/app/usb-run-ports.ts `close`), which waits for this. The same promise on a second call.
+   */
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
     this.closed = true;
-    for (let c = 0; c < CONNECTORS; c++) this.plugged[c]?.dev.detach();
+    const waits: Promise<void>[] = [];
+    for (let c = 0; c < CONNECTORS; c++) {
+      const p = this.plugged[c];
+      if (p) waits.push(letGo(p.dev, c));
+    }
+    for (const a of this.attaching.values()) waits.push(bounded(a.done));
     this.plugged.fill(undefined);
     if (this.init.port) {
       this.init.port.onmessage = null;
       this.init.port.close();
     }
+    return (this.closing = Promise.all(waits).then(() => undefined));
   }
 }

@@ -70,9 +70,13 @@ export class UsbPorts {
   private port: MessagePort;
   private locks: UsbLocks;
   private pending = new Map<number, Pending>();
+  /** Each connector record's detach under way (`detach`). */
+  private detaches = new WeakMap<Connector, Promise<void>>();
   private reqs = 0;
   /** The run ended (`close`): every attach is refused. */
   private closed = false;
+  /** What was on the ports when they closed: their devices' locks go once the run's worker has closed them. */
+  private stopped: Connector[] = [];
   /** Emptied for a save (`detachAll`) until `refill`: an attach meanwhile fails with a `UsbEmptiedError`. */
   emptied = false;
   /**
@@ -276,10 +280,22 @@ export class UsbPorts {
     this.port.postMessage({ type: 'usb-pad', connector, pad } satisfies UsbToWorker);
   }
 
-  /** Detaches what is on `connector` (the guest sees an unplug); resolves once the worker says it's off. */
-  async detach(connector: number, ms = 10_000): Promise<void> {
+  /**
+   * Detaches what is on `connector` (the guest sees an unplug); resolves once the worker says it's off. A detach of a
+   * connector already detaching is that detach (a save's `detachAll`, another tab's ask, a second click): a second
+   * request would end the first's wait at once, and its end would free the connector and let go of the device's lock
+   * before the worker has closed the device.
+   */
+  detach(connector: number, ms = 10_000): Promise<void> {
     const c = this.connectors[connector];
-    if (!c) return;
+    if (!c) return Promise.resolve();
+    const was = this.detaches.get(c);
+    if (was) return was;
+    const d = this.detachNow(connector, c, ms);
+    this.detaches.set(c, d);
+    return d;
+  }
+  private async detachNow(connector: number, c: Connector, ms: number) {
     c.state = 'detaching';
     this.onChange();
     try {
@@ -318,8 +334,17 @@ export class UsbPorts {
     else this.reserved.delete(connector);
   }
 
-  /** The machine stopped: nothing is attached any more, the locks go, and nothing goes on these ports again. */
-  close() {
+  /**
+   * The machine stopped: nothing is attached any more, and nothing goes on these ports again. The devices' locks go once
+   * `closed` settles (the run's close: its device worker has closed the devices, or the workers were ended), not
+   * before: until then the stopping worker may still hold a device opened and claimed (docs/usb.md "The ports' states").
+   */
+  close(closed: Promise<unknown>) {
+    // A second close (a stop during a panic's tail, whose own close comes sooner): the first of them lets go.
+    if (this.closed) {
+      for (const c of this.stopped) if (c.device.api !== 'virtual') this.locks.dropAfter(usbLock(c.device), c, closed);
+      return;
+    }
     this.closed = true;
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
@@ -327,7 +352,12 @@ export class UsbPorts {
     }
     this.pending.clear();
     this.reserved.clear();
-    for (let i = 0; i < USB_CONNECTORS; i++) this.free(i);
+    for (let i = 0; i < USB_CONNECTORS; i++) {
+      const c = this.connectors[i];
+      if (c && c.device.api !== 'virtual') this.locks.dropAfter(usbLock(c.device), c, closed);
+      if (c) this.stopped.push(c);
+      this.connectors[i] = undefined;
+    }
     this.port.onmessage = null;
     this.port.close();
     this.onChange();

@@ -350,6 +350,11 @@ that don't fit the request ring wait in order, and are posted after the next com
     the answer). The page lets go of the device's lock on that answer, and another tab's device worker may then open
     the device: before it, that open could find the interfaces still claimed here, or be closed under it by this
     worker's late close (the opener's `CLOSE_WAIT`, below, orders a close and an open in one worker only).
+  - **The machine's stop lets go of every device the same way** (`Usb.close`): each plugged device is detached and
+    an attach still opening lets its device go as it opens; the close resolves once they are closed (each within
+    `DETACH_WAIT`). The device worker starts it at its `close`, beside the backends' drain, and answers `closed` once
+    both ended or `CLOSE_MS` (2.5 s) ran out, after which the workers' end closes what is left. The page keeps the
+    devices' locks until then ("The ports' states").
   - Real devices are refused in deterministic mode.
 - **The page's messages** come on the port in `BootOptions.usb.port`, whenever they come, before the
   guest's driver runs too:
@@ -567,10 +572,13 @@ would lose a serial port's late bytes (the `acm` rig test relies on carry-over).
 `device.reset()`, and claims them again (see "The usbhost guest" for why the release comes first). The
 host keeps the device's configuration across the reset. A reset that fails, which on some hosts means WebUSB lost the device
 when it re-enumerated, calls `gone`. **Detach** completes nothing more, then releases the interfaces and
-closes the device; the opener drops its `disconnect` listener and waits for that close before it opens the same
-device again (an attach right after, on this connector or another, would find it still open and be closed under it),
-for at most 3 s (`CLOSE_WAIT`): a close queued behind a transfer a wedged device never answers would otherwise hold
-every later attach of it.
+closes the device; the opener drops its `disconnect` listener. **One session of a device at a time** (`deviceTurns`,
+WebHID's opener too): an open of a device waits for its last session to end, its open failing or its detach's release
+and close (an attach right after, on this connector or another, would find it still open and be closed under it), for
+at most 3 s (`CLOSE_WAIT`): a close queued behind a transfer a wedged device never answers, or an open that never ends
+(WebUSB's calls have no deadline; the glue's detach gives up on it after `DETACH_WAIT`), would otherwise hold every
+later attach of it. A session waited past that way leaves the device to the new one: its late open's failure, its
+detach's release and its close don't touch the device (`mine`), so the new session's isn't closed under it.
 
 **Tests:** `tests/usb-webusb.test.ts` runs the backend against a scripted fake (`tests/usb/fake-webusb.ts`).
 The fake answers GET_DESCRIPTOR from raw descriptors, refuses protected classes as Chromium does, refuses
@@ -661,7 +669,8 @@ WebHID's are.
   used. With no TD waiting, it waits in a queue of 32, which drops the oldest.
 - **OUT TDs:** an OUT TD is one `sendReport` (the ID is its first byte), in order. A rejected one stalls.
 - **Cancel** removes waiting IN TDs. **Reset** drops the queued reports and TDs. **Detach** stops the
-  reports and closes the device; as WebUSB's, the opener drops its listener and waits for the close before opening it again.
+  reports and closes the device; as WebUSB's, the opener drops its listener and an open waits for the device's last
+  session (its close, or its open) for at most `CLOSE_WAIT`, and a session waited past doesn't close it.
 
 **Tests:**
 - `tests/usb-hid-descriptor.test.ts`: round trips of hand-built collections (a game pad with report IDs
@@ -899,7 +908,9 @@ answer, a question) is followed by the checks again, because anything below can 
   on emptied ones with `UsbEmptiedError`.
 - **A connector**: free, *attaching*, *attached* or *detaching*. Its record (`Connector`) is placed only once the
   device's lock is had and the checks passed again, and it goes (`free`) on the device worker's answer, a timeout, a
-  detach's end or the ports' close. An attach of the device already on the connector (two of the page's paths at
+  detach's end or the ports' close. A detach of a connector already detaching is that detach (a save's `detachAll`,
+  another tab's ask, a second click): a second request would end the first one's wait, and with it free the
+  connector and let go of the lock before the worker has closed the device. An attach of the device already on the connector (two of the page's paths at
   once: a save's device coming back and the user's Attach) ends at once without a second record.
 - **A request** to the device worker: one at a time per connector, each with an id (`req`) that its `usb-state`
   answer carries back. Only the request still waiting takes an answer, so an attach's answer that crossed a detach
@@ -918,6 +929,12 @@ answer, a question) is followed by the checks again, because anything below can 
   way (in Chromium, every second take of 1000 drop-and-take pairs), so a save's device coming back would otherwise be
   said "left attached in another tab". A drop without a claim (another tab took it, the page closes) lets go of the
   lock and its claims.
+- **A run's end**: the ports close at once (nothing more goes on them, the connectors empty), but the devices'
+  claims go only when the run's close has settled (`UsbLocks.dropAfter`: the machine worker said `stopped` after its
+  device worker closed the devices, or the page ended the workers): after a panic its 2 s tail and the stop, after a
+  Stop or a power-off the worker's close (web/app/run/runner.ts `ended`, `#stopRun`). Another tab's ask for such a
+  device waits for that too (`UsbLocks.closing`). The lock is the hazard's only guard: until then the stopping worker
+  may hold the device opened and claimed, and another tab's open would find its interfaces busy.
 
 A save holds the ports in turn: it asks (naming the devices), runs its `before` step (Snapshot to a file's picker),
 asks again only for devices attached meanwhile, empties the ports, saves, and gives them back (`plugBack`); a save
@@ -991,14 +1008,16 @@ hardware. It takes no lock and is no entry.
   - the ports against a fake device worker on a `MessageChannel`, including attach, refusal, detach all and attach
     again, and unplug;
   - the locks between two Stores on one channel: who holds a lock, and Detach there;
-  - the state model's edges: a closed run's ports refusing an attach (and the next run's lock staying held), an
-    attach's answer that crossed a detach, two takes of one lock at once;
+  - the state model's edges: a closed run's ports refusing an attach (and the next run's lock staying held), and
+    keeping their devices' locks until the run's close; an attach's answer that crossed a detach, a second detach of a
+    detaching connector, two takes of one lock at once;
   - the record: new machines with the controller, a settings save keeping the entries, definitions round trip and
     validation.
 - `tests/snapshot-ports.test.ts` (Chromium, the real `UsbRun`, ports and `SnapshotActions` over a fake device worker)
   covers USB across saves: the start's attaches during a save, a second save, a device attached during the question
   or taken by another tab during the save, the devices coming back on their connectors, Detach there answered once
-  the ports are emptied or closed, Snapshot to a file's question before its picker, a lock let go of and taken again.
+  the ports are emptied or closed, Snapshot to a file's question before its picker, a lock let go of and taken again;
+  and with the real `Runner`, a device's lock kept through a panic's tail and a stop until the worker closed the run.
 - `tests/page-usb.test.ts` (Chromium, with WebUSB and WebHID faked per profile) covers:
   - the USB tab and the wizard, twins, and an entry held by another tab's machine;
   - a definition on a second profile: no permission, Allow, Forget revoking;
