@@ -730,6 +730,27 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
       Atomics.notify(i32, w / 4);
     }
   };
+  /**
+   * Where each vCPU is, for the idle limit's error: in the core (`in`) or out of it (`out`), its last exit, and when its
+   * worker waits out an IDLE exit, the wait's deadline (a wait past it didn't return; none: the guest set no timer) and
+   * its wake word against the value the wait is for (moved: a wake-up the wait didn't see); then the signal word.
+   */
+  const stuck = () => {
+    const i32 = new Int32Array(memory.buffer);
+    const each = (par?.liveness() ?? []).map((l, i) => {
+      const at = `${l.chunks} chunks, in ${l.runningMs.toFixed(0)} ms, out ${l.sinceReturnMs.toFixed(0)} ms, exit ${Object.keys(Exit).find((k) => Exit[k as keyof typeof Exit] === l.exit) ?? l.exit}`;
+      if (l.idleLeftMs === undefined) return at;
+      const left = l.idleLeftMs;
+      const due =
+        left === Infinity
+          ? 'no deadline'
+          : left >= 0
+            ? `deadline in ${left.toFixed(0)} ms`
+            : `${(-left).toFixed(0)} ms past its deadline`;
+      return `${at}, idle (${due}, wake word ${Atomics.load(i32, wakes[i] / 4)}, waits on ${l.idleWake})`;
+    });
+    return `${each.join('; ')}; signal 0x${(Atomics.load(i32, signal / 4) >>> 0).toString(16)}`;
+  };
   // Realtime idling blocks on the signal word, which a page's main thread can't.
   const canBlock = typeof window === 'undefined';
 
@@ -1196,12 +1217,8 @@ async function boot(wasm: BufferSource | WebAssembly.Module, o: BootOptions) {
           if (txUsed() >= RING_HALF) return done(Exit.TX_FULL, steps);
           if (txUsed() > 0) return done(Exit.BUDGET, steps);
           if (o.idleLimitMs !== undefined && performance.now() - par.progress(counter(Counter.STEPS)) > o.idleLimitMs) {
+            const where = stuck(); // before STOP bumps the wake words
             raise(STOP);
-            // Where each one is: in the core (`runningMs`) or out of it, its worker waiting (`sinceReturnMs`).
-            const where = par
-              .liveness()
-              .map((l) => `${l.chunks} chunks, in ${l.runningMs.toFixed(0)} ms, out ${l.sinceReturnMs.toFixed(0)} ms`)
-              .join('; ');
             throw new Error(`no vCPU retired a step in ${o.idleLimitMs} ms (pcs ${par.pcs().join(' ')}; ${where})`);
           }
         }

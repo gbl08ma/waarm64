@@ -14,7 +14,9 @@
 // idle vCPU's poll of its wake word before it sleeps, N µs (`VmOptions.vcpuSpinUs`); `vmiss=N`: the idles without a
 // catch before it stops polling (`VmOptions.vcpuPollMisses`, 0: never).
 // `--query=tallies` with the diagnostic core (`--features diag`) on `smp_*`: also each boot's timer line seen late in
-// WFI and running (bench/boot/preempt-counts.ts's latencies, in the browser), µs mean and max.
+// WFI and running (bench/boot/preempt-counts.ts's latencies, in the browser), µs mean and max; `diagcore` loads it from
+// `target/diag/` (`CARGO_TARGET_DIR=target/diag scripts/build-wasm.sh --features diag`) instead of the release core.
+// `--query=smpn=N&rounds=R` on `smp_*`: only N vCPUs, R measured boots after the first (a rare stall's rate: FIX loop 74).
 // `--only alpine_user_jit`: Alpine's userspace phases after its boot (images/alpine/user), ms per phase;
 // `--only alpine_user_spill_jit` the same with 192 MiB in memory 0 and the rest in a spill memory;
 // `--only alpine_crypto_jit`: `openssl speed` in the same image (waarm64.phase=crypto), realtime, MB/s, the crypto extensions off (the NEON-only paths);
@@ -58,7 +60,7 @@ type Img = { kernel: Uint8Array; initrd?: Uint8Array; disk: string; cmdline: str
 
 export async function images(image = 'Image'): Promise<Img & { wasm: Uint8Array<ArrayBuffer> }> {
   const [wasm, kernel] = await Promise.all([
-    get('../../target/wasm32-unknown-unknown/release/waarm64_core.wasm'),
+    get(pageQuery().has('diagcore') ? '../../target/diag/wasm32-unknown-unknown/release/waarm64_core.wasm' : '../../target/wasm32-unknown-unknown/release/waarm64_core.wasm'),
     get(`../../target/images/linux/${image}`),
   ]);
   return { wasm, kernel, disk: new URL('../../target/images/buildroot/rootfs.ext4', import.meta.url).href, cmdline: CMDLINE, ramSize: 256 << 20 };
@@ -398,6 +400,8 @@ async function smp(o: Options, what: 'alpine' | 'user', ns: number[], rounds: nu
     return { count: c, meanUs: (t.reduce((s, x) => s + x[1], 0) * 0.016) / c, maxUs: Math.max(...t.map((x) => x[2])) * 0.016 };
   };
   const procs = new Map<number, { proc: Counters | undefined; steps: number }[]>();
+  if (pageQuery().has('smpn')) ns = [Number(pageQuery().get('smpn'))];
+  if (pageQuery().has('rounds')) rounds = Number(pageQuery().get('rounds'));
   for (const n of ns) await one(n);
   for (let i = 0; i < (o.quick ? 1 : rounds); i++) {
     for (const n of ns) {

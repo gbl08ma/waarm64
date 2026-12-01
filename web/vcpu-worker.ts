@@ -113,7 +113,7 @@ async function runCpu(j: VcpuJob, exports: WebAssembly.Exports): Promise<VcpuEnd
     // An idle's deadline counts from here: what the worker does next (the liveness block, the record's BigInts, which
     // allocate) isn't added to it (web/idle-wait.ts `idle`).
     const back = performance.now();
-    live?.leave();
+    live?.leave(kind);
     if (e.buffer !== mem.buffer) e = new BigUint64Array(mem.buffer, info, 9);
     switch (kind) {
       case Exit.BUDGET:
@@ -128,8 +128,10 @@ async function runCpu(j: VcpuJob, exports: WebAssembly.Exports): Promise<VcpuEnd
         const ms = e[2] === NONE ? undefined : Number(e[2]) / 1e6;
         const value = Number(e[8]) | 0;
         const spun = poll.spin();
+        live?.idle(ms, value);
         const asleep = idle(wake, value, ms, back, turn, spun);
         if (asleep) await asleep;
+        live?.idled();
         poll.seen(spun, Atomics.load(wake, 0) !== value, performance.now() - back);
         continue;
       }

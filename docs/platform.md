@@ -404,7 +404,14 @@ Two modes, chosen by `VmConfig.deterministic`:
     ticks × 10^12 passes 2^64 at 62.5 MHz past ~0.3 s. A phase's start plus its elapsed counter matches the host's
     time within 2 ms (bench/boot/REPORT.md "PERF loop 18").
   - **Idle watchdog:** `idleLimitMs` (`web/vm.ts`, on in the boot benchmarks) throws on an idle
-    with no deadline for that long: a deadline-less idle that long is a bug either way.
+    with no deadline for that long: a deadline-less idle that long is a bug either way. In parallel mode
+    (`runAsync`) it throws when no vCPU retired a step for that long, and says where each vCPU is (the worker's
+    liveness block, web/liveness.ts): its chunks, in the core or out of it and for how long, its last exit, and when
+    its worker waits out an IDLE exit, the wait's deadline (none, ahead or past: a wait past its deadline didn't
+    return) and its wake word against the value the wait is for (moved: a wake-up the wait didn't see); then the
+    signal word. Read before the STOP it raises, which bumps the wake words. [#139](https://github.com/gbl08ma/waarm64/issues/139)
+    (a lone vCPU in WFI 30 s with `vyield=1`, once on the Mac) is the case it is for: not seen again in ~490
+    one-vCPU boots in the dev VM (FIX loop 74).
 - Guest-timed benchmarks (`dd`, `fio`, `openssl speed`) are meaningless in deterministic time:
   run them in realtime mode.
 

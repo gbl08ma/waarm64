@@ -5,15 +5,22 @@
 // core ABI. Times are epoch milliseconds (`performance.timeOrigin + now()`),
 // comparable across threads.
 
-/** Doubles per vCPU: chunks, enteredAt, lastReturn, maxRunMs, maxRunAt, maxHostMs, maxHostAt, spare. */
-export const SLOTS = 8;
+/**
+ * Doubles per vCPU: chunks, enteredAt, lastReturn, maxRunMs, maxRunAt, maxHostMs, maxHostAt, the last exit's kind, and
+ * while the worker waits out an IDLE exit, the wait's deadline (epoch ms; Infinity: the vCPU has none) and the wake
+ * word's value it waits to leave.
+ */
+export const SLOTS = 10;
 export const CHUNKS = 0,
   ENTERED = 1,
   RETURNED = 2,
   MAX_RUN = 3,
   MAX_RUN_AT = 4,
   MAX_HOST = 5,
-  MAX_HOST_AT = 6;
+  MAX_HOST_AT = 6,
+  KIND = 7,
+  IDLE_END = 8,
+  IDLE_WAKE = 9;
 
 export const epochMs = () => performance.timeOrigin + performance.now();
 
@@ -28,11 +35,12 @@ export function livenessWriter(block: Float64Array, cpu: number, now = epochMs) 
     enter() {
       block[at + ENTERED] = now();
     },
-    /** `vm_run_cpu` returned. */
-    leave() {
+    /** `vm_run_cpu` returned, with an exit of `kind`. */
+    leave(kind = -1) {
       const t = now();
       const run = t - block[at + ENTERED];
       block[at + CHUNKS]++;
+      block[at + KIND] = kind;
       block[at + ENTERED] = 0;
       block[at + RETURNED] = t;
       left = t;
@@ -40,6 +48,17 @@ export function livenessWriter(block: Float64Array, cpu: number, now = epochMs) 
         block[at + MAX_RUN] = run;
         block[at + MAX_RUN_AT] = t;
       }
+    },
+    /**
+     * An IDLE exit's wait starts: until `ms` past the exit (none: the vCPU has no deadline) or the wake word leaving
+     * `wake`. `idled` ends it.
+     */
+    idle(ms: number | undefined, wake: number) {
+      block[at + IDLE_END] = ms === undefined ? Infinity : left + ms;
+      block[at + IDLE_WAKE] = wake;
+    },
+    idled() {
+      block[at + IDLE_END] = 0;
     },
     /**
      * The worker finished what the exit asked (a doorbell, a console drain), not counting an idle wait:
@@ -69,6 +88,14 @@ export type VcpuLiveness = {
   /** The longest host-side handling of a non-idle exit, and when it started. */
   maxHostMs: number;
   maxHostAt: number;
+  /** The last exit's kind (web/core.ts `Exit`; -1 before the first). */
+  exit: number;
+  /**
+   * While the worker waits out an IDLE exit: the ms left to the wait's deadline (negative: past it, still waiting;
+   * Infinity: the vCPU has none) and the wake word's value it waits to leave. Undefined otherwise.
+   */
+  idleLeftMs?: number;
+  idleWake?: number;
 };
 
 /** Reads the block (any thread). */
@@ -87,6 +114,8 @@ export function readLiveness(block: Float64Array, now = epochMs): VcpuLiveness[]
       maxRunAt: block[at + MAX_RUN_AT],
       maxHostMs: block[at + MAX_HOST],
       maxHostAt: block[at + MAX_HOST_AT],
+      exit: block[at + CHUNKS] ? block[at + KIND] : -1,
+      ...(block[at + IDLE_END] ? { idleLeftMs: block[at + IDLE_END] - t, idleWake: block[at + IDLE_WAKE] } : {}),
     };
   });
 }
