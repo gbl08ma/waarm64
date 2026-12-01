@@ -82,22 +82,22 @@ Ordered: the flakes (the ones `ci.sh` hits first), then the bugs by the user's p
 area so that rows of one area share a CI topic script and can share a push tier. Rows on one line are one loop
 (small, same code). Each row names its issues only: their text is on GitHub.
 
-**Flakes**: none queued.
+**Flakes**
+1. #153 a serial login's lines written over in the boot's last seconds (now failing `page-disk.test.ts`'s UEFI login in `ci-debian.sh`, loop 69), with #181 UEFI serial's keys.
 
 **Bugs, Medium**: none queued.
 
 **Bugs, Low: the CPU and platform** (ci-jit.sh where the JIT is touched)
-1. `review/names-jithost-suspend` findings 8, 9 and 10 (jit-host: an idle machine's modules never pruned, `gone` moving backwards on modules out of order, local compiles counted in `worker_installs`).
-2. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
-3. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
-4. #201 a guest suspend aborted after the devices' suspend.
+2. `review/names-jithost-suspend` findings 8, 9 and 10 (jit-host: an idle machine's modules never pruned, `gone` moving backwards on modules out of order, local compiles counted in `worker_installs`).
+3. #8 alignment faults for Device memory (MMU off, DC ZVA), with #10 reserved AdvSIMD/FP encodings and FPEN 0.
+4. #139 the parallel boot's only vCPU asleep in WFI 30 s with `vyield=1`.
+5. #201 a guest suspend aborted after the devices' suspend.
 
 **Bugs, Low: devices, firmware, USB, clipboard, shares**
-5. `review/usbworker-locks-x11` findings 5 and 6 (`Locks.take` taking a held lock as granted whatever its mode, so a folder served writable under a shared lock; folders' `take` re-check matching by folder id, not run).
-6. `review/intro-close-errors` finding 5 (Add a USB device: a saved device whose attach failed, two headlines, and picking it again closing the dialog without attaching).
-7. `review/console-renew-save-mic` finding 3 (the live microphone handing the guest audio from the pause).
-8. `review/device-errors-suspend-start` finding 5 (the doorbell's served word using -1 as its failure marker).
-9. #153 a serial login's lines written over in the boot's last seconds, with #181 UEFI serial's keys.
+6. `review/usbworker-locks-x11` findings 5 and 6 (`Locks.take` taking a held lock as granted whatever its mode, so a folder served writable under a shared lock; folders' `take` re-check matching by folder id, not run).
+7. `review/intro-close-errors` finding 5 (Add a USB device: a saved device whose attach failed, two headlines, and picking it again closing the dialog without attaching).
+8. `review/console-renew-save-mic` finding 3 (the live microphone handing the guest audio from the pause).
+9. `review/device-errors-suspend-start` finding 5 (the doorbell's served word using -1 as its failure marker).
 10. #253 xHCI's Stop Endpoint race in realtime mode (ci-usb.sh).
 11. #265 two compositors for one user: the agent's wayland socket; #317 LEASE through NetworkManager.
 12. #141 a host folder grant Chromium never answers (bound the page's wait; Chromium's side is #303's).
