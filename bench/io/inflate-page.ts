@@ -9,7 +9,7 @@
 //   node bench/io/inflate-page.ts <label> [boot,import,export,export-c,reads]
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import { credentialsQuery } from '../../tests/debian-unattended.ts';
 import { answerAsks } from '../../tests/page-ask.ts';

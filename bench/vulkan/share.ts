@@ -4,7 +4,7 @@
 // Writes <out>/results.json: each arm's byte check, its rounds, and their medians and IQRs.
 //   node bench/vulkan/share.ts [outdir]   (bench/gpu/sway-mac.sh runs it on the Mac: SCRIPT=../vulkan/share.ts, mode `-`)
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import type { ShareRequest, ShareResult } from './share/worker.ts';
 

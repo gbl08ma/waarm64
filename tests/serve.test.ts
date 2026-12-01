@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { ROOT, SHARED_SERVER, sharedValue, startServer } from '../tools/serve.ts';
 
 let base: string;

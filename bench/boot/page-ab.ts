@@ -8,7 +8,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium, type Page } from 'playwright-core';
+import { type Page } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { unattendedQuery } from '../../tests/debian-unattended.ts';
 import { startServer } from '../../tools/serve.ts';
 

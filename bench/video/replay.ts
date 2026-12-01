@@ -7,7 +7,7 @@
 //   node bench/video/replay.ts <capture.vglt> <codec index> <orig.md5> [visible width] [hw|sw]
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { chromiumEnv } from '../../tools/nosme.ts';
 import { Av1Stream } from '../../web/video-av1.ts';
 import { H264Stream, codecString, type H264Reorder } from '../../web/video-h264.ts';

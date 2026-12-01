@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
+import { type Browser } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { attachFolder, createFolder, deleteFolder, detachFolder, editFolder, folderLock, folderSpecs, machinesWith, MAX_FOLDERS, moveFolder, preselect, rootNames, type Folder } from '../web/app/folders.ts';
 import { PageFolders, type FolderAccess } from '../web/app/folders-live.ts';

@@ -1,7 +1,7 @@
 // What a fresh Playwright (incognito) profile lets OPFS hold against what navigator.storage.estimate() reports: one
 // sync handle written 64 MiB at a time until a write falls short (bench/remote-disk/REPORT.md "R3").
 //   node bench/remote-disk/quota-probe.ts
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 const server = await startServer();
 const browser = await chromium.launch({ executablePath: '/usr/bin/chromium' });

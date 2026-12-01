@@ -4,7 +4,7 @@
 //   node bench/vulkan/fence.ts [out.json]   (N, default 60; CHROMIUM, CHROMIUM_ARGS as the tests take them)
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 
 const root = new URL('../..', import.meta.url).pathname;

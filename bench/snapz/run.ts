@@ -1,6 +1,6 @@
 // Ad-hoc codec bench in headless Chromium: node run.ts <corpus.bin> <plan.json> <out.json>
 // plan = [{ type: 'single'|'pool'|'restore'|'crc', codec, n, sink, sample, ... }, ...]
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { readFileSync, statSync, writeFileSync, createReadStream } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';

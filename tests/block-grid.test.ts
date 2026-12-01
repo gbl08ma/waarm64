@@ -6,7 +6,8 @@
 // remembered across a reload, and the focus left where it was. ~15 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core';
+import { type Browser, type BrowserContextOptions, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { insetOf, lineOf, tickOf } from '../web/app/ui/block-draw.ts';
 import { cellAt, CORE, gridLayout, RIM, stepCursor, TICK } from '../web/app/ui/block-grid.ts';

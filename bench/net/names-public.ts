@@ -222,7 +222,7 @@ if (what === 'explorers') {
 // The page's view of a block that doesn't exist: fetch from a cross-origin-isolated page in headless Chromium (the dev
 // server's COOP/COEP), as web/names.ts `serviceFetch` fetches: whether the 404 is seen (CORS) or the fetch fails.
 if (what === 'cors') {
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await import('../../tools/chromium.ts');
   const { startServer } = await import('../../tools/serve.ts');
   const server = await startServer();
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });

@@ -14,7 +14,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer } from 'node:http';
 import { networkInterfaces, totalmem, cpus } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Page } from 'playwright-core';
+import { type Page } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import { withDebianLock } from '../../tests/debian-lock.ts';
 import { loginRoot, run as runIn } from '../../tests/serial-console.ts';

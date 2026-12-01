@@ -98,7 +98,7 @@ test('a short write (the storage full) gives up: nothing kept, its space given b
 // In Chromium, on OPFS (a worker's sync access handles): kept across an opening, one opener at a time, and Clear
 // empties an image a machine reads too (it gives its store up).
 test('on OPFS: kept across an opening, one opener at a time, Clear empties the open one too', async () => {
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await import('../tools/chromium.ts');
   const { startServer } = await import('../tools/serve.ts');
   const server = await startServer();
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });
@@ -243,7 +243,7 @@ test('a power loss keeps only what was flushed: an entry dropped at the opening 
 });
 
 test("on OPFS: Clear while a store is opening (its lock still waited for) empties it too, and counts it", async () => {
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await import('../tools/chromium.ts');
   const { startServer } = await import('../tools/serve.ts');
   const server = await startServer();
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });

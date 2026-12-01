@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { ROOT, startServer } from '../tools/serve.ts';
 import { procServer } from './procstat.ts';
 import { summarize } from './stats.ts';

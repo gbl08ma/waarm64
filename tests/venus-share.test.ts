@@ -7,7 +7,8 @@
 // check's verdicts themselves, in Node.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
+import { type Browser } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { compareTexels } from '../web/venus-share.ts';
 import { startServer } from '../tools/serve.ts';
 

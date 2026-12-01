@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { download, downloads } from '../tools/debian.ts';
 import { ROOT, startServer } from '../tools/serve.ts';
 import { FIRMWARE, VENUS, VENUS_LICENSES, WASM, firmwareStale, introStale, npmStale, podmanProblem, venusInputs, venusStale, wasmInputs } from '../tools/start.ts';

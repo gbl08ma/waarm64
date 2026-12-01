@@ -9,7 +9,7 @@
 //   --enable-dawn-features=disable_robustness)
 import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const ONE = 0x3f800000;
 const VALUES = [ONE, ONE, ONE, ONE, 0, 0, ONE, ONE, 0, ONE, 0, ONE, 0, ONE, ONE, ONE];

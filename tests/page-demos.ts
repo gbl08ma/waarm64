@@ -4,7 +4,8 @@
 // the test with a demo whose template is made on the page in a fresh profile (and a second demo of it, for the list).
 import { createHash } from 'node:crypto';
 import { after, before } from 'node:test';
-import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core';
+import { type Browser, type BrowserContext, type Page, type Route } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { makeTemplate, standIn, type Start } from './demo-fixture.ts';
 

@@ -4,7 +4,7 @@
 // window counted; the rate is images a second between the first and last rounds that end in the window (the page
 // timestamps each round), since a count moves only by a round of 24. usage: timeout 3000 node bench/imgdecode/profile.ts [browser:fmt ...]
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import { answerAsks } from '../../tests/page-ask.ts';
 

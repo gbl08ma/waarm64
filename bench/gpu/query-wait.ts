@@ -8,7 +8,7 @@
 // render stats over the frames (the polls a second and the ms a second some query was pending).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import { chromiumEnv } from '../../tools/nosme.ts';
 

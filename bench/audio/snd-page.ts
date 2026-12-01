@@ -10,7 +10,7 @@
 import { writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import { GAP_FRAMES, GAP_OPEN, LATENCY, QUANTA, PLAYED, RATE, READ, RUN, UNDERRUNS, WAKE, WRITE } from '../../web/audio-ring.ts';
 import type { SndStats } from '../../web/snd-realtime.ts';

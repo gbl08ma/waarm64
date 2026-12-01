@@ -10,7 +10,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import os from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../../../tools/chromium.ts';
 import { ROOT, startServer } from '../../../tools/serve.ts';
 import type { Desc } from './capacity-page.ts';
 

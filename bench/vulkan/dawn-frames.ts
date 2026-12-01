@@ -10,7 +10,7 @@
 // Each run writes <outdir>/frames.json: the adapter, the errors and each scene's RGBA bytes (256x256).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const root = new URL('../..', import.meta.url).pathname;
 // PAGE=<file>: another page in place of the samples (VK3 L7.4: bench/vulkan/angle/es3.html, ANGLE's ES3 row).

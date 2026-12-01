@@ -17,7 +17,8 @@
 // (finding 10). In Chromium over a made-up run, no guest; a panic's 2 s tail on Playwright's clock. ~10 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
+import { type Browser } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 
 let browser: Browser;

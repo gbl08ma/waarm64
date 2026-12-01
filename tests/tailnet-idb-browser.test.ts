@@ -5,7 +5,8 @@
 // tests/tailcat-browser.test.ts) run the clients themselves.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 
 let browser: Browser;

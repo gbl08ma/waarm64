@@ -7,7 +7,7 @@
 // and the whole time for a burst of BURST messages until the worker has written them all (both threads' work and the
 // hop), ROUNDS rounds alternating the arms; medians and IQR; JSON on stdout.
 //   node bench/io/pointer.ts [rounds]
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const ROUNDS = Number(process.argv[2] ?? 11);
 const BURST = 2000;

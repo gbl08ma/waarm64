@@ -7,7 +7,7 @@
 //       Alpine's userspace benchmark in Node; every JIT module's bytes and table slots into <dir>
 //   node bench/mem/modules.ts replay <dir>...
 //       a capture's modules installed in Chromium, not run (V8 compiles lazily: everything but the code)
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { startServer } from '../../tools/serve.ts';
 

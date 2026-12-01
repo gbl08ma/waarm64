@@ -6,7 +6,7 @@
 // The meta file written from a page runs in Chromium (OPFS).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { baseHash, hashSource, loadChanges } from '../web/changes.ts';
 import type { Source } from '../web/disk-sources.ts';

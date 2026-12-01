@@ -5,7 +5,8 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { chromiumEnv } from '../../tools/nosme.ts';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { connectRemote, REMOTE_CDP, remoteBase, remotePort } from '../../tools/remote-chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import type { VideoStats } from '../../web/virgl-video.ts';

@@ -4,7 +4,7 @@
 // a backing of 4 KiB pages and one of 64 KiB runs in random order; µs a join, ROUNDS rounds alternating the arms,
 // medians and IQR; JSON on stdout.
 //   node bench/gpu/join.ts [bytes] [rounds]
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const LEN = Number(process.argv[2] ?? 911_000); // Firefox's scroll: 61.8 MB/s in 69.5 joins a second
 const ROUNDS = Number(process.argv[3] ?? 15);

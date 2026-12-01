@@ -13,7 +13,8 @@
 // compares two sets taken before: each state's changed pixels and where (states only one set has are listed too).
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { chromium, type Page } from 'playwright-core';
+import { type Page } from 'playwright-core';
+import { chromium } from './chromium.ts';
 import { ROOT, startServer } from './serve.ts';
 import { demoScreens } from './screens-demos.ts';
 import { introScreens } from './screens-intro.ts';

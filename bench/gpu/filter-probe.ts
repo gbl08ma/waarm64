@@ -5,7 +5,7 @@
 // GLES 3.0 §3.8.10: at λ ≤ c (c = 0 for these filters) the magnifying filter applies. Prints JSON.
 //   node bench/gpu/filter-probe.ts [out.json]     (CHROMIUM=<binary>; on the Mac host through its copy, as sway-mac.sh)
 import { writeFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { chromiumEnv } from '../../tools/nosme.ts';
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', headless: true, env: chromiumEnv() });

@@ -5,7 +5,8 @@
 // a database the page made before, and the kept profiles read from `waarm64-tailscale`.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
+import { type Browser } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { connectionLock, Connections, defaultName, migrateLegacy, preselect, type Connection } from '../web/app/connections.ts';
 import { newRoomIdentity, parseRoomKey } from '../web/room.ts';

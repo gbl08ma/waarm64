@@ -7,7 +7,7 @@
 // On the Mac host (hardware decoders): bench/video/copy-mac.sh.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { chromiumEnv } from '../../tools/nosme.ts';
 import { startServer } from '../../tools/serve.ts';
 import type { Case } from './copy-page.ts';

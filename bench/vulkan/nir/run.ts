@@ -95,7 +95,7 @@ for (const arm of o.arm!.split(',')) {
     extra.nir = nirHashes(spike, stages);
     extra.memoryBytes = spike.memoryBytes();
   } else if (arm === 'chromium') {
-    const { chromium } = await import('playwright-core');
+    const { chromium } = await import('../../../tools/chromium.ts');
     const { serve } = await import('../server.ts');
     const server = await serve(ROOT, TARGET);
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: (process.env.CHROMIUM_ARGS ?? '').split(' ').filter(Boolean) });

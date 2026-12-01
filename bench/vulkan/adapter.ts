@@ -3,7 +3,7 @@
 // secure context). CHROMIUM (default /usr/bin/chromium), CHROMIUM_ARGS, HEADED=1 as bench/gpu/guest-session.ts takes them.
 //   node bench/vulkan/adapter.ts
 import { createServer } from 'node:http';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const server = createServer((_, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>adapter</title>'));
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

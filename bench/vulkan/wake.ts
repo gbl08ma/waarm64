@@ -10,7 +10,7 @@
 // and the gaps' median, p90, p99 and max (ms).
 //   node bench/vulkan/wake.ts [period_ms=0.25] [turns=4000]    (CHROMIUM: the browser; prints JSON)
 import { createServer } from 'node:http';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const PERIOD = Number(process.argv[2] ?? 0.25), N = Number(process.argv[3] ?? 4000);
 const helper = `onmessage = (e) => { const w = new Int32Array(e.data.sab, 0, 1), sleep = new Int32Array(new SharedArrayBuffer(4)); const t = []; let last = performance.now();

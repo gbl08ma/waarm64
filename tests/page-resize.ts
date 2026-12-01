@@ -2,7 +2,8 @@
 // browser's Disks pane) and tests/page-resize-machine.test.ts (heavy in the disks' area: a machine's Disks tab, its
 // machine started): the dev server and Chromium for the file, and the dialog's and the records' readers.
 import { after, before } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 
 export const MiB = 2 ** 20;

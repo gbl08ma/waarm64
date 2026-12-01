@@ -158,7 +158,7 @@ await s.close();
 
 // A fresh profile: the same disk by its URL, then Load snapshot… with the last file.
 if (SCENES.includes('desktop')) {
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await import('../../tools/chromium.ts');
   const { startServer } = await import('../../tools/serve.ts');
   const server = await startServer();
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;

@@ -12,7 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 const MODULE = join(root, 'target/vk/venus.wasm');

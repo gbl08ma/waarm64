@@ -191,7 +191,7 @@ if (import.meta.main) {
     a.coreBytes = statSync(a.core).size;
     if (a.tree !== here) for (const f of ['pair.html', 'pair-page.ts', 'pair.ts']) copyFileSync(`${here}/bench/boot/${f}`, `${a.tree}/bench/boot/${f}`);
   }
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await import('../tools/chromium.ts');
   const { procServer } = await import('./procstat.ts');
   const servers = new Map<string, Server>();
   for (const t of new Set(arms.map((a) => a.tree))) {

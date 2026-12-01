@@ -4,7 +4,7 @@
 // leaf's making; compaction, exports and the walk a snapshot makes across leaves.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { memFile, overlay, readMap, type SyncFile } from '../web/overlay.ts';
 import { openDisk, readChanges } from '../web/qcow2.ts';

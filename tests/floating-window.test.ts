@@ -6,7 +6,8 @@
 // context menu. The free window (corner grip) is tests/block-grid.test.ts's. ~5 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 
 let browser: Browser;

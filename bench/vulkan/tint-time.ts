@@ -11,7 +11,8 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, join } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const [out, ...inputs] = process.argv.slice(2);
 if (!out || !inputs.length) throw new Error('usage: tint-time.ts <out.json> <file.wgsl | dir>...');

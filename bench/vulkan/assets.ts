@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const AQUARIUM_REPO = 'https://github.com/WebGLSamples/WebGLSamples.github.io.git';

@@ -14,7 +14,8 @@
 // connection asks first whether to edit it (its Settings, Back leading to the machine's tab or screen) or attach another.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { t } from '../web/i18n.ts';
 import { answerAsks } from './page-ask.ts';

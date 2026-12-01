@@ -2,7 +2,8 @@
 // WAARM64_CDP=<http://host:port> is its DevTools endpoint (a local forward to it), WAARM64_PAGE_BASE the origin it
 // reaches this side's server at (its end of a reverse forward to port WAARM64_PORT, 8197 by default: a secure
 // context, as cross-origin isolation needs). Only the GPU harnesses and the renderer's browser tests take it.
-import { chromium, type Browser } from 'playwright-core';
+import { type Browser } from 'playwright-core';
+import { chromium } from './chromium.ts';
 
 /** The remote browser's endpoint, or undefined to launch one here. */
 export const REMOTE_CDP = process.env.WAARM64_CDP;

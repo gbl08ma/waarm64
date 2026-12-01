@@ -4,7 +4,7 @@
 // tools/social-card/card.html by headless Chromium into web/app/public/, where they are committed (the build copies
 // them as they are). Run it after changing the card: `node tools/social-card.ts`.
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium } from './chromium.ts';
 
 const CARD = new URL('./social-card/card.html', import.meta.url);
 const OUT = new URL('../web/app/public/', import.meta.url);

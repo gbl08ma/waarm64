@@ -1193,6 +1193,20 @@ logs each call's start and end (`bench/boot/results/perf107/trace.patch`), and d
 fires; a test's own bucket is held to the end (`globalThis.held`). Repeat the one test (`rep.sh` there) before
 assuming load: that hang came one at a time.
 
+## Chromium's temporary files
+
+The tests, tools and benchmarks launch Chromium through `tools/chromium.ts` (`import { chromium } from
+'../tools/chromium.ts'`, not playwright-core's): Playwright's `launch`, `launchPersistentContext` and `connectOverCDP`,
+with each launch given its own `TMPDIR` (`$TMPDIR/waarm64-chr-*`, kept short because Chromium's singleton socket goes
+under it: a long one aborts the launch with "Socket path too long"). The directory is removed when the browser
+disconnects or the persistent context closes, after a failed launch, and when the process exits. `tests/chromium.test.ts`
+checks it. A process that is killed leaves its open launches' directories behind.
+
+The finding behind it (#333, #347): a fresh profile starts an on-demand download of the optimization guide's model
+manifest component in its first ~2 s, despite Playwright's `--disable-component-update`. A browser closed during
+that download leaves an empty `org.chromium.Chromium.chromium_chrome_url_fetcher_.*` directory in its `TMPDIR`. With
+`/tmp` as the `TMPDIR`, about 9,500 of them had piled up on the dev VM's RAM tmpfs. A new launcher keeps to the helper.
+
 ## The shared dev server
 
 The page tests' files each called `startServer()` (tools/serve.ts), each a dev server of its own that compiled the

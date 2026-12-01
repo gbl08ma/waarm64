@@ -9,7 +9,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSyn
 import os from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../../tools/chromium.ts';
 import { ROOT, startServer } from '../../../tools/serve.ts';
 
 const { values: args } = parseArgs({

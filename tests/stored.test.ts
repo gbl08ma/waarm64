@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { locksInUse, openOverlay, overlay, overlayLock, overlayMeta, readMeta, writeMeta } from '../web/overlay.ts';
 import { openDisk } from '../web/qcow2.ts';

@@ -10,7 +10,7 @@
 // counters (/proc/vmstat), every target's Runtime.getHeapUsage (JS heap, external and backing stores) and the page's
 // status (`__status`: the JIT's counters, the page's own memory estimate). `measureUserAgentSpecificMemory` is left
 // out: it charges the shared wasm memories once per realm and counts only JS heaps (docs/jit.md "The page's memory signal").
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { startServer } from '../../tools/serve.ts';
 import { unattendedQuery } from '../../tests/debian-unattended.ts';

@@ -6,7 +6,7 @@
 //   there with CHROMIUM set as bench/mac-chrome.sh's $MAC_CHROME; SANDBOX=1: Chrome's sandbox on, Playwright's
 //   automation switches left out)
 import { createServer } from 'node:http';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 
 const server = createServer((_q, r) => r.end('<!doctype html>')).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));

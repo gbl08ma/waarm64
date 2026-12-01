@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { CAP, encodeFrame, encodeHello, FRAME, FrameReader } from '../web/agent-frame.ts';
 import { PAGE_QUERY } from './page-query.ts';

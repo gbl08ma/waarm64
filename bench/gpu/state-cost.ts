@@ -10,7 +10,7 @@
 // and that texture detached and attached again (`zs churn`), or attached again alone (`zs again`). Prints JSON.
 //   node bench/gpu/state-cost.ts [out.json]     (CHROMIUM=<binary>; DRAWS, ROUNDS, SIZE (the target's side, 512), ZS; on the Mac host through sway-mac.sh's copy)
 import { writeFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { chromiumEnv } from '../../tools/nosme.ts';
 
 const DRAWS = Number(process.env.DRAWS ?? 4000);

@@ -10,7 +10,8 @@
 // Usage: node bench/net/room.ts [rounds] [echoes] [out.json]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 import { startNostrRelay } from '../../tests/net/nostr-relay.ts';
 

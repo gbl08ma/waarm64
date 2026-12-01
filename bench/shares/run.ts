@@ -3,7 +3,7 @@
 //   node bench/shares/run.ts [--out bench/results/local/shares.json]
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { ROOT, startServer } from '../../tools/serve.ts';
 
 const out = process.argv.includes('--out') ? process.argv[process.argv.indexOf('--out') + 1] : 'bench/results/local/shares.json';

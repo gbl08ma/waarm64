@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { ROOT, startServer } from '../../tools/serve.ts';
 
 const { values: args, positionals: [A, B] } = parseArgs({

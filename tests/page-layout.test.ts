@@ -4,7 +4,8 @@
 // terminal of a machine that doesn't run (web/app/StateVeil.svelte).
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
+import { type Browser } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { t } from '../web/i18n.ts';
 import { newEmptyMachine, openHome } from './page-home.ts';

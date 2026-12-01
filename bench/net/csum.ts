@@ -4,7 +4,7 @@
 // 65,226 bytes at even and odd offsets, in Node and in headless Chromium (a blank page, the same functions), ROUNDS
 // rounds alternating the arms; medians and IQR; JSON on stdout.
 //   node bench/net/csum.ts [rounds]
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { csumSum } from '../../web/offload.ts';
 
 /** The loop before PERF loop 91: two bytes a step. */

@@ -3,7 +3,7 @@
 // readPixels with the draw before it, and prints each consecutive pair's difference.
 //   node bench/gpu/virgl-pairs.ts <capture.vglt>
 import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from '../../tools/chromium.ts';
 import { startServer } from '../../tools/serve.ts';
 
 const server = await startServer();

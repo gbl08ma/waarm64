@@ -10,7 +10,8 @@
 // The live map is tests/page-surface-debian.test.ts's.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { type Browser, type Page } from 'playwright-core';
+import { chromium } from '../tools/chromium.ts';
 import { startServer } from '../tools/serve.ts';
 import { plain, t } from '../web/i18n.ts';
 import { CORE, RIM } from '../web/app/ui/block-grid.ts';
