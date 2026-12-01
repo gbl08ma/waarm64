@@ -275,3 +275,42 @@ test('the live side and the pane: a refusal reaches the user under what failed (
     store.close();
   }
 });
+
+// review/usb-model-locks-spin finding 4: a machine that stops while one of its folders' locks is being taken (a folder
+// attached from another tab: the refresh's take) doesn't leave the lock held, nor the folder its own.
+test('the live side: a stop while a folder is being taken lets its lock go once the take lands', async () => {
+  const store = newStore();
+  const access: FolderAccess = { directory: async (f) => fakeDir(f.id), query: async () => true, request: async () => true, pick: async () => undefined };
+  const live = new PageFolders({ store, me: () => 'This one', onChange() {}, access });
+  const real = navigator.locks;
+  let open = () => {};
+  let asked = () => {};
+  const gate = new Promise<void>((r) => (open = r));
+  const isAsked = new Promise<void>((r) => (asked = r));
+  try {
+    const f = await createFolder(store, { kind: 'opfs', name: 'Data' });
+    const m = await createMachine(store, { name: 'M' });
+    await live.begin((await store.get('machines', m.id))!, devicePort().port);
+    // The browser's answer on the lock waits for the test.
+    const gated = {
+      request: async (...a: Parameters<LockManager['request']>) => (asked(), await gate, real.request(...a)),
+      query: () => real.query(),
+    };
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: gated });
+    await attachFolder(store, m.id, f.id, false);
+    const refreshing = live.refresh();
+    await isAsked;
+    live.end();
+    open();
+    await refreshing;
+    assert.equal(live.locks.mine(folderLock(f.id)), false, 'the page holds the stopped machine\'s folder');
+    assert.equal(live.mine(f.id), false);
+    await new Promise((r) => setTimeout(r, 50)); // the browser releases a lock let go a moment later
+    const held = (await real.query()).held ?? [];
+    assert.ok(!held.some((l) => l.name === folderLock(f.id)), 'the folder\'s lock is still held');
+  } finally {
+    delete (navigator as { locks?: unknown }).locks;
+    live.close();
+    store.close();
+  }
+});

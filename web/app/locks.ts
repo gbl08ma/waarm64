@@ -3,6 +3,8 @@
 // while this page's machine has it. Other tabs ask
 // who holds one (`<topic>-who`, answered `<topic>-held` with the machine's name) and ask the holder to let it go
 // (`<topic>-release`), over the store's channel. Without Web Locks (Node's tests may lack them) every take succeeds.
+// A drop lets go of what is held: a take still waiting for the browser lands afterwards, so its caller checks after
+// the take that it still wants the lock (the USB claims, NetClaims' `stopped`, PageFolders' attachments).
 import type { Note, Store } from './store.ts';
 
 export class Locks {
@@ -16,7 +18,8 @@ export class Locks {
   private topic: string;
   private me: () => string;
   private release: (lock: string) => void;
-  private answers = new Map<string, (name: string) => void>();
+  /** Who waits for the name of a lock's holder: each ask its own, so asks at once don't take each other's answer. */
+  private answers = new Map<string, Set<(name: string) => void>>();
   private off: () => void;
 
   /** `topic`: the notes' prefix; `me`: the name of this page's machine; `release`: lets go of what another tab asks for. */
@@ -26,7 +29,8 @@ export class Locks {
       const lock = typeof n.lock === 'string' ? n.lock : '';
       if (n.topic === `${topic}-who` && this.held.has(lock))
         store.tell({ topic: `${topic}-held`, lock, name: this.me() });
-      else if (n.topic === `${topic}-held`) this.answers.get(lock)?.(String(n.name));
+      else if (n.topic === `${topic}-held`)
+        for (const answer of [...(this.answers.get(lock) ?? [])]) answer(String(n.name));
       else if (n.topic === `${topic}-release` && this.held.has(lock)) this.release(lock);
     });
   }
@@ -105,15 +109,17 @@ export class Locks {
   /** The name of the machine that holds `lock` in another tab (undefined if none answers in time). */
   holder(lock: string, ms = 400): Promise<string | undefined> {
     return new Promise((resolve) => {
-      const t = setTimeout(() => {
-        this.answers.delete(lock);
-        resolve(undefined);
-      }, ms);
-      this.answers.set(lock, (name) => {
+      const waiting = this.answers.get(lock) ?? new Set();
+      this.answers.set(lock, waiting);
+      const done = (name?: string) => {
         clearTimeout(t);
-        this.answers.delete(lock);
+        waiting.delete(answer);
+        if (!waiting.size && this.answers.get(lock) === waiting) this.answers.delete(lock);
         resolve(name);
-      });
+      };
+      const answer = (name: string) => done(name);
+      const t = setTimeout(done, ms);
+      waiting.add(answer);
       this.store.tell({ topic: `${this.topic}-who`, lock });
     });
   }

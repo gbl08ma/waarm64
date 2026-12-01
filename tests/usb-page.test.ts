@@ -17,6 +17,7 @@ import { deviceName, freeConnector, hasTwins, identityAt, identityKey, matchDevi
 import { errorLines, errorView, problemText, wordsText, type HostOs } from '../web/app/usb-problems.ts';
 import { filterFor, UsbLocks } from '../web/app/usb-live.ts';
 import { UsbEmptiedError, UsbError, UsbPorts } from '../web/app/usb-run-ports.ts';
+import { Locks } from '../web/app/locks.ts';
 import { until } from './until.ts';
 
 const entry = (over: Partial<UsbEntry>): UsbEntry => ({ id: 'e00000000001', api: 'usb', vendorId: 0x2e8a, productId: 0x000a, connector: 0, atStart: true, ...over });
@@ -389,5 +390,27 @@ test('the locks: two takes of one lock in one page at once both have it', async 
   } finally {
     locks.close();
     store.close();
+  }
+});
+
+// review/usb-model-locks-spin finding 3: two asks of who holds one lock at once (the Home page's USB tab beside the
+// area's refresh) each get the holder's name: neither takes the other's answer, nor a stale timer the next ask's.
+test('the locks: two asks of who holds one lock at once both get its name', async () => {
+  const channel = `waarm64-usb-test-holder-${process.pid}`;
+  const [a, b] = [new Store(memoryRecords(), memoryFiles(), { channel }), new Store(memoryRecords(), memoryFiles(), { channel })];
+  const locksA = new Locks(a, 'usb', () => 'Machine A', () => {});
+  const locksB = new Locks(b, 'usb', () => 'Machine B', () => {});
+  try {
+    const l = usbLock({ api: 'usb', vendorId: 1, productId: 2, serialNumber: 'H1' });
+    assert.equal(await locksB.take(l), true);
+    assert.deepEqual(await Promise.all([locksA.holder(l), locksA.holder(l, 2000)]), ['Machine B', 'Machine B']);
+    // A first ask whose timer ends before the answer comes doesn't take the next ask's away.
+    const [, second] = await Promise.all([locksA.holder(l, 0), locksA.holder(l, 2000)]);
+    assert.equal(second, 'Machine B');
+  } finally {
+    locksA.close();
+    locksB.close();
+    a.close();
+    b.close();
   }
 });

@@ -30,7 +30,8 @@ the guest ([frontend.md](frontend.md) "What the page sets in the guest").
    read-only attachment, `exclusive` for a read-write one (the attachment's own Read-only, or the folder's). Several
    machines can read a folder; one can write it, and then none other reads it (a reader would see writes land
    halfway). A machine that wants a held folder is told which machine holds it and offers [Use it here](ui:folders:FoldersMenu.useHere), as the
-   connections do (`web/app/locks.ts`, topic `folder`).
+   connections do (`web/app/locks.ts`, topic `folder`). A take checks after the browser's answer that the machine still
+   has the folder: one that stopped or let it go meanwhile lets the lock go again.
 5. **The grant is the browser's.** A folder on this computer keeps its handle in IndexedDB. At start, a machine
    checks each attached folder's permission (`queryPermission`); where it isn't granted the folder is left out of the
    root and the page shows **Allow access to *name*** (`requestPermission` needs a click), which adds it while the

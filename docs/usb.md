@@ -878,7 +878,8 @@ device again with `getDevices()` and needs no click.
 
 A Web Lock `waarm64-usb:<api>:<vid>:<pid>:s:<serial>|n:<index>` is held while the device is attached. Tabs talk over
 the store's `BroadcastChannel`, with notes (`Store.tell`, `onNote`):
-- `usb-who` asks who holds a lock, and the holder answers `usb-held` with its machine's name.
+- `usb-who` asks who holds a lock, and the holder answers `usb-held` with its machine's name (asks of one lock at once
+  each take the answer).
 - `usb-release` asks the holder to detach the device.
 
 Attaching a device that another machine holds names that machine and offers **[Detach it there](ui:usb:usb-attach.held.ok)**. The holder's page

@@ -196,8 +196,13 @@ export class PageFolders {
       if (!now) return void this.problems.set(a.id, { problem: 'permission' });
     }
     const lock = folderLock(a.id);
-    if (!(await this.locks.take(lock, { shared: !write })))
-      return void this.problems.set(a.id, { problem: 'held', holder: await this.locks.holder(lock) });
+    const got = await this.locks.take(lock, { shared: !write });
+    // The machine stopped, or let the folder go, while the browser answered: a drop meanwhile had nothing to let go.
+    if (!this.attached.some((x) => x.id === a.id)) {
+      if (got) this.locks.drop(lock);
+      return;
+    }
+    if (!got) return void this.problems.set(a.id, { problem: 'held', holder: await this.locks.holder(lock) });
     try {
       const dir = f.kind === 'host' ? f.handle : await this.access.directory(f);
       if (!dir) throw new Error(`folder ${a.id} has no handle`);

@@ -38,6 +38,20 @@ async function shell(): Promise<Shell> {
   writeFileSync(join(dir, 'inputrc'), 'set enable-bracketed-paste on\n');
   const env = { PATH: process.env.PATH, TERM: 'vt220', HOME: dir, INPUTRC: join(dir, 'inputrc') };
   const sh = spawn('script', ['-qfec', `bash --noprofile --rcfile ${dir}/rc -i`, '/dev/null'], { env });
+  // Its end, whenever it comes (also before `end`, or a `script` that can't start): `end` never waits for a past event.
+  const exited = new Promise<void>((r) => {
+    sh.once('exit', () => r());
+    sh.once('error', () => r());
+  });
+  sh.stdin.on('error', () => {}); // EPIPE once it ended: its end says so
+  const end = async () => {
+    // The shell's end of input ends it (and `script`) at once; a SIGTERM keeps `script` up for 2 s.
+    sh.stdin.end();
+    const kill = setTimeout(() => sh.kill('SIGKILL'), 5_000);
+    await exited;
+    clearTimeout(kill);
+    rmSync(dir, { recursive: true, force: true });
+  };
   let out = '';
   sh.stdout.on('data', (d: Buffer) => (out += d.toString()));
   const harness = { output: () => out, error: () => undefined, send: (s: string) => sh.stdin.write(s) };
@@ -49,20 +63,14 @@ async function shell(): Promise<Shell> {
     },
     waitForTimeout: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
   } as unknown as Page;
-  await shows(page, /root@localhost:~# (\x1b\[\?2004h)?$/, 10_000);
-  assert.ok(out.includes('\x1b[?2004h'), "the shell's prompt has no bracketed paste: the tests below wouldn't cover its stripping");
-  return {
-    page,
-    end: async () => {
-      // The shell's end of input ends it (and `script`) at once; a SIGTERM keeps `script` up for 2 s.
-      const exited = new Promise((r) => sh.once('exit', r));
-      sh.stdin.end();
-      const kill = setTimeout(() => sh.kill('SIGKILL'), 5_000);
-      await exited;
-      clearTimeout(kill);
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
+  try {
+    await shows(page, /root@localhost:~# (\x1b\[\?2004h)?$/, 10_000);
+    assert.ok(out.includes('\x1b[?2004h'), "the shell's prompt has no bracketed paste: the tests below wouldn't cover its stripping");
+  } catch (e) {
+    await end(); // a shell that never showed its prompt doesn't keep the file running
+    throw e;
+  }
+  return { page, end };
 }
 
 test("an answer is its own command's, not an earlier command's late end", async () => {
