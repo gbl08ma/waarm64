@@ -233,7 +233,9 @@ match it step for step.
   checks run in the pseudocode's order: its reserved encodings are UNDEFINED first (decoding), then
   the FPEN trap for SIMD&FP, then the SP alignment fault (`ldst::undefined`, `ldst_fp::base`); a prefetch (PRFM,
   PRFUM) has none. A data access to **Device memory** (MAIR attribute 0000xxxx) must be aligned to its size, a
-  page-crossing one never is (`Mmu::miss`, after the walk and its permission check; instruction fetches and cache
+  page-crossing one never is (`Mmu::miss`, after the walk and ahead of its permission check, as `AArch64.S1Translate`
+  has it and the M4 does: a misaligned store, a Q register's store or `DC ZVA` to a read-only Device page is an
+  alignment fault at the access's address, where QEMU's TCG gives `DC ZVA` the permission fault; instruction fetches and cache
   maintenance aren't checked, though maintenance that fills a Device page's TLB entry fills it as Device, so the
   accesses after it are). A Q register is one 16-byte element to that check, as to `SCTLR_EL1.A` (`Bus::q_aligned`),
   and `DC ZVA` faults on Device memory at any alignment, RAM mapped Device included (`Mmu::host_aligned`). **With the
@@ -241,7 +243,10 @@ match it step for step.
   the unchecked flat bus, and stays unchecked in the debug interpreter, which runs on the MMU copy): the interpreters run its MMU-off code through the MMU copy (`interp::steps`, the block
   interpreter's dispatch, whose fast paths all miss there), and the JIT compiles it on the flat bus with
   `Bus::Flat.device`: an access not aligned to its length (a pair's or a structure's: the largest power of two that
-  divides it) and `DC ZVA` take the MMU copy's helper, which decides. What it costs: the MMU-off phases are short
+  divides it) and `DC ZVA` take the MMU copy's helper, which decides. Device memory's check comes after the translation's
+  own there too: past the PA size an access or `DC ZVA` is an address size fault at level 0 first
+  (`AArch64.S1DisabledOutput`, `mmu::misaligned_all`; the M4 agrees, QEMU's TCG gives a misaligned access the
+  alignment fault), while `SCTLR_EL1.A`'s check, ahead of the translation, comes first. What it costs: the MMU-off phases are short
   (EDK2 runs ~0.6M instructions before its MMU is on, Linux's head ~31K), and the JIT's MMU-on code is as it was.
   `tests/baremetal/devalign.c` has the cases against QEMU's TCG and the M4 (hvf; TCG zeroes the block at a
   `DC ZVA` with the MMU off and reports an external abort on RAM mapped Device, where the M4 faults). Exclusives,

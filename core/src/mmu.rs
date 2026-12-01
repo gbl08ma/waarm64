@@ -904,6 +904,24 @@ fn misaligned(va: u64, access: Access) -> Fault {
     }
 }
 
+/// [`checks_all`]'s fault for a misaligned access (or DC ZVA, with A taken out of `sctlr_el1`): `SCTLR_EL1.A`'s is checked ahead of the
+/// translation, but with the MMU off and A clear the fault is Device memory's, which comes after the
+/// translation's own checks: a VA past the PA size is an address size fault at level 0 first
+/// (`AArch64.S1DisabledOutput`; the M4 agrees, QEMU's TCG doesn't: docs/cpu.md "Alignment").
+#[cold]
+fn misaligned_all(sctlr_el1: u64, va: u64, access: Access) -> Fault {
+    let kind = if sctlr_el1 & (sctlr::M | sctlr::A) == 0 && va >> PA_BITS != 0 {
+        FaultKind::AddressSize(0)
+    } else {
+        FaultKind::Align
+    };
+    Fault {
+        addr: va,
+        access,
+        kind,
+    }
+}
+
 /// With the MMU off, a VA past the PA size is an address size fault at level
 /// 0, not an external abort (`AArch64.S1DisabledOutput`; TBI isn't applied
 /// there). Only on the way out of a failed access: RAM never gets here.
@@ -1087,11 +1105,13 @@ impl<'a> Mmu<'a> {
             return Err(fault(FaultKind::Translation(0)));
         }
         let w = walk(c, self.mem, va).map_err(fault)?;
-        if !w.allows(el, u) {
-            return Err(fault(FaultKind::Permission(w.level)));
-        }
+        // Device memory's alignment fault comes ahead of a permission fault (`AArch64.S1Translate`;
+        // the M4 agrees).
         if w.device() && device_check && misaligned {
             return Err(fault(FaultKind::Align));
+        }
+        if !w.allows(el, u) {
+            return Err(fault(FaultKind::Permission(w.level)));
         }
         // The entry is a Device page's whatever filled it (a cache
         // maintenance op too, which shares the data arrays), so the data
@@ -1217,7 +1237,7 @@ impl<'a> Mmu<'a> {
             && !va.is_multiple_of(size as u64)
             && checks_all(c)
         {
-            return Err(misaligned(va, access));
+            return Err(misaligned_all(c.sctlr_el1, va, access));
         }
         let first = 0x1000 - (va & 0xfff);
         if size as u64 <= first {
@@ -1331,8 +1351,9 @@ impl Bus for Mmu<'_> {
         // DC ZVA's block (no other access is that long) is for Normal memory: Device memory refuses
         // it as a misaligned access (`split`), and with the MMU off all of memory is Device.
         let zva = len == ZVA_BLOCK;
+        // `SCTLR_EL1.A` doesn't apply to it: past the PA size, the address size fault first.
         if zva && c.sctlr_el1 & sctlr::M == 0 && crate::cpu::is_vm(c.features) {
-            return Err(misaligned(va, access));
+            return Err(misaligned_all(c.sctlr_el1 & !sctlr::A, va, access));
         }
         self.host_in(c, va, len, zva, access, u, c.el())
     }
@@ -1343,7 +1364,7 @@ impl Bus for Mmu<'_> {
         }
         if c.sctlr_el1 & (sctlr::M | sctlr::A) != sctlr::M {
             return if checks_all(c) {
-                Err(misaligned(va, access))
+                Err(misaligned_all(c.sctlr_el1, va, access))
             } else {
                 Ok(())
             };

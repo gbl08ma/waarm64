@@ -1,7 +1,9 @@
 // Reserved SIMD&FP encodings are UNDEFINED ahead of the FP access trap: with
 // CPACR_EL1.FPEN trapping EL1 they take the Unknown reason (EC 0), not the
-// FP trap (EC 7). Each case runs in a loop, so the JIT compiles it.
+// FP trap (EC 7). Each case runs in a loop; its JIT-stress run, which
+// compiles every block on sight, is in scripts/ci.sh too.
 // qemu-cpu: max
+// compiled
 #include "lib.h"
 
 #define ROUNDS 16
@@ -35,9 +37,10 @@ void on_exception(struct frame *f, u64 vec) {
   } while (0)
 
 int main(void) {
-  // An allocated word traps with FPEN 0 (fadd s0, s0, s0).
+  // Allocated words trap with FPEN 0 (fadd s0, s0, s0; an AdvSIMD add).
   set_sysreg(cpacr_el1, 0UL);
   takes(0x1e202800, EC_FP, 1);
+  takes(0x4ee08400, EC_FP, 2); // add v0.2d, v0.2d, v0.2d (inline in the JIT)
   reserved(0x0ee08400, 10); // add v0.1d (three same, Q = 0 with size 3)
   reserved(0x5ea08400, 12); // add s0, s0, s0 (scalar three same, size 2)
   reserved(0x0ee00000, 14); // saddl with size 3 (three different)

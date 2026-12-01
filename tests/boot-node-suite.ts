@@ -8,7 +8,8 @@
 //   the bare-metal tests and kvm-unit-tests `cache` (its IC maintenance), since
 //   a 4-block cache compiles on most dispatches; WAARM64_JIT_STRESS=1 runs the rest.
 //   JIT-stress and the parallel JIT-check runs only with WAARM64_JIT_VARIANTS=1
-//   (scripts/ci-jit.sh: tests/jit-variants.ts).
+//   (scripts/ci-jit.sh: tests/jit-variants.ts), but a bare-metal test's JIT-stress
+//   run always when its source has a `// compiled` line.
 // - Long guests (LTP and kselftests, the crypto test kernel, Alpine, Alpine's
 //   userspace benchmark): the JIT only, against tests/steps.txt. Their
 //   interpreter runs are native (core/tests: ltp.rs, distros.rs), or here with
@@ -56,11 +57,11 @@ const summary = (r: Run) => ({ kind: r.kind, x0: r.x[0], x1: r.x[1], steps: r.st
 
 /**
  * Boots `o` on the interpreter, checks it with `check`, then under the JIT and
- * JIT-stress (unless `stress` is false) and requires the same run. A long guest
+ * JIT-stress (unless `stress` is false; with `compiled`, outside scripts/ci-jit.sh too) and requires the same run. A long guest
  * (`interp: false`) skips the interpreter unless WAARM64_INTERP=1: its JIT runs
  * are checked with `check` and against `steps` alone.
  */
-function guest(name: string, o: () => BootOptions, check: (r: Run) => void, { skip = false as string | false, stress = true, max = 20e9, steps = 0, interp = true, input = undefined as ConsoleInput | undefined } = {}) {
+function guest(name: string, o: () => BootOptions, check: (r: Run) => void, { skip = false as string | false, stress = true, compiled = false, max = 20e9, steps = 0, interp = true, input = undefined as ConsoleInput | undefined } = {}) {
   let want: Run | undefined;
   test(`${name}: interpreter`, { skip: skip || (!interp && !INTERP && 'SKIPPED: set WAARM64_INTERP=1') }, async () => {
     want = await boot(o(), 0, max, input);
@@ -68,7 +69,7 @@ function guest(name: string, o: () => BootOptions, check: (r: Run) => void, { sk
     if (steps) assert.equal(want.steps, steps);
   });
   for (const [mode, jit] of [['JIT', 1], ['JIT-stress', 2]] as const) {
-    const off = skip || (jit === 2 && ((!stress && 'SKIPPED: set WAARM64_JIT_STRESS=1') || jitVariantSkip));
+    const off = skip || (jit === 2 && ((!stress && 'SKIPPED: set WAARM64_JIT_STRESS=1') || (!compiled && jitVariantSkip)));
     test(`${name}: ${mode}`, { skip: off }, async () => {
       const r = await boot(o(), jit, max, input);
       const ref = want ? ` (interpreter ${(want.ms / 1000).toFixed(1)} s)` : '';
@@ -96,6 +97,9 @@ const windowed = (f: string) => /^\/\/ window/m.test(readFileSync(new URL(f.repl
 const smpOf = (f: string) => Number(readFileSync(new URL(f.replace(/\.bin$/, '.c'), BAREMETAL), 'utf8').match(/^\/\/ smp: (\d+)$/m)?.[1] ?? 1);
 // Its `// flash` line: the firmware configuration (M8 phase B), for its flash bank.
 const flashOf = (f: string) => /^\/\/ flash$/m.test(readFileSync(new URL(f.replace(/\.bin$/, '.c'), BAREMETAL), 'utf8'));
+// Its `// compiled` line: its JIT-stress run (every block compiled on sight) is in scripts/ci.sh too, for code the
+// plain JIT's batches wouldn't reach in so short a test (its compiled paths: the Device guard, the FPEN guard).
+const compiledOf = (f: string) => /^\/\/ compiled$/m.test(readFileSync(new URL(f.replace(/\.bin$/, '.c'), BAREMETAL), 'utf8'));
 const bareMetal = (f: string): BootOptions => ({ ramSize: 16 << 20, kernel: readFileSync(new URL(f, BAREMETAL)), kernelOffset: 0, cmdline: '', ncpus: smpOf(f), firmware: flashOf(f) ? {} : undefined, rng: false, e0pd: false, sha3: false, jscvt: false, rcpc: false, sb: false, flagm: false, dit: false, frintts: false, dotprod: false, i8mm: false, rdm: false, rcpc2: false, fcma: false, fp16: false, fhm: false, bf16: false }); // the ID registers as core/tests/baremetal.rs has them
 // Its `// input: <text>` line, typed once it waits: at its idle, or once it printed "ready" (parallel).
 const inputOf = (f: string): ConsoleInput | undefined => {
@@ -108,7 +112,7 @@ for (const f of readdirSync(BAREMETAL).filter((f) => f.endsWith('.bin') && !wind
     poweredOff(r);
     assert.equal(r.x[1], 0n, r.console);
     assert.match(r.console, /exit 0\n$/);
-  }, { max: 150e6, input: input && { data: input.data } }); // at its idle, as core/tests/baremetal.rs
+  }, { max: 150e6, compiled: compiledOf(f), input: input && { data: input.data } }); // at its idle, as core/tests/baremetal.rs
 }
 
 // Three counter ticks a step (`VmConfig.ticks_per_insn`): deadlines cut the chunks rounded up (`div_ceil`), the step

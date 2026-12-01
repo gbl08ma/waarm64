@@ -700,6 +700,86 @@ fn cache_maintenance_first_keeps_a_device_page_device() {
 }
 
 #[test]
+fn device_alignment_comes_before_permission() {
+    // A Device page read-only at EL1: a misaligned store, DC ZVA's block and a
+    // Q register's misaligned store take the alignment fault, at the access's
+    // address, ahead of the permission fault an aligned store takes
+    // (`AArch64.S1Translate`; the M4 agrees: tests/baremetal/devalign.c 54-58).
+    // Walked each time (no write entry), after a read filled the read entry too.
+    const DEV: u64 = 2 << 2;
+    let mut p = Pt::new();
+    p.map(0x3000, 3, 0xa000 | PAGE | DEV | AP_RO);
+    let c = Cpu {
+        mair_el1: 0x44ff,
+        ..cpu()
+    };
+    let mut v = Vcpu::new(c.clone());
+    let mut b = Mmu::new(&p.r.mem, Some(&mut v.tlb));
+    let f = |r: Result<(), Fault>| r.map_err(|f| (f.addr, f.kind));
+    for _ in 0..2 {
+        assert_eq!(
+            f(b.write(&c, 0x3002, 4, 0)),
+            Err((0x3002, FaultKind::Align))
+        );
+        assert_eq!(
+            f(b.write(&c, 0x3008, 8, 0)),
+            Err((0x3008, FaultKind::Permission(3)))
+        );
+        assert_eq!(
+            f(b.host_aligned(&c, 0x3040, ZVA_BLOCK, Access::Write)
+                .map(|_| ())),
+            Err((0x3040, FaultKind::Align))
+        );
+        assert_eq!(
+            f(b.q_aligned(&c, 0x3008, Access::Write)),
+            Err((0x3008, FaultKind::Align))
+        );
+        assert_eq!(b.read(&c, 0x3008, 8), Ok(0));
+    }
+}
+
+#[test]
+fn past_the_pa_size_before_device_alignment() {
+    // A VM's vCPU with the MMU off: all of memory is Device, but past the PA
+    // size the address size fault (level 0) comes ahead of its alignment fault
+    // (`AArch64.S1DisabledOutput`; the M4 agrees, QEMU's TCG doesn't:
+    // tests/baremetal/devalign.c 27-33). With SCTLR_EL1.A, checked ahead of
+    // the translation, the alignment fault (but not DC ZVA's).
+    let r = TestRam::new(64);
+    let mut c = Cpu {
+        features: crate::cpu::FEATURE_GICV3,
+        ..Cpu::default()
+    };
+    let mut b = Mmu::new(&r.mem, None);
+    let far = 1 << PA_BITS;
+    let f = |r: Result<(), Fault>| r.map_err(|f| (f.addr, f.kind));
+    let size = |a| Err((a, FaultKind::AddressSize(0)));
+    assert_eq!(f(b.read(&c, far + 4, 8).map(|_| ())), size(far + 4));
+    assert_eq!(f(b.write(&c, far + 2, 4, 0)), size(far + 2));
+    assert_eq!(f(b.q_aligned(&c, far + 8, Access::Read)), size(far + 8));
+    assert_eq!(
+        f(b.host_aligned(&c, far, ZVA_BLOCK, Access::Write)
+            .map(|_| ())),
+        size(far)
+    );
+    assert_eq!(f(b.read(&c, 4, 8).map(|_| ())), Err((4, FaultKind::Align)));
+    c.sctlr_el1 |= sctlr::A;
+    assert_eq!(
+        f(b.read(&c, far + 4, 8).map(|_| ())),
+        Err((far + 4, FaultKind::Align))
+    );
+    assert_eq!(
+        f(b.q_aligned(&c, far + 8, Access::Read)),
+        Err((far + 8, FaultKind::Align))
+    );
+    assert_eq!(
+        f(b.host_aligned(&c, far, ZVA_BLOCK, Access::Write)
+            .map(|_| ())),
+        size(far)
+    );
+}
+
+#[test]
 fn past_the_pa_size_with_the_mmu_off() {
     // An address size fault at level 0 (`AArch64.S1DisabledOutput`), through
     // either bus and for every kind of access; below the PA size, nothing
