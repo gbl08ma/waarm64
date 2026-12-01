@@ -106,7 +106,7 @@ export const AREAS: Record<string, Area> = {
   // ---- disks, snapshots, machines
   disks: {
     src: ['web/qcow2*.ts', 'web/overlay.ts', 'web/blk-device.ts', 'web/disk-sources.ts', 'web/stored.ts', 'web/blockcache.ts', 'web/diskcache.ts', 'web/ramdisk.ts', 'web/chunked.ts', 'web/sha256.ts', 'web/spill.ts', 'web/deflate.ts', 'web/inflate-*.ts', 'web/lz.ts', 'web/app/disk*', 'web/app/Disk*', 'web/app/AddDisk*', 'web/app/add-disk.ts', 'web/app/AttachDisk.svelte', 'web/app/ResizeDisk.svelte', 'web/app/resize.ts', 'web/app/merge.ts', 'web/app/import*', 'web/app/export*', 'web/app/Export*', 'web/app/deflate-*.ts', 'web/app/areas/disk-*.ts', 'web/app/areas/trim-actions.ts', 'web/app/areas/grow-actions.ts', 'web/app/run/page-disks.ts', 'web/app/file-access.ts', 'web/app/areas/file-actions.ts', 'tests/file-access.test.ts', 'tests/page-file-disk.test.ts', 'tests/qcow2/**', 'tests/qcow2-make.ts', 'tools/chunk-image.ts', 'tools/disk-trace.ts', 'deploy/**'],
-    heavy: ['tests/blockcache.test.ts', 'tests/qcow2-write.test.ts', 'tests/overlay.test.ts', 'tests/page-save.test.ts'],
+    heavy: ['tests/blockcache.test.ts', 'tests/qcow2-write.test.ts', 'tests/overlay.test.ts', 'tests/page-save.test.ts', 'tests/chunked-reads.test.ts', 'tests/page-resize-machine.test.ts'],
     push: ['ci-machines.sh'],
     end: ['ci-debian.sh'],
   },
@@ -191,6 +191,8 @@ export const AREAS: Record<string, Area> = {
   images: {
     // The guest images (built in Podman: images/build.sh). A push also runs the scripts that use the image.
     src: ['images/**', 'tests/apk-store.test.ts'],
+    // Podman containers: ~5 s alone, 28-35 s under scripts/ci.sh's load (the containers' starts).
+    heavy: ['tests/apk-store.test.ts'],
   },
   'build-rust': {
     // The Rust dependencies, toolchain and build configuration: every crate and every heavy file; scripts/ci.sh is the

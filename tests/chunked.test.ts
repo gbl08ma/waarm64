@@ -1,57 +1,25 @@
 // Chunked images (web/chunked.ts, tools/chunk-image.ts): an image cut into content-addressed pieces reads back as the
-// file, from a host with byte ranges and from one that answers a range with the whole piece (a Cloudflare Worker's static assets, as Pages did), under
-// the block cache too; the manifest's id follows the content. In Chromium, Buildroot boots with its root on a chunked
-// image in the whole file's exact steps, and the URL check takes a manifest.
+// file under the block cache, from a host with byte ranges and from one that answers a range with the whole piece (a
+// Cloudflare Worker's static assets, as Pages did); the manifest's id follows the content; nothing is taken on the
+// host's word; a boot trace is fetched ahead and checked. The reads without the cache and Buildroot's boot on a chunked
+// image in Chromium are tests/chunked-reads.test.ts's (heavy in the disks' area).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
-import { startServer } from '../tools/serve.ts';
+import { before, test } from 'node:test';
 import { cachedSource } from '../web/blockcache.ts';
-import { checkManifest, chunkedSource, contentId, type Manifest, type SyncGet } from '../web/chunked.ts';
+import { checkManifest, chunkedSource, contentId, type Manifest } from '../web/chunked.ts';
 import { sha256Hex } from '../web/sha256.ts';
 import { createHash } from 'node:crypto';
 import { msgOf } from '../web/msg.ts';
-import { STEPS } from './steps.ts';
+import { chunkedImage, cut, host, MiB, TOOL } from './chunked.ts';
 
-const MiB = 1 << 20;
-const TOOL = new URL('../tools/chunk-image.ts', import.meta.url).pathname;
-const cut = (image: string, out: string, mib = 1) => execFileSync(process.execPath, [TOOL, image, out, String(mib)], { stdio: 'pipe' });
-
-/** A host serving `dir` at http://h/: ranges answered with 206, or (`ranges` false) every GET with the whole file. */
-const host = (dir: string, ranges: boolean) => {
-  const gets: { path: string; range?: string }[] = [];
-  const get: SyncGet = (url, range) => {
-    const path = new URL(url).pathname;
-    gets.push({ path, range });
-    const file = join(dir, path);
-    if (!existsSync(file)) return { status: 404 };
-    const b = new Uint8Array(readFileSync(file));
-    const m = ranges && range ? /^bytes=(\d+)-(\d+)$/.exec(range) : null;
-    return m ? { status: 206, body: b.slice(+m[1], +m[2] + 1) } : { status: 200, body: b };
-  };
-  return { get, gets };
-};
-
+const fx = chunkedImage();
+const same = fx.same;
 let tmp: string;
-/** 4.5 MiB: pseudo-random, but its second and fourth MiB zeros (one piece file for both). */
 let image: Uint8Array;
-before(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'chunked-'));
-  image = new Uint8Array(4.5 * MiB);
-  let x = 1;
-  for (let i = 0; i < image.length; i++) image[i] = (x = (x * 1103515245 + 12345) >>> 0) >>> 24;
-  image.fill(0, MiB, 2 * MiB).fill(0, 3 * MiB, 4 * MiB);
-  writeFileSync(join(tmp, 'disk.img'), image);
-  cut(join(tmp, 'disk.img'), join(tmp, 'out'));
-});
-after(() => rmSync(tmp, { recursive: true, force: true }));
-
-const same = (a: Uint8Array | undefined, off: number, len: number, what: string) =>
-  assert.ok(a && Buffer.compare(a, image.subarray(off, off + len)) === 0, `${what}: ${off}+${len} differs`);
+before(() => ({ tmp, image } = fx));
 
 test('the tool cuts content-addressed pieces and a manifest', () => {
   const m = JSON.parse(readFileSync(join(tmp, 'out/manifest.json'), 'utf8')) as Manifest;
@@ -72,24 +40,6 @@ test('the tool cuts content-addressed pieces and a manifest', () => {
   const named = JSON.parse(readFileSync(join(tmp, 'named/manifest.json'), 'utf8')) as Manifest;
   assert.deepEqual([named.name, named.id], ['Desktop Demo', m.id]);
 });
-
-for (const ranges of [true, false]) {
-  test(`a chunked image reads as its file, from a host ${ranges ? 'with' : 'without'} byte ranges`, () => {
-    const h = host(join(tmp, 'out'), ranges);
-    const src = chunkedSource('http://h/manifest.json', h.get);
-    assert.equal(src.size, image.length);
-    let seed = 3;
-    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) >>> 0) % n);
-    for (let i = 0; i < 300; i++) {
-      const off = rnd(image.length);
-      const len = Math.min(image.length - off, rnd(1.5 * MiB) + 1); // across pieces too
-      same(src.read(off, len), off, len, 'direct');
-    }
-    same(src.read(0, image.length), 0, image.length, 'the whole file');
-    assert.equal(src.read(image.length - 10, 20), undefined);
-    assert.ok(h.gets.every((g) => !g.range), 'pieces are fetched whole (a range of one couldn\'t be checked)');
-  });
-}
 
 test('without ranges, the block cache above takes whole pieces: each fetched once', () => {
   const h = host(join(tmp, 'out'), false);
@@ -184,49 +134,6 @@ test('web/sha256.ts is SHA-256', () => {
     assert.equal(sha256Hex(b), createHash('sha256').update(b).digest('hex'), `${n} bytes`);
   }
   assert.equal(sha256Hex('a\nb'), createHash('sha256').update('a\nb').digest('hex'));
-});
-
-// Chromium: a deterministic boot with its root on the chunked Buildroot rootfs, and the URL check of a manifest.
-const ROOTFS = new URL('../target/images/buildroot/rootfs.ext4', import.meta.url).pathname;
-const CHUNKED = new URL('../target/images/chunked-buildroot/', import.meta.url).pathname;
-let browser: Browser | undefined;
-let base = '';
-let close = () => {};
-after(async () => { await browser?.close(); close(); });
-const chromiumReady = async () => {
-  if (browser) return;
-  rmSync(CHUNKED, { recursive: true, force: true });
-  cut(ROOTFS, CHUNKED);
-  const server = await startServer();
-  close = () => server.close();
-  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });
-};
-
-test('Linux boots with its root on a chunked image, in the whole file\'s steps (JIT, deterministic)', { skip: !existsSync(ROOTFS) && 'SKIPPED: run images/build.sh' }, async () => {
-  await chromiumReady();
-  const page = await browser!.newPage();
-  await page.goto(`${base}/tests/browser/boot.html?jit=1&disk=chunked-buildroot/manifest.json`);
-  const h = await page.waitForFunction(() => (window as never)['result'], null, { timeout: 10 * 60_000, polling: 1000 });
-  const r = (await h.jsonValue()) as { error?: string; kind: number; x0: string; steps: number; console: string };
-  await page.close();
-  assert.equal(r.error, undefined);
-  assert.deepEqual([r.kind, r.x0, r.steps], [1, '0x84000008', STEPS.buildroot], r.console);
-  assert.match(r.console.replaceAll('\r\n', '\n'), /vda magic: 53ef\nwaarm64: test ok\n/);
-});
-
-test('the URL check takes a chunked image\'s manifest, with its id as the identity', { skip: !existsSync(ROOTFS) && 'SKIPPED: run images/build.sh' }, async () => {
-  await chromiumReady();
-  const page = await browser!.newPage();
-  await page.goto(`${base}/tests/browser/core.html`);
-  const r = await page.evaluate(async (url) => {
-    const { checkUrl } = await import('/web/app/urlcheck.ts' as string);
-    const c = await checkUrl(url);
-    return { ok: c.ok, problems: c.problems, bytes: c.bytes, chunked: c.chunked, etag: c.etag, head: c.head?.length };
-  }, `${base}/target/images/chunked-buildroot/manifest.json`);
-  const m = JSON.parse(readFileSync(join(CHUNKED, 'manifest.json'), 'utf8')) as Manifest;
-  assert.deepEqual(r, { ok: true, problems: [], bytes: m.size, chunked: m.id, etag: undefined, head: 512 });
-  await page.close();
 });
 
 test("a chunked image's boot trace is fetched ahead from a boot, never on a restore (the restored guest isn't where it starts)", async () => {

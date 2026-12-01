@@ -1100,7 +1100,10 @@ features were taken); 12 bytes of config (`num_pages`, `actual`, `free_page_hint
   manifest's `id` is the one its record was made with (`chunked` on the disk's source; else `disks:chunked.otherImage`);
   and every piece is checked against its hash before a byte of it is used (a bad one reads as a failed read):
   `crypto.subtle` on the async reads, `web/sha256.ts` (~100 MiB/s, ~20 ms a 2 MiB piece) on the synchronous ones. A
-  file fetched whole (`fetchChunked`: a template snapshot) is checked the same way.
+  file fetched whole (`fetchChunked`: a template snapshot) is checked the same way. Tests: `tests/chunked.test.ts` (the
+  tool, reads under the block cache from hosts with and without ranges, the refusals, a planted piece, the boot trace)
+  and `tests/chunked-reads.test.ts` (heavy in the disks' area: random reads without a cache, each piece hashed again,
+  and in Chromium Buildroot booting on a chunked image in the whole file's exact steps, and the URL check).
 - **qcow2** v2/v3 (`web/qcow2.ts`, `core/tests/common/qcow2.rs`, detected by the magic): L1/L2,
   unallocated and zero-flag clusters as zeros, compressed clusters as raw deflate, inflated by the core's
   miniz_oxide (`web/deflate.ts`: `inflate_raw` on a codec-only core instance of the thread's own, synchronous; the

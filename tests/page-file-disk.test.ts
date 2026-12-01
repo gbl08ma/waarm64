@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
 import { startServer } from '../tools/serve.ts';
+import { GRANT_WAIT_MS } from '../web/app/grants.ts';
 import { t } from '../web/i18n.ts';
 import { answerAsks, type Question } from './page-ask.ts';
 import { openHome } from './page-home.ts';
@@ -43,10 +44,14 @@ const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 };
 
-/** The page's file picker answers with OPFS file `window.__pick` (a path); `never`: the browser answers no grant. */
+/**
+ * The page's file picker answers with OPFS file `window.__pick` (a path); `never`: the browser answers no grant, and
+ * counts the queries (`__queried`) and the requests (`__asked`) it left unanswered.
+ */
 function stubs(never: boolean) {
   const w = window as unknown as Record<string, unknown>;
   w.__asked = 0;
+  w.__queried = 0;
   w.showSaveFilePicker = undefined; // a download (headless Chromium's picker waits for a dialog nobody answers)
   w.showOpenFilePicker = async () => {
     const path = String(w.__pick).split('/');
@@ -56,7 +61,10 @@ function stubs(never: boolean) {
   };
   if (!never) return;
   const proto = FileSystemHandle.prototype as unknown as Record<string, unknown>;
-  proto.queryPermission = () => new Promise(() => undefined);
+  proto.queryPermission = () => {
+    w.__queried = (w.__queried as number) + 1;
+    return new Promise(() => undefined);
+  };
   proto.requestPermission = () => {
     w.__asked = (w.__asked as number) + 1;
     return new Promise(() => undefined);
@@ -96,6 +104,14 @@ async function bar(page: Page, key: string, params: Record<string, string | numb
 }
 /** The message's buttons, in the floating bar or the Home page's banner. */
 const buttonsOf = (page: Page) => page.locator('.banner:has(#message-text) .actions button');
+/**
+ * The page's bound on the browser's answer passed (GRANT_WAIT_MS, on Playwright's clock, installed before the page
+ * loaded): once the `n`th unanswered query or request (`counter`) was made, which starts the bound's timer.
+ */
+async function unanswered(page: Page, counter: '__queried' | '__asked', n: number) {
+  await page.waitForFunction(([c, n]) => (window as unknown as Record<string, number>)[c] >= n, [counter, n] as const, { timeout: 20_000 });
+  await page.clock.fastForward(GRANT_WAIT_MS);
+}
 /** Started: its disks opened, handed to the worker (its overlay made). */
 const started = (page: Page) =>
   page.waitForFunction(() => ['booting', 'running'].includes(document.body.dataset.state!), null, { timeout: 30_000 });
@@ -154,10 +170,13 @@ test("a file disk's file out of reach: the start says why and offers Choose agai
     // 1. The browser answers neither the question nor Allow: the start doesn't wait for it, Allow and start says it
     // got no answer (before: nothing happened, the click waited for good), and Choose again starts the machine.
     const p1 = await open(true);
+    await p1.clock.install(); // the page's bounds on the browser's answers are the test's to run out
     await p1.goto(`${base}/web/app/?m=${ids.machine}&autostart=1&display=simple`);
+    await unanswered(p1, '__queried', 1);
     await bar(p1, 'disks:file-access.unanswered', {}, [t('disks:problems.allowAndStart'), repickAndStart]);
     await shot(p1, 'start-unanswered');
     await buttonsOf(p1).filter({ hasText: t('disks:problems.allowAndStart') }).click();
+    await unanswered(p1, '__asked', 1);
     // The request not answered either: said once its bound passed (the browser asked once), with both buttons again.
     await bar(p1, 'disks:file-access.unansweredAllow', {}, [t('disks:problems.allowAndStart'), repickAndStart]);
     await shot(p1, 'allow-unanswered');

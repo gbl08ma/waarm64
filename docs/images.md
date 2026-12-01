@@ -256,7 +256,8 @@ harness logs the `GOBUILD rc=<n> <s>s` lines a guest loop echoes as `gobuild` ev
   leaves the live repositories keeps building where the store has it; deps no pin names follow the newest stored
   index, which moves only when a pin is bumped. `tests/apk-store.test.ts` makes a store of the ISO's repository and no
   mirror: the pin installs from it in the container and staged for chroot (the old `apk add` fails), a package in
-  neither and a pin in no index fail by name. **Limits:** the store is the machine's own (under `target/`, kept like
+  neither and a pin in no index fail by name (heavy in the images' area: its Podman containers take ~5 s alone, 28-35 s
+  under `scripts/ci.sh`'s load). **Limits:** the store is the machine's own (under `target/`, kept like
   the other downloads): a fresh clone takes today's live indexes, so a pin already gone from them still has to be
   bumped once; a store we host (the packages, checked by the stored signed indexes) would end that too, and is the
   user's call. When the store came (2026-11-30) four pins had already left the index and were bumped

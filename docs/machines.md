@@ -944,7 +944,7 @@ budget, the status bar. A disk's map (its "visualize" link in the Disks pane and
 ## 9. Tests
 
 docs/testing.md's "Machines as the unit" row: the store's ordering and sweep, the shape's hash, the ramdisk, stored
-disks (import, export under `qemu-img compare`, merge and its resume), a blank disk's overlay merged (tests/merge.test.ts, the dialog tests/page-unrestorable.test.ts), snapshots that can never be restored (tests/unrestorable.test.ts, the Snapshots tab tests/page-unrestorable.test.ts), growing a disk (tests/resize.test.ts; the page's Resize dialog from each place, tests/page-resize.test.ts), the generation and its epoch, the restore's
+disks (import, export under `qemu-img compare`, merge and its resume), a blank disk's overlay merged (tests/merge.test.ts, the dialog tests/page-unrestorable.test.ts), snapshots that can never be restored (tests/unrestorable.test.ts, the Snapshots tab tests/page-unrestorable.test.ts), growing a disk (tests/resize.test.ts; the page's Resize dialog from the Disks pane, tests/page-resize.test.ts, and from a machine's Disks tab, tests/page-resize-machine.test.ts), the generation and its epoch, the restore's
 plan, a restore's records case by case (tests/restore-records.test.ts; the page's side in tests/page-restore.test.ts and tests/page-template-first.test.ts), the Home page and the URL check, definitions across fresh profiles, a file disk's file out of reach (tests/file-access.test.ts: a stand-in handle per answer the browser gives or doesn't; tests/page-file-disk.test.ts: the start's bar, Choose again, an export, the Disks pane); on Debian (`scripts/ci-machines.sh`)
 several disks, a stored Debian, kept snapshots, forks, Suspend on pins, orphaning.
 
