@@ -953,7 +953,7 @@ compute pass writes `round(depth · 65535)` as halves, so a texel uploaded comes
   blocks; `wg_device_memory.gpu_at`, and `wg_buffer.offset` is GPU-relative while `mem_offset` is the CPU's), and an
   address is a byte of it, 0 never. A memory is placed there when its GPUBuffer is made (`wg_memory_buffer`: its first
   buffer's bind, or a linear image's use), so memory only images use takes no room (VMA and DXVK give every allocation
-  the flag; Godot's GI demo's editor grew the buffer to 512 MiB, mostly images', which SwiftShader refused: GD G8). It
+  the flag; Godot's GI demo's editor grew the buffer to 512 MiB, mostly images': GD G8). It
   can't move there later, as commands name its GPUBuffer and offsets: a memory with no room left, or past a region, has
   buffers whose address is 0 (said once), and is had all the same. The address buffer is **regions**, an address's high
   word (`wg_address_regions`: as many as reach 1 GiB together at one storage binding's reach, at most 4: one on the M4,
@@ -963,7 +963,10 @@ compute pass writes `round(depth · 65535)` as halves, so a texel uploaded comes
   least 4: three regions at WebGPU's least 8 storage bindings a stage), each a GPUBuffer at a binding of group 3 (region 0 at 996, then 990 up:
   wgsl.h `wgsl_address_binding`, a set's slots under 990) that starts at 64 KiB and grows in place (`gpu_grow`: a new
   buffer under the same id, in the queue's order, so recorded commands stay right and only bind groups are made again,
-  `address_gen`), doubling from 64 MiB, up to `maxStorageBufferBindingSize`; the regions' places are one heap, each
+  `address_gen`), doubling from 64 MiB, up to `maxStorageBufferBindingSize` or the largest GPUBuffer (`maxBufferSize`, on
+  SwiftShader 256 bytes under it: a region grown to its 1 GiB was refused, every command using it invalid, [#350](https://github.com/gbl08ma/waarm64/issues/350));
+  a grow holds the old buffer and the new one until its copy is done (1.5 GiB at SwiftShader's top: the GPU process's
+  memory, which it gives); the regions count by whole MiB, so SwiftShader's binding of 1 GiB is one region still; the regions' places are one heap, each
   region's end to the next's start held. SPIR-V's pointers are two 32-bit words (`nir_address_format_2x32bit_global`: no
   64-bit integers, so they keep their 8 bytes in memory), and a global access is a storage buffer's at the low word, of
   the region's binding: with more than one region an `if` tree on the high word, the last taking what's past them (the
@@ -1008,8 +1011,9 @@ compute pass writes `round(depth · 65535)` as halves, so a texel uploaded comes
 - **What Vulkan requires and isn't offered** (VK4 R7; `api.info.*`): `R32G32_SFLOAT` and `R32G32B32A32_SFLOAT` multisampled
   (WebGPU multisamples neither, and they're mandatory attachments: [#112](https://github.com/gbl08ma/waarm64/issues/112)); `textureCompressionBC` needs `texture-component-swizzle` (BC1's RGB formats read alpha 1 through a view's swizzle)
   and `shaderStorageImageExtendedFormats` needs `texture-formats-tier1` (its list has the 16-bit normalized formats): each
-  off without them. `maxMemoryAllocationSize` is the adapter's `maxBufferSize` (a memory that large has what room is left
-  for its pad): under Vulkan 1.3's 1 GiB on an adapter of WebGPU's default 256 MiB, as nothing can back more. Multi-planar
+  off without them. `maxMemoryAllocationSize` is the largest GPUBuffer, the adapter's `maxBufferSize`
+  (on SwiftShader 256 bytes under its 1 GiB, `wg_caps_init`: it refuses a buffer of 1 GiB, [#350](https://github.com/gbl08ma/waarm64/issues/350);
+  a memory that large has what room is left for its pad): under Vulkan 1.3's 1 GiB on an adapter of WebGPU's default 256 MiB, as nothing can back more. Multi-planar
   formats list copies for linear tiling, as dEQP asks, but the image query refuses a linear image of one.
 - **Vertex bindings past WebGPU's** (VK4 R7): Vulkan's minimum is 16, WebGPU's vertex buffers commonly 8, so bindings 8 and
   up are always pulled, below, and never set as vertex buffers. Each takes a storage binding of the vertex stage: a draw

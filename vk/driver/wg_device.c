@@ -769,7 +769,9 @@ wg_address_regions(void)
    const uint64_t most = address_most();
    const uint32_t storage = wg_caps_storage_buffers();
    const uint32_t room = storage > 4 ? storage - 4 : 0;
-   return most ? (uint32_t)CLAMP(DIV_ROUND_UP(WG_ADDRESS_SPACE, most), 1, MIN2(WGSL_ADDRESS_REGIONS, 1 + room)) : 1;
+   /* Counted by whole MiB: SwiftShader's largest buffer is 256 bytes under its 1 GiB (wg_caps_init), still one region. */
+   return most ? (uint32_t)CLAMP(DIV_ROUND_UP(WG_ADDRESS_SPACE, align64(most, 1u << 20)), 1, MIN2(WGSL_ADDRESS_REGIONS, 1 + room))
+               : 1;
 }
 
 int
@@ -785,7 +787,7 @@ static void
 address_grow(struct wg_device *dev, uint32_t region, uint64_t size)
 {
    if (dev->address_buffer[region]) {
-      /* Said: a grow needs the old and the new buffer at once (GD G8: SwiftShader refused 512 MiB). */
+      /* Said: a grow needs the old and the new buffer at once. */
       if (size >= WG_ADDRESS_FIRST)
          fprintf(stderr, "wg: the device address buffer's region %u grows to %llu MiB\n", region,
                  (unsigned long long)(size >> 20));

@@ -7157,9 +7157,12 @@ r2_misc(uint32_t scenario, const uint32_t *cs, uint32_t cs_words, VkCommandBuffe
  * R2, the review's R1; address-ubo.comp): the shader adds a uniform buffer of that memory at 2048 too, whose shadow is
  * only read while the descriptor's is written, in one usage scope. With `beside` (VK4 T41's follow-up, the review of R1
  * to R4's W2; t41/beside.comp, scenario 116): the descriptor is 32 bytes, half of them written through it and half
- * through the pointers, each half read the other way. */
+ * through the pointers, each half read the other way. With `top` (FIX loop 76, issue 68; scenario 134): the memory that
+ * grows the buffer is 600 MiB, so the address buffer's region grows to its largest (SwiftShader refused a GPUBuffer of
+ * the adapter's maxBufferSize, 1 GiB, which the region grew to). */
 static int
-t7_addresses(const uint32_t *cs, uint32_t cs_words, VkCommandBuffer cmd, VkCommandPool pool, bool uniform, bool beside)
+t7_addresses(const uint32_t *cs, uint32_t cs_words, VkCommandBuffer cmd, VkCommandPool pool, bool uniform, bool beside,
+             bool top)
 {
    PFN_vkGetBufferDeviceAddress GetBufferDeviceAddress =
       (PFN_vkGetBufferDeviceAddress)GetDeviceProcAddr(dev, "vkGetBufferDeviceAddress");
@@ -7190,7 +7193,7 @@ t7_addresses(const uint32_t *cs, uint32_t cs_words, VkCommandBuffer cmd, VkComma
    CHECK(EndCommandBuffer(first));
    const VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &first };
    CHECK(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
-   const int grown = buffer(100u << 20, usage, false, &big, NULL);
+   const int grown = buffer(top ? 600u << 20 : 100u << 20, usage, false, &big, NULL);
    memory_next = NULL;
    if (grown)
       return 1;
@@ -9112,8 +9115,8 @@ wgt_misc(uint32_t scenario, const uint32_t *cs, uint32_t cs_words)
       static const VkFormat g7[3] = { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FORMAT_R32_SFLOAT };
       if (g5_formatless(cs, cs_words, cmd, out, scenario == 88 ? g5 : g7))
          return 1;
-   } else if (scenario == 39 || scenario == 43 || scenario == 116 || scenario == 120) {
-      if (t7_addresses(cs, cs_words, cmd, pool, scenario == 43, scenario == 116 || scenario == 120))
+   } else if (scenario == 39 || scenario == 43 || scenario == 116 || scenario == 120 || scenario == 134) {
+      if (t7_addresses(cs, cs_words, cmd, pool, scenario == 43, scenario == 116 || scenario == 120, scenario == 134))
          return 1;
    } else if (scenario == 115) {
       if (t41_regions(cs, cs_words, cmd, pool))

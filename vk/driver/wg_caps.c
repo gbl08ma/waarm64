@@ -15,6 +15,9 @@ struct wg_limits wg_limits;
 /* The storage buffers a stage gives uniform buffers past WebGPU's (wg_caps_properties). */
 #define WG_FOLDED_UBOS 2
 
+#define WG_VENDOR_GOOGLE 0x1ae0
+#define WG_SWIFTSHADER_LARGEST ((1u << 30) - 256)
+
 /* venus_init's: the device's features and limits (`count` words, as struct wg_limits): 0 if the count is another's. */
 int
 wg_caps_init(uint32_t features, const uint32_t *limits, uint32_t count)
@@ -24,6 +27,11 @@ wg_caps_init(uint32_t features, const uint32_t *limits, uint32_t count)
       return 0;
    }
    memcpy(&wg_limits, limits, sizeof(wg_limits));
+   /* SwiftShader (Google's adapter) adds 15 bytes to an allocation before checking it against its 1 GiB, which Dawn
+    * advertises as maxBufferSize, so a GPUBuffer of 1 GiB is refused there: the largest is taken as 256 bytes under it
+    * (https://github.com/gbl08ma/waarm64/issues/350; the address buffer grew to 1 GiB and was refused: issue 68). */
+   if (wg_limits.vendor_id == WG_VENDOR_GOOGLE && wg_limits.max_buffer_size > WG_SWIFTSHADER_LARGEST)
+      wg_limits.max_buffer_size = WG_SWIFTSHADER_LARGEST;
    wg_features = features;
    wg_max_immediates = wg_limits.max_immediate_size;
    wg_format_init(features);

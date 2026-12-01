@@ -399,7 +399,8 @@ test("what the driver advertises follows the WebGPU device's features and limits
   // the pad under a large uniform binding not costing an allocation its room.
   assert.equal(mac.bc1Rgb & (SAMPLED | FILTER), SAMPLED | FILTER);
   assert.deepEqual([mac.vertexBindings, none.vertexBindings], [16, 16]);
-  assert.equal(swiftshader.maxAllocation, 2 ** 30);
+  // SwiftShader's 256 bytes under its 1 GiB, which it refuses (FIX loop 76: issue 350).
+  assert.equal(swiftshader.maxAllocation, 2 ** 30 - 256);
   // R32G32B32_SFLOAT (VK4 T31's rgba32float texture) sampled but not a colour attachment: Vulkan wants a colour
   // attachment at framebufferColorSampleCounts, which WebGPU's 32-bit float textures can't multisample (dEQP-VK's
   // api.info.image_format_properties); an input attachment of it refused (VK_ERROR_FORMAT_NOT_SUPPORTED).
