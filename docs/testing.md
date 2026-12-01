@@ -1101,7 +1101,11 @@ it: `pathClock` in `tests/page-intro.ts`): a check that it stood still runs the 
 seconds out (the introduction's file took 48 s alone with real waits, 23 s on the clock). So does a bound the page
 gives the browser: `tests/page-file-disk.test.ts`'s stubs count the grant queries and requests they leave unanswered,
 and the test fast-forwards the clock by `GRANT_WAIT_MS` once one is made (12 s alone with the two 3 s bounds waited
-out, 6 s on the clock; the bounds planted unbounded still fail it). Its `steps` also checks the
+out, 6 s on the clock; the bounds planted unbounded still fail it). So does a delay the page takes before it acts:
+`tests/snapshot-ports.test.ts` fast-forwards past a panicked run's 2 s tail (`PANIC_TAIL_MS` in web/app/run/runner.ts)
+between `page.evaluate` steps that keep the case on `window` (15 s alone with the tails waited out, 10 s on the
+clock; the tail planted to let go without the worker's close, or to drop the next start's lock, still fails it). The
+introduction's `steps` also checks the
 period (once the path moved, it must move again within one step's 3.2 s): run on without a bound, a path planted at
 32 s passed every stand-still check (FIX loop 57). A worker's timed behavior
 isn't on that clock (Playwright's runs in the page's frames): a check that it stood still waits for what the worker

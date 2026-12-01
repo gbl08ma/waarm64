@@ -14,7 +14,7 @@
 // open) says why it can't and reports it didn't start (finding 3); Detach there answered once the ports are emptied or
 // closed leaves the other tab its device (review/usb-locks-suspend-clock finding 2); Snapshot to a file asks about its
 // devices before the picker (review/usb-saves-spin-waits finding 5); a lock let go of and taken again at once is had
-// (finding 10). In Chromium over a made-up run, no guest. ~15 s.
+// (finding 10). In Chromium over a made-up run, no guest; a panic's 2 s tail on Playwright's clock. ~10 s.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -409,15 +409,29 @@ for (const what of ['kept', 'suspend'] as const) {
 // until `stopped`. A stop during a panic's tail takes the run over: the tail's end doesn't drop the next start's lock.
 test("a machine that stops by itself keeps its lock and folders until its worker closed it; a stop and a start during a panic's tail keep the new lock", { timeout: 30_000 }, async () => {
   const page = await browser.newPage();
+  // The panic's tail (the runner's PANIC_TAIL_MS, 2 s) is the test's to run out: on Playwright's clock, installed
+  // before the load, fast-forwarded past it once the run ended (a frozen clock would also stop the short waits).
+  await page.clock.install();
   await page.goto(`${base}/tests/browser/core.html`);
-  const r = await page.evaluate(async () => {
-    const { Runner } = await import('/web/app/run/runner.ts' as string);
-    const { Run } = await import('/web/app/run/run.ts' as string);
-    const { isRunning } = await import('/web/app/machines.ts' as string);
-    const noop = () => undefined;
-    const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const out: Record<string, unknown> = {};
-    for (const how of ['panic', 'off', 'panic-then-start'] as const) {
+  const TAIL_MS = 2000;
+  type Seen = { running: boolean; foldersEnded: number };
+  type Case = {
+    runner: { lock: { drop: () => void } };
+    stopped: () => void;
+    state: () => Promise<Seen>;
+    tick: (ms: number) => Promise<unknown>;
+    ch: { serial: MessageChannel; display: MessageChannel };
+  };
+  /** One case's step in the page, on its state (`window.__case`). */
+  const step = <T>(f: (c: Case) => Promise<T>) => page.evaluate(`(${f})(window.__case)`) as Promise<T>;
+  const out: Record<string, unknown> = {};
+  for (const how of ['panic', 'off', 'panic-then-start'] as const) {
+    const seen: Record<string, unknown> = await page.evaluate(async (how) => {
+      const { Runner } = await import('/web/app/run/runner.ts' as string);
+      const { Run } = await import('/web/app/run/run.ts' as string);
+      const { isRunning } = await import('/web/app/machines.ts' as string);
+      const noop = () => undefined;
+      const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
       const id = `m-${how}-${crypto.randomUUID()}`;
       // A machine worker that says `stopped` only when told (its stop shutting a panicked VM down).
       const worker = Object.assign(new EventTarget(), { postMessage: noop, terminate: noop });
@@ -437,38 +451,37 @@ test("a machine that stops by itself keeps its lock and folders until its worker
         folders: { end: () => void ended.push(Date.now()) },
         later: { problems: () => ({ table: {}, retry: {} }) },
       });
-      const owned = await runner.own();
-      const seen: Record<string, unknown> = { owned };
+      const state = async () => ({ running: await isRunning(id), foldersEnded: ended.length });
+      (window as unknown as { __case: unknown }).__case = { runner, stopped, state, tick, ch };
+      const seen: Record<string, unknown> = { owned: await runner.own() };
       runner.ended(run, how === 'off' ? {} : { problem: 'panic' });
       await tick(50);
-      seen.justAfter = { running: await isRunning(id), foldersEnded: ended.length };
+      seen.justAfter = await state();
       if (how === 'panic-then-start') {
         // Restart during the tail: the stop waits for the worker's close, then a start owns the machine again.
         const stop = runner.stop();
         stopped();
         await stop;
         seen.restarted = await runner.own();
-        await tick(2200); // past the panic's tail: its close is the one already done
-        seen.afterTail = { running: await isRunning(id), foldersEnded: ended.length };
-        runner.lock.drop();
-      } else {
-        if (how === 'panic') {
-          await tick(2100); // the tail: then the worker is told to stop
-          seen.tail = { running: await isRunning(id), foldersEnded: ended.length };
-        }
-        stopped();
-        await tick(50);
-        seen.closed = { running: await isRunning(id), foldersEnded: ended.length };
       }
-      ch.serial.port1.close();
-      ch.display.port1.close();
-      out[how] = seen;
+      return seen;
+    }, how);
+    if (how !== 'off') await page.clock.fastForward(TAIL_MS + 100); // past the panic's tail
+    if (how === 'panic-then-start') {
+      // Its close is the one already done.
+      seen.afterTail = await step(async (c) => (await c.tick(50), c.state()));
+      await step(async (c) => c.runner.lock.drop());
+    } else {
+      // The panic's tail: then the worker is told to stop.
+      if (how === 'panic') seen.tail = await step(async (c) => c.state());
+      seen.closed = await step(async (c) => (c.stopped(), await c.tick(50), c.state()));
     }
-    return out;
-  });
+    await step(async (c) => (c.ch.serial.port1.close(), c.ch.display.port1.close()));
+    out[how] = seen;
+  }
   const held = { running: true, foldersEnded: 0 };
   const gone = { running: false, foldersEnded: 1 };
-  assert.deepEqual(r, {
+  assert.deepEqual(out, {
     panic: { owned: true, justAfter: held, tail: held, closed: gone },
     off: { owned: true, justAfter: held, closed: gone },
     'panic-then-start': { owned: true, justAfter: held, restarted: true, afterTail: { running: true, foldersEnded: 1 } },
