@@ -161,3 +161,80 @@ test('jit host: a module let go of is compiled from its bytes, not waited for', 
     port1.close();
   }
 });
+
+// The keeps are let go of by a timer too, not only when the next module arrives: an idle machine (a desktop at rest)
+// compiles nothing more, and whatever arrived in its last 30 s stayed held for as long as it stayed idle
+// (`review/names-jithost-suspend` finding 8). The clock and the timers are Node's mocks: 31 s pass at once.
+async function clockAndTimers(t: import('node:test').TestContext) {
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return (ms: number) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
+}
+
+test('compile worker: a module kept is let go of after the keep with no module after it', async (t) => {
+  const pass = await clockAndTimers(t);
+  const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  const c = compiler(memory);
+  c.job({ seq: 1, epoch: 0, ready: 64, bytes: EMPTY.slice(0) });
+  c.job({ seq: 2, epoch: 0, ready: 64, bytes: EMPTY.slice(0) });
+  assert.equal(c.stats().kept, 2);
+  pass(10_000);
+  c.job({ seq: 3, epoch: 0, ready: 64, bytes: EMPTY.slice(0) });
+  pass(21_000);
+  assert.equal(c.stats().kept, 1, 'modules 1 and 2 past the keep, 3 not yet');
+  pass(10_000);
+  assert.equal(c.stats().kept, 0);
+});
+
+test('jit host: a module not installed is let go of after the keep with no module after it', async (t) => {
+  const { MessageChannel } = await import('node:worker_threads');
+  const { jitHost } = await import('../web/jit-host.ts');
+  const pass = await clockAndTimers(t);
+  const { port1, port2 } = new MessageChannel();
+  const h = jitHost(new WebAssembly.Memory({ initial: 1 }), () => 0, port1 as unknown as MessagePort);
+  const module = new WebAssembly.Module(EMPTY);
+  let heard = 0;
+  const both = new Promise<void>((resolve) => port1.on('message', () => ++heard === 2 && resolve()));
+  port2.postMessage({ seq: 1, module });
+  port2.postMessage({ seq: 2, module });
+  try {
+    await both;
+    assert.equal(h.held(), 2);
+    pass(31_000);
+    assert.equal(h.held(), 0, 'held past the keep with nothing arriving');
+  } finally {
+    port1.close();
+  }
+});
+
+// The modules arrive in the order the worker compiled them, which isn't their numbers' (one port per vCPU): the
+// highest number let go of is the highest pruned, not the last (`review/names-jithost-suspend` finding 9). A table
+// asking for 11 after 11 and 10 were pruned in that order got "not here yet" and parked until its 1 s backstop.
+test('jit host: modules let go of out of order, the highest is compiled from its bytes', async () => {
+  const { MessageChannel } = await import('node:worker_threads');
+  const { jitHost } = await import('../web/jit-host.ts');
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  // (module (func (export "f0")))
+  const f0 = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 7, 6, 1, 2, 0x66, 0x30, 0, 0, 0x0a, 4, 1, 2, 0, 0x0b]);
+  new Uint8Array(memory.buffer).set(f0, 64);
+  const { port1, port2 } = new MessageChannel();
+  const h = jitHost(memory, () => 0, port1 as unknown as MessagePort);
+  h.bind({ exports: { __indirect_function_table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) } } as unknown as WebAssembly.Instance);
+  const module = new WebAssembly.Module(f0);
+  const N = 4096 + 2; // past RECEIVED_MAX: the first two that arrived go, 11 then 10
+  let heard = 0;
+  const all = new Promise<void>((resolve) => port1.on('message', () => ++heard === N && resolve()));
+  port2.postMessage({ seq: 11, module });
+  port2.postMessage({ seq: 10, module });
+  for (let seq = 12; seq < 12 + N - 2; seq++) port2.postMessage({ seq, module });
+  try {
+    await all;
+    assert.equal(h.install(64, f0.length, 0, 11), 1, 'module 11, let go of, compiled from its bytes');
+  } finally {
+    port1.close();
+  }
+});

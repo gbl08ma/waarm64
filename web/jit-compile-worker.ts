@@ -39,6 +39,19 @@ export function compiler(
     ms = 0;
   // The memory's words, the view made again only after the memory grew (no allocation per module).
   let u32 = new Uint32Array(memory.buffer);
+  // The kept modules go at the keep's end even if no module comes after them (an idle machine).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = () => {
+    timer = undefined;
+    const now = performance.now();
+    while (kept.length && now - kept[0].at > KEEP_MS) kept.shift();
+    arm();
+  };
+  const arm = () => {
+    if (timer !== undefined || !kept.length) return;
+    timer = setTimeout(expire, kept[0].at + KEEP_MS + 1 - performance.now());
+    (timer as { unref?(): void }).unref?.(); // Node: doesn't keep the worker alive
+  };
   /** The emission times of the modules the ready word just reached (reused). */
   const readied: number[] = [];
   return {
@@ -61,6 +74,7 @@ export function compiler(
       // To every vCPU before `ready` says it's compiled: a table installs it once it's there (ABI 37).
       for (const p of ports) p.postMessage({ seq: j.seq, module } satisfies CompiledJob);
       while (kept.length && t0 - kept[0].at > KEEP_MS) kept.shift();
+      arm();
       done.set(j.seq, j.t ?? NaN);
       let moved = false;
       for (let t = done.get(next); t !== undefined; t = done.get(next)) {

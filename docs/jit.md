@@ -723,14 +723,17 @@ its jump cache and hot words, its helper counts and its counters.
   waits on another's compile of the same bytes (each used to install them together, all four
   stopped for the one compile). The worker keeps a module until its epoch ends or for 30 s (V8's
   cache holds one only while something does), and each vCPU's host the modules it hasn't installed for 30 s or
-  the last 4,096 (`RECEIVED_KEEP_MS`, `RECEIVED_MAX`: a vCPU asleep in WFI keeps nothing alive for long); a table
+  the last 4,096 (`RECEIVED_KEEP_MS`, `RECEIVED_MAX`: a vCPU asleep in WFI keeps nothing alive for long). Both let
+  go when the next module arrives and, with none arriving (an idle machine), on a timer at the keep's end (FIX loop
+  72: until then whatever arrived in an idle machine's last 30 s stayed held while it stayed idle). A table
   that comes later compiles it itself, at once: the host answers a module it let go of (at or below the highest
-  number it pruned) by compiling the bytes, ~0.07-2.3 ms a module by size, a hit in V8's cache while the worker still
+  number it pruned, wrap-aware: the modules arrive in the order the worker compiled them, not by number, and taking
+  the last pruned as the highest parked a table asking for one above it) by compiling the bytes, ~0.07-2.3 ms a module by size, a hit in V8's cache while the worker still
   keeps it (bench/boot/REPORT.md "M8: the compile worker's modules, posted"). It used to answer "not here yet" for
   those, and a vCPU waking after 30 s parked until the backstop, its new code interpreted for a second
   (`review/jit-check` finding 4, FIX loop 16). Held past the worker's keep a module would be the only thing keeping
   its code (~1.2-5.5 times its bytes in Node), so the host keeps no longer. One that has waited a second for the
-  worker (it died, say) is compiled here too (`OVERDUE_NS`, counted). Without
+  worker (it died, say) is compiled here too (`OVERDUE_NS`, counted). A module let go of and compiled here is counted as a worker install (the ABI returns only its slot: #349). Without
   a worker (`jit_compile` returns 0: round-robin, Node's deterministic runs, `?jit=nocw` on the
   page) a module is ready at once and a table installs it as before. The worker counts
   what it did in a shared block (web/counters.ts `CompileStat`, read by `compileStats()` on the VM): modules,

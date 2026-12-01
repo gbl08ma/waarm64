@@ -56,15 +56,33 @@ export function jitHost(
   // core's 1 s backstop, its new code interpreted meanwhile).
   let gone = 0;
   if (port) {
-    const heard = (job: CompiledJob) => {
+    // A table that doesn't install (a vCPU asleep) keeps nothing alive for long: the modules past the keep go when the
+    // next one arrives, or at the keep's end if none does (an idle machine). `gone` is the highest of them by the
+    // numbers' order (wrap-aware), not the last: the modules arrive in the order the worker compiled them.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const prune = () => {
       const now = performance.now();
-      received.set(job.seq, { module: job.module, at: now });
-      // A table that doesn't install (a vCPU asleep) keeps nothing alive for long.
       for (const [k, v] of received)
         if (now - v.at > RECEIVED_KEEP_MS || received.size > RECEIVED_MAX) {
           received.delete(k);
-          gone = k;
+          if (gone === 0 || ((k - gone) | 0) > 0) gone = k;
         } else break;
+    };
+    const expire = () => {
+      timer = undefined;
+      prune();
+      arm();
+    };
+    const arm = () => {
+      if (timer !== undefined || received.size === 0) return;
+      const first = received.values().next().value!;
+      timer = setTimeout(expire, first.at + RECEIVED_KEEP_MS + 1 - performance.now());
+      (timer as { unref?(): void }).unref?.(); // Node: doesn't keep the worker alive
+    };
+    const heard = (job: CompiledJob) => {
+      received.set(job.seq, { module: job.module, at: performance.now() });
+      prune();
+      arm();
     };
     // Node's own listener where there is one: Node builds a `MessageEvent` for `onmessage` from undici, which it loads
     // at the first message a worker hears that way, ~10 ms on the vCPU's thread (its first module's, the guest's clock
@@ -135,6 +153,8 @@ export function jitHost(
         );
       return at;
     },
+    /** The compiled modules held, not installed yet (a test's). */
+    held: () => received.size,
     /** `env.jit_compile`: posts a copy of the module to the compile worker; 0 without one. */
     compile(ptr: number, len: number, seq: number, epoch: number, ready: number): number {
       if (!port || !table) return 0;
